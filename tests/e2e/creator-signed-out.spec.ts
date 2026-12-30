@@ -75,7 +75,7 @@ test('a visitor sets up a video, signs up at Generate and comes back to it, with
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/generations') starts.push(request.url());
   });
-  const quotes = await answerQuote(page, 19);
+  const quotes = await answerQuote(page, 20);
 
   await page.goto('/create-video', COLD_PAGE);
   const prompt = page.getByRole('textbox', { name: 'Prompt' });
@@ -133,7 +133,7 @@ test('a visitor sets up a video, signs up at Generate and comes back to it, with
   // The card saved the name and claimed nothing: the credits are the popup's.
   expect(sent.map((call) => call.path)).toEqual(['/api/profile']);
   // Generate is the account's now, priced, and nothing has run.
-  await expect(page.getByRole('button', { name: 'Generate · 19 credits' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Generate · 20 credits' })).toBeEnabled();
   expect(starts).toEqual([]);
   // The mark is spent: another page of this creator keeps the account's own draft.
   expect(await page.evaluate(() => window.localStorage.getItem('magicbooklet:creator-draft-handover'))).toBeNull();

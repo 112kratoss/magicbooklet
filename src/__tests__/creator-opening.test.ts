@@ -51,14 +51,15 @@ vi.mock('@/lib/generation-model-catalog', async (importOriginal) => {
 // The code catalog: the E2E server's and this suite's, with production's defaults and prices.
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 
+const OMNI_SETTINGS = { aspectRatio: '16:9', resolution: '360p', duration: 5, referenceMode: 'frames' };
 const MINI_SETTINGS = { aspectRatio: '16:9', resolution: '480p', duration: 5, sound: false, referenceMode: 'frames' };
 
 describe('creatorOpeningFromCatalog', () => {
   it('opens each creator on the catalog default at its published settings', () => {
     expect(creatorOpeningFromCatalog(catalog, 'video')).toEqual({
       revision: catalog.revision,
-      modelId: 'seedance-2-mini',
-      settings: MINI_SETTINGS,
+      modelId: 'gemini-omni-1.2-flash',
+      settings: OMNI_SETTINGS,
     });
     expect(creatorOpeningFromCatalog(catalog, 'image')).toMatchObject({
       modelId: 'nano-banana-2',
@@ -83,7 +84,7 @@ describe('creatorOpeningFromCatalog', () => {
     expect(creatorOpeningFromCatalog(catalog, 'video', { model: 'gemini-omni-video', duration: '5' })?.settings.duration).toBe('4');
     // A ratio alone applies to the default.
     expect(creatorOpeningFromCatalog(catalog, 'video', { aspectRatio: '9:16' }))
-      .toMatchObject({ modelId: 'seedance-2-mini', settings: { ...MINI_SETTINGS, aspectRatio: '9:16' } });
+      .toMatchObject({ modelId: 'gemini-omni-1.2-flash', settings: { ...OMNI_SETTINGS, aspectRatio: '9:16' } });
   });
 
   it('opens every model on the settings the page\'s first pick gives it', () => {
@@ -181,33 +182,33 @@ describe('loadCreatorOpening', () => {
     store.quote = null;
   });
 
-  it('opens the video creator on Seedance 2 Mini at 19 credits, the price the page\'s own run gets', async () => {
+  it('opens the video creator on Gemini Omni 1.2 Flash at 20 credits, the price the page\'s own run gets', async () => {
     const opening = await loadCreatorOpening('video');
-    expect(opening).toEqual({ revision: catalog.revision, modelId: 'seedance-2-mini', settings: MINI_SETTINGS, costCredits: 19 });
+    expect(opening).toEqual({ revision: catalog.revision, modelId: 'gemini-omni-1.2-flash', settings: OMNI_SETTINGS, costCredits: 20 });
 
     // The page prices the run it sends (`videoRunOnModel` is that run), on its built-in table
     // before its catalog is in and on the catalog's entries after: the same price either way.
-    const form: VideoFormSettings = { mode: '', aspectRatio: '16:9', resolution: '480p', duration: 5, sound: false, fixedLens: false, isMultiShot: false };
+    const form: VideoFormSettings = { mode: '', aspectRatio: '16:9', resolution: '360p', duration: 5, sound: false, fixedLens: false, isMultiShot: false };
     const held: VideoFormHeld<VideoRunMedia> = {
       imageReferences: [], videoReferences: [], audioReferences: [], videoElements: [], subjects: [],
       hasStartFrame: false, hasEndFrame: false, preparedVoiceIds: [], characterIds: [], multiShotSeconds: 0,
     };
-    const mini = catalog.models.find((model) => model.id === 'seedance-2-mini')!;
-    const withCatalog = (modelId: string) => (modelId === mini.id
-      ? { ...VIDEO_MODELS['seedance-2-mini'], ...catalogVideoEntryFields(mini) } as unknown as VideoRegistryEntry
+    const omni = catalog.models.find((model) => model.id === 'gemini-omni-1.2-flash')!;
+    const withCatalog = (modelId: string) => (modelId === omni.id
+      ? { ...VIDEO_MODELS['gemini-omni-1.2-flash'], ...catalogVideoEntryFields(omni) } as unknown as VideoRegistryEntry
       : undefined);
     for (const run of [
-      videoRunOnModel({ modelId: mini.id, catalogRevision: catalog.revision, settings: form, held }),
-      videoRunOnModel({ modelId: mini.id, catalogRevision: catalog.revision, settings: form, held, models: withCatalog }),
+      videoRunOnModel({ modelId: omni.id, catalogRevision: catalog.revision, settings: form, held }),
+      videoRunOnModel({ modelId: omni.id, catalogRevision: catalog.revision, settings: form, held, models: withCatalog }),
     ]) {
-      expect(run?.quoteInput.settings).toMatchObject(MINI_SETTINGS);
+      expect(run?.quoteInput.settings).toMatchObject(OMNI_SETTINGS);
       expect(openingCost(opening, {
-        run: { modelId: mini.id, settings: run!.quoteInput.settings ?? {}, inputs: run!.inputs },
+        run: { modelId: omni.id, settings: run!.quoteInput.settings ?? {}, inputs: run!.inputs },
         quoteStatus: 'pending',
         confirmedRevision: catalog.revision,
         catalogFailed: false,
-      })).toBe(19);
-      expect(quoteGenerationModel({ ...run!.quoteInput, catalogRevision: undefined }).costCredits).toBe(19);
+      })).toBe(20);
+      expect(quoteGenerationModel({ ...run!.quoteInput, catalogRevision: undefined }).costCredits).toBe(20);
     }
   });
 
@@ -224,11 +225,11 @@ describe('loadCreatorOpening', () => {
 
   it('keeps the model unpriced when the catalog will not price the run, and says so only for a fault', async () => {
     store.quote = 'refused';
-    expect(await loadCreatorOpening('video')).toMatchObject({ modelId: 'seedance-2-mini', costCredits: null });
+    expect(await loadCreatorOpening('video')).toMatchObject({ modelId: 'gemini-omni-1.2-flash', costCredits: null });
     expect(logBackendErrorMock).not.toHaveBeenCalled();
 
     store.quote = 'failed';
-    expect(await loadCreatorOpening('video')).toMatchObject({ modelId: 'seedance-2-mini', costCredits: null });
-    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_opening_price_failed', expect.objectContaining({ modelId: 'seedance-2-mini' }));
+    expect(await loadCreatorOpening('video')).toMatchObject({ modelId: 'gemini-omni-1.2-flash', costCredits: null });
+    expect(logBackendErrorMock).toHaveBeenCalledWith('creator_opening_price_failed', expect.objectContaining({ modelId: 'gemini-omni-1.2-flash' }));
   });
 });

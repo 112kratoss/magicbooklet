@@ -44,11 +44,10 @@ type ModelList = {
 export const MODEL_LISTS: Record<GenerationModelKind, ModelList> = {
   video: {
     recommended: [
-      { id: 'seedance-2-mini', word: 'Start here', line: 'Quick clips at a low price' },
+      { id: 'gemini-omni-1.2-flash', word: 'Start here', line: 'With sound, 3 to 15 s, up to 4K' },
       { id: 'kling-4.5-preview', word: 'Anime', line: 'Sound built in, up to 45 s' },
       { id: 'happywan', word: 'Live action', line: 'Long takes, up to 45 s' },
       { id: 'seedance-2-5', word: 'Live action', line: 'Up to 30 s and 4K' },
-      { id: 'gemini-omni-1.2-flash', word: 'With sound', line: '3 to 15 s, up to 4K' },
       { id: 'pixverse-v7', word: 'Up to 60 s', line: 'Longest clips, up to 2K' },
     ],
     more: [
@@ -71,6 +70,7 @@ export const MODEL_LISTS: Record<GenerationModelKind, ModelList> = {
       { id: 'veo-3.1', line: '8 s clips with sound, up to 4K' },
       { id: 'gemini-omni-video', line: 'Prepared voices and characters, up to 4K' },
       { id: 'happyhorse-1.1', line: 'Up to 9 reference pictures, up to 1080p' },
+      { id: 'seedance-2-mini', line: 'Quick clips at a low price' },
     ],
     older: [
       ['pixverse-v6-max', 'pixverse-v7'],

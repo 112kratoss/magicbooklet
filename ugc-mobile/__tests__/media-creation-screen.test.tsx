@@ -1156,7 +1156,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
   describe('before the catalog arrives', () => {
     const quotedModels = () => authState.api.quoteGenerationModel.mock.calls.map(([request]) => (request as { modelId: string }).modelId);
     const OPENINGS = [
-      { tool: 'video', model: 'Seedance 2 Mini', settings: '480P · 16:9 · 5s · Sound off' },
+      { tool: 'video', model: 'Gemini Omni 1.2 Flash', settings: '360P · 16:9 · 5s' },
       { tool: 'image', model: 'Nano Banana 2.0', settings: '1K · AUTO · JPG' },
       { tool: 'motion', model: 'Kling 2.6', settings: '720P · Add motion' },
     ] as const;
@@ -1208,7 +1208,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         settings: `Generation parameters. ${settings}`,
       });
       // Only the defaults' details are asked for: a stand-in's came with them and was drawn for a frame.
-      expect([...catalogHookCalls.selectedIds].sort()).toEqual(['kling-2.6', 'nano-banana-2', 'seedance-2-mini']);
+      expect([...catalogHookCalls.selectedIds].sort()).toEqual(['gemini-omni-1.2-flash', 'kling-2.6', 'nano-banana-2']);
     });
 
     it.each(OPENINGS)('changes nothing on the $tool chips when the catalog arrives', async ({ tool }) => {
@@ -1229,7 +1229,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       const textOnly = 'This model creates from text without reference media.';
       const tree = open(editor('video'));
 
-      // Seedance 2 Mini takes frames and references: before its details, the card claimed it took neither.
+      // The video default takes frames and references: before its details, the card claimed it took neither.
       expect(collectText(tree.root)).not.toContain(textOnly);
       await catalogArrives(tree, editor('video'));
       expect(collectText(tree.root)).not.toContain(textOnly);
@@ -1258,8 +1258,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await catalogArrives(tree, editor('video'));
 
       // The draft was started on the stand-in, so it kept Kling 3.0 (70 credits) for good.
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
     });
 
     it('moves words typed early to the default a later release names, keeping them', async () => {
@@ -1280,12 +1280,12 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     it('moves them with no notice when the release took the opening\'s model away', async () => {
       vi.useFakeTimers();
       quoteEchoingSettings(19);
-      EMPTY_MISSING_IDS.push('seedance-2-mini');
-      const withoutMini = laterRelease();
+      EMPTY_MISSING_IDS.push('gemini-omni-1.2-flash');
+      const withoutOpening = laterRelease();
       const tree = open(editor('video'));
       typePrompt(tree, 'A lighthouse in a storm');
 
-      await catalogArrives(tree, editor('video'), { ...withoutMini, models: withoutMini.models.filter((model) => model.id !== 'seedance-2-mini') });
+      await catalogArrives(tree, editor('video'), { ...withoutOpening, models: withoutOpening.models.filter((model) => model.id !== 'gemini-omni-1.2-flash') });
 
       expect(quotedModels()).toEqual(['seedance-2']);
       expect(collectText(tree.root).some((text) => text.includes('no longer available'))).toBe(false);
@@ -1307,13 +1307,13 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       typePrompt(tree, 'A lighthouse in a storm');
 
       // The stored revision neither settles nor prices the new draft: it went to Kling 3.0, and words typed
-      // then kept it there after the network named Seedance 2 Mini.
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
+      // then kept it there after the network named the default.
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
       expect(quotedModels()).toEqual([]);
 
       await catalogArrives(tree, editor('video'));
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
       expect(promptOf(tree)).toBe('A lighthouse in a storm');
     });
 
@@ -1340,15 +1340,15 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await vi.advanceTimersByTimeAsync(500);
       });
 
-      expect(savedVideo()).toMatchObject({ model: 'seedance-2-mini', catalogRevision: 'kie-catalog-inputs-20261029' });
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
+      expect(savedVideo()).toMatchObject({ model: 'gemini-omni-1.2-flash', catalogRevision: 'kie-catalog-inputs-20261029' });
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
     });
 
     it('names the opening on a Recreate that names a post but brings no source, and not on a remix', () => {
       const recreate = open(<MediaCreationScreen initialTool="video" initialPrompt="A lighthouse in a storm" remixSource={{ postId: 'post-1' }} />);
       expect(shown(recreate)).toEqual({
-        model: 'Selected model Seedance 2 Mini. Change model',
-        settings: 'Generation parameters. 480P · 16:9 · 5s · Sound off',
+        model: 'Selected model Gemini Omni 1.2 Flash. Change model',
+        settings: 'Generation parameters. 360P · 16:9 · 5s',
       });
 
       const remix = open(<MediaCreationScreen initialTool="video" remixSource={{ generationId: 'generation-1', postId: 'post-1' }} />);

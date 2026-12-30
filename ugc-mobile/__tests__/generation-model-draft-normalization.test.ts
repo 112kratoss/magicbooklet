@@ -112,7 +112,7 @@ describe('the opening draft', () => {
 
   it('writes the opening\'s settings where the draft keeps them', () => {
     expect(createOpeningCreationDraft('video')).toMatchObject({
-      model: 'seedance-2-mini', resolution: '480p', aspectRatio: '16:9', duration: 5, sound: false, referenceMode: 'frames', catalogRevision: null,
+      model: 'gemini-omni-1.2-flash', resolution: '360p', aspectRatio: '16:9', duration: 5, referenceMode: 'frames', catalogRevision: null,
     });
     // A motion run's resolution is the draft's `mode`; a motion draft has no `resolution`.
     const motion = createOpeningCreationDraft('motion');
@@ -134,7 +134,7 @@ describe('the opening draft', () => {
     const typed = { ...createOpeningCreationDraft('video'), prompt: 'A lighthouse in a storm' };
 
     expect(normalizeCreationDraftForCatalog(typed, published, asTheScreen('video')).draft).toMatchObject({
-      model: 'seedance-2-mini', prompt: 'A lighthouse in a storm', resolution: '480p', catalogRevision: 'kie-catalog-inputs-20261029',
+      model: 'gemini-omni-1.2-flash', prompt: 'A lighthouse in a storm', resolution: '360p', catalogRevision: 'kie-catalog-inputs-20261029',
     });
     const stoodIn = { ...createDefaultCreationDraft('video'), prompt: 'A lighthouse in a storm' };
     expect(normalizeCreationDraftForCatalog(stoodIn, published, asTheScreen('video')).draft.model).toBe('kling-3.0-video');
@@ -148,8 +148,8 @@ describe('the opening draft', () => {
     expect(draft).toMatchObject({ model: 'seedance-2', prompt: 'A lighthouse in a storm', duration: 15, catalogRevision: 'later-release' });
     // A draft the catalog already settled, or whose model the creator picked, keeps its model.
     const settled = { ...typed, catalogRevision: 'kie-catalog-inputs-20261029' };
-    expect(normalizeCreationDraftForCatalog(settled, later, asTheScreen('video')).draft.model).toBe('seedance-2-mini');
-    expect(normalizeCreationDraftForCatalog(typed, later, asTheScreen('video', { modelSelectionTouched: true })).draft.model).toBe('seedance-2-mini');
+    expect(normalizeCreationDraftForCatalog(settled, later, asTheScreen('video')).draft.model).toBe('gemini-omni-1.2-flash');
+    expect(normalizeCreationDraftForCatalog(typed, later, asTheScreen('video', { modelSelectionTouched: true })).draft.model).toBe('gemini-omni-1.2-flash');
   });
 
   it('waits for the revision the network confirms before settling a new draft, and reads a saved one meanwhile', () => {

@@ -801,7 +801,7 @@ export const VIDEO_MODELS = {
     supportsFixedLens: false,
     aspectRatios: ['16:9', '9:16'] as const,
     durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
-    singleShotDurationRange: { min: 3, max: 15, default: 6 } as const,
+    singleShotDurationRange: { min: 3, max: 15, default: 5 } as const,
     resolutions: ['360p', '720p', '1080p', '4k'] as const,
     modeOptions: [] as const,
   },

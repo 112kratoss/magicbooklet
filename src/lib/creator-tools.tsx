@@ -132,10 +132,10 @@ export const CREATOR_STARTER_RECIPES: CreatorStarterRecipe[] = [
   {
     toolId: 'video',
     title: 'Create a founder-style teaser',
-    // The default video's model, 19 credits at 480p for 5 s: inside a new account's 25 welcome credits.
+    // The default video, 20 credits at 360p for 5 s: inside a new account's 25 welcome credits.
     href: buildVideoLaunchUrl(
       'Confident founder walking through a bright studio, explaining how the product saves time, cinematic commercial energy.',
-      'seedance-2-mini',
+      'gemini-omni-1.2-flash',
       '9:16',
       '5'
     ),

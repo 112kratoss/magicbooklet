@@ -145,7 +145,8 @@ async function answerApi(page: Page, status: (route: Route) => Promise<void> | v
 const answer = (body: StatusAnswer) => (route: Route) => route.fulfill({ json: body });
 
 async function startRun(page: Page) {
-  await page.goto('/create-video', COLD_PAGE);
+  // A link names the model, so the run and its price stay these whatever the default is.
+  await page.goto('/create-video?model=seedance-2-mini', COLD_PAGE);
   // The prompt box takes in what was typed before the page's script ran. Generate shows the server's
   // price from the first paint, held: only the page's script enables it, once the page has hydrated and
   // its own quote is in (this creator refuses an empty prompt only when Generate is pressed), and by

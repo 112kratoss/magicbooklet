@@ -234,11 +234,13 @@ export function isRetiredGenerationModel(modelId: string): boolean {
   return MODEL_STATUS[modelId] === 'retired';
 }
 
-// Video opens on Seedance 2 Mini at 480p for 5 s without sound, 19 credits, so a new
-// account's 25 welcome credits cover one run (owner, 2026-10-28; Kling 3.0's 5 s was 70).
+// Video opens on Gemini Omni 1.2 Flash at 360p for 5 s with sound, 20 credits, so a new account's
+// 25 welcome credits cover one run and an Enhance or two before it. It took the place of Seedance 2 Mini, the default
+// from 2026-10-28, on 2026-12-30: the owner asked for a model with fewer restrictions under 25
+// credits (2026-12-25).
 const DEFAULT_MODEL_IDS: Record<GenerationModelKind, string> = {
   image: 'nano-banana-2',
-  video: 'seedance-2-mini',
+  video: 'gemini-omni-1.2-flash',
   motion: 'kling-2.6',
 };
 

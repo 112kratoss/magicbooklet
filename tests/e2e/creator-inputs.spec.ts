@@ -510,32 +510,36 @@ for (const slow of ['to open', 'to answer'] as const) {
 }
 
 // A visit with no model in its link opens on the page's own, and the saved draft's comes with its text,
-// which the store gives after the files: how many of them fit is that model's to say. Gemini Omni takes one clip.
-test('where the saved draft’s model takes no more, the saved clip stands past its limit, not the one just picked', async ({ page, context }) => {
+// which the store gives after the files: how many of them fit is that model's to say. Veo 3.1 takes three
+// pictures, and the page's own model more. (Told with clips until 2026-12-30, while that model took them.)
+test('where the saved draft’s model takes no more, the saved pictures stand past its limit, not the one just picked', async ({ page, context }) => {
   await signIn(context);
   await answerApi(page);
-  const clips = inputs(page).locator('input[type="file"][accept="video/*"][multiple]');
-  const lengths = inputs(page).getByText(/^\d\.\ds clip$/);
+  const pictures = inputs(page).locator('input[type="file"][accept="image/*"][multiple]');
+  const names = inputs(page).getByPlaceholder('Rename element');
   const prompt = page.getByRole('textbox', { name: 'Prompt' });
-  await openCreator(page, 'model=gemini-omni-video');
-  await clips.setInputFiles(clip('saved.mp4', 'video/mp4', 'clip-5s.mp4'));
+  const saved = ['saved-1.png', 'saved-2.png', 'saved-3.png'];
+  await openCreator(page, 'model=veo-3.1');
+  await inputs(page).getByText('References', { exact: true }).click();
+  await pictures.setInputFiles(saved.map((name) => png(name)));
   await prompt.fill('A pier at dusk');
   await expect.poll(() => savedForm(page), COLD_PAGE).toEqual({
-    references: { 'reference-videos': ['saved.mp4'] }, model: 'gemini-omni-video', prompt: 'A pier at dusk',
+    references: { elements: saved }, model: 'veo-3.1', prompt: 'A pier at dusk',
   });
 
   await slowMediaStore(page, 'to open');
   await openCreator(page, '');
   await inputs(page).getByText('References', { exact: true }).click();
-  await clips.setInputFiles(clip('picked.mov', 'video/quicktime', 'clip-2s.mov'));
-  await expect(lengths).toHaveText(['2.0s clip']);
+  await pictures.setInputFiles(png('picked.png'));
+  await expect(names).toHaveCount(1);
   await expect(prompt).toHaveValue('');
-  expect(await answerMediaStore(page)).toContain('reference-videos');
+  expect(await answerMediaStore(page)).toContain('elements');
 
   await expect(prompt).toHaveValue('A pier at dusk');
-  await expect(lengths).toHaveText(['2.0s clip', '5.0s clip']);
-  await expect(page.getByText('This model supports 1 reference video. Your references are preserved; remove extras or choose another model.')).toBeVisible();
-  await expect.poll(() => savedReferences(page)).toEqual({ 'reference-videos': ['picked.mov', 'saved.mp4'] });
+  await expect(names).toHaveCount(4);
+  await expect(page.getByText('This model supports 3 reference images. Your references are preserved; remove extras or choose another model.')).toBeVisible();
+  // The saved ones fill the room the pick leaves (`creator-saved-references.ts`), and the last goes past it.
+  await expect.poll(() => savedReferences(page)).toEqual({ elements: ['saved-1.png', 'saved-2.png', 'picked.png', 'saved-3.png'] });
 });
 
 test('on a phone the switch fits its card and the question is a sheet along the bottom', async ({ page, context }) => {

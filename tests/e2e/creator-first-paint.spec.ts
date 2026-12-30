@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * The pages drew a stand-in form until their catalog came back from the network, Kling 3.0's in the
  * video and motion creators. On magicbooklet.com the video creator's chip read "Kling 3.0 Cinematic"
- * for two to three seconds before Seedance 2 Mini, the default since 2026-10-28, took over with its
+ * for two to three seconds before Seedance 2 Mini, the default from 2026-10-28, took over with its
  * price, and the motion creator's swapped Kling 3.0 for Kling 2.6. The server now hands each
  * creator the model it opens on, that model's published settings and the run's price
  * (`loadCreatorOpening`).
@@ -28,9 +28,9 @@ test.describe('scripts off: the server’s HTML', () => {
   test('the video creator opens on the catalog default, priced', async ({ page }) => {
     await page.goto('/create-video', COLD_PAGE);
 
-    await expect(modelChip(page)).toHaveText('Seedance 2 Mini');
-    await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 480P · 16:9 · 5s · Sound off');
-    await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 19 · leaves 6');
+    await expect(modelChip(page)).toHaveText('Gemini Omni 1.2 Flash');
+    await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 360P · 16:9 · 5s');
+    await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 20 · leaves 5');
   });
 
   test('a link to a model opens on that model, at its own settings and price', async ({ page }) => {
@@ -81,21 +81,21 @@ test('the video creator keeps the default from its first paint through its first
     };
     new MutationObserver(read).observe(document, { childList: true, subtree: true, characterData: true });
   });
-  // Offline the page's own quote cannot be priced; the server's answer for this run is 19.
+  // Offline the page's own quote cannot be priced; the server's answer for this run is 20.
   const quoted: Array<{ modelId?: string; settings?: Record<string, unknown> }> = [];
   await page.route('**/api/generation-models/quote', async (route) => {
     const request = (route.request().postDataJSON() ?? {}) as { modelId?: string; catalogRevision?: string; settings?: Record<string, unknown> };
     quoted.push(request);
     await route.fulfill({
-      json: { modelId: request.modelId, catalogRevision: request.catalogRevision, normalizedSettings: {}, costCredits: 19 },
+      json: { modelId: request.modelId, catalogRevision: request.catalogRevision, normalizedSettings: {}, costCredits: 20 },
     });
   });
 
   await page.goto('/create-video', COLD_PAGE);
   // The first pick is done once the page asks its own price: it waits for the catalog the network confirms.
   await expect.poll(() => quoted.length, COLD_PAGE).toBeGreaterThan(0);
-  await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 19 · leaves 6');
-  expect(quoted[0]).toMatchObject({ modelId: 'seedance-2-mini', settings: { resolution: '480p', aspectRatio: '16:9', duration: 5, sound: false } });
+  await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 20 · leaves 5');
+  expect(quoted[0]).toMatchObject({ modelId: 'gemini-omni-1.2-flash', settings: { resolution: '360p', aspectRatio: '16:9', duration: 5 } });
 
-  expect(await page.evaluate(() => (window as unknown as { chipNames: string[] }).chipNames)).toEqual(['Seedance 2 Mini']);
+  expect(await page.evaluate(() => (window as unknown as { chipNames: string[] }).chipNames)).toEqual(['Gemini Omni 1.2 Flash']);
 });

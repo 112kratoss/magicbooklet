@@ -248,7 +248,7 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     expect: { mentions: [['founder'], ['bottle']] },
   },
 
-  // ─── Video: Seedance 2 Mini, the default video model ───────────────────────
+  // ─── Video: Seedance 2 Mini, the default video model until 2026-12-30 ──────
   {
     id: 'seedance-2-mini/spoken-line',
     medium: 'video',
@@ -464,6 +464,15 @@ export const SCORECARD_CASES: ScorecardCase[] = [
     prompt: 'he looks up from the laptop and laughs',
     context: { duration: 8, sound: true, hasStartImage: true },
     expect: { mentions: [['laugh']] },
+  },
+  {
+    // The default video model since 2026-12-30, by the settings it opens on.
+    id: 'gemini-omni-1.2-flash/spoken-line',
+    medium: 'video',
+    model: 'gemini-omni-1.2-flash',
+    prompt: 'a barista hands a coffee across the counter and says "here you go, enjoy"',
+    context: { duration: 5 },
+    expect: { speaks: ['here you go, enjoy'], mentions: [['barista'], ['coffee', 'cup']] },
   },
   {
     id: 'gemini-omni-video/scene',

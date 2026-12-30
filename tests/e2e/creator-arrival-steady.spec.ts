@@ -360,18 +360,19 @@ test.describe('signed in, a creator arrives steady', () => {
   });
 
   test('the video creator: one chip and one price from the first frame, and its posts with the page', async ({ page }) => {
-    const arrival = await arrive(page, '/create-video', 19, 'create-video');
-    expectSteadyBar(arrival, { chip: '480P · 16:9 · 5s · Sound off', generate: 'Generate · 19 credits' });
+    const arrival = await arrive(page, '/create-video', 20, 'create-video');
+    expectSteadyBar(arrival, { chip: '360P · 16:9 · 5s', generate: 'Generate · 20 credits' });
     expectHandOver(arrival, { enabledAtLast: true });
     expectPostsWithThePage(arrival);
   });
 
   test('a creator whose own quote answers another price moves to it, straight from the server\'s', async ({ page }) => {
     // The page's own quote is the price a start goes at: the server's stands in only until it is in.
-    const arrival = await arrive(page, '/create-video', 21, 'create-video-own-price');
-    expect.soft(generateFaces(arrival), describeStretches(arrival.stretches)).toEqual(['Generate · 19 credits', 'Generate · 21 credits']);
+    // Within the account's 25: past them the bar offers a top-up in Generate's place.
+    const arrival = await arrive(page, '/create-video', 22, 'create-video-own-price');
+    expect.soft(generateFaces(arrival), describeStretches(arrival.stretches)).toEqual(['Generate · 20 credits', 'Generate · 22 credits']);
     expectHandOver(arrival, { enabledAtLast: true });
-    expect.soft(barFrames(arrival).filter((stretch) => stretch.generate?.face === 'Generate · 21 credits' && stretch.generate.busy))
+    expect.soft(barFrames(arrival).filter((stretch) => stretch.generate?.face === 'Generate · 22 credits' && stretch.generate.busy))
       .toEqual([]);
   });
 

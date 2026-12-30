@@ -22,7 +22,7 @@ describe('generation model catalog', () => {
     expect(first.revision).toMatch(/^[a-f0-9]{16}$/);
     expect(first.defaults).toEqual({
       image: 'nano-banana-2',
-      video: 'seedance-2-mini',
+      video: 'gemini-omni-1.2-flash',
       motion: 'kling-2.6',
     });
     expect(first.models.some((model) => model.id === 'grok-imagine-image')).toBe(true);

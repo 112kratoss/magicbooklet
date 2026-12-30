@@ -1018,7 +1018,7 @@ export const VIDEO_MODELS = {
         supportsFixedLens: false,
         aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
-        // 5 s, not 10: the default video, 19 credits at 480p (generation-model-catalog.ts).
+        // 5 s, not 10: 19 credits at 480p, inside a new account's 25 welcome credits.
         singleShotDurationRange: {
             min: 4,
             max: 15,
@@ -1580,7 +1580,8 @@ export const VIDEO_MODELS = {
         singleShotDurationRange: {
             min: 3,
             max: 15,
-            default: 6,
+            // 5 s, not 6: 20 credits at 360p, so a new account's 25 cover the run and an Enhance before it.
+            default: 5,
         } as const,
         resolutions: ['360p', '720p', '1080p', '4k'] as const,
         modeOptions: [] as const,

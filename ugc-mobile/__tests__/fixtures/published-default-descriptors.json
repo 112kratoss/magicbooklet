@@ -1,12 +1,165 @@
 {
-  "description": "The app's three catalog defaults, Kling 3.0 (video and motion) and Seedance 2, as production published them to the app: release kie-catalog-inputs-20261029, read 2026-10-30 from /api/model-catalog/v1 (platform=mobile, descriptor schema 3). The creators' opening (lib/app-creator-opening) draws the defaults before the catalog arrives; Kling 3.0 Cinematic is the stand-in a new draft opened on until then.",
+  "description": "The app's three catalog defaults, Kling 3.0 (video and motion), Seedance 2 and Seedance 2 Mini, as production published them to the app: release kie-catalog-inputs-20261029, read 2026-10-30 from /api/model-catalog/v1 (platform=mobile, descriptor schema 3); Gemini Omni 1.2 Flash, the video default since release default-video-omni-20261230 (Seedance 2 Mini before it), as that release has it: reference-handles-20261228's entry, read 2026-12-30, opening on 5 s in place of 6. The creators' opening (lib/app-creator-opening) draws the defaults before the catalog arrives; Kling 3.0 Cinematic is the stand-in a new draft opened on until then.",
   "revision": "kie-catalog-inputs-20261029",
   "defaults": {
     "image": "nano-banana-2",
-    "video": "seedance-2-mini",
+    "video": "gemini-omni-1.2-flash",
     "motion": "kling-2.6"
   },
   "models": [
+    {
+      "id": "gemini-omni-1.2-flash",
+      "kind": "video",
+      "displayName": "Gemini Omni 1.2 Flash",
+      "description": "3 to 15 s, up to 4K",
+      "badge": "With sound",
+      "recommended": true,
+      "sortOrder": 40,
+      "minClientSchemaVersion": 1,
+      "controls": [
+        {
+          "key": "aspectRatio",
+          "label": "Aspect ratio",
+          "type": "choice",
+          "presentation": "chips",
+          "defaultValue": "16:9",
+          "options": [
+            {
+              "value": "16:9",
+              "label": "16:9"
+            },
+            {
+              "value": "9:16",
+              "label": "9:16"
+            }
+          ]
+        },
+        {
+          "key": "resolution",
+          "label": "Resolution",
+          "type": "choice",
+          "presentation": "chips",
+          "defaultValue": "360p",
+          "options": [
+            {
+              "value": "360p",
+              "label": "360p"
+            },
+            {
+              "value": "720p",
+              "label": "720p"
+            },
+            {
+              "value": "1080p",
+              "label": "1080p"
+            },
+            {
+              "value": "4k",
+              "label": "4k"
+            }
+          ]
+        },
+        {
+          "key": "duration",
+          "label": "Duration",
+          "type": "integer",
+          "presentation": "stepper",
+          "defaultValue": 5,
+          "min": 3,
+          "max": 15,
+          "step": 1,
+          "unit": "seconds"
+        },
+        {
+          "key": "referenceMode",
+          "label": "Input mode",
+          "type": "choice",
+          "presentation": "chips",
+          "defaultValue": "frames",
+          "options": [
+            {
+              "value": "frames",
+              "label": "Frames"
+            },
+            {
+              "value": "elements",
+              "label": "References"
+            }
+          ],
+          "minClientSchemaVersion": 2
+        }
+      ],
+      "capabilities": {
+        "multiShot": false,
+        "sound": false,
+        "fixedLens": false,
+        "googleSearch": false,
+        "outputFormat": false
+      },
+      "availability": {
+        "web": true,
+        "mobile": true
+      },
+      "inputModes": [
+        {
+          "key": "frames",
+          "label": "Frames",
+          "default": true,
+          "slots": [
+            {
+              "key": "startFrame",
+              "label": "Start frame",
+              "kind": "image",
+              "role": "startFrame",
+              "min": 0,
+              "max": 1
+            },
+            {
+              "key": "endFrame",
+              "label": "End frame",
+              "kind": "image",
+              "role": "endFrame",
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "conditions": [
+            {
+              "source": "setting",
+              "key": "referenceMode",
+              "operator": "equals",
+              "value": "frames"
+            }
+          ]
+        },
+        {
+          "key": "references",
+          "label": "Reusable references",
+          "default": false,
+          "slots": [
+            {
+              "key": "imageReferences",
+              "label": "Reference images",
+              "kind": "image",
+              "role": "reference",
+              "min": 0,
+              "max": 6,
+              "supportsNaming": true
+            }
+          ],
+          "conditions": [
+            {
+              "source": "setting",
+              "key": "referenceMode",
+              "operator": "equals",
+              "value": "elements"
+            }
+          ]
+        }
+      ],
+      "inputConstraints": [],
+      "maker": "Google"
+    },
     {
       "id": "kling-2.6",
       "kind": "motion",
