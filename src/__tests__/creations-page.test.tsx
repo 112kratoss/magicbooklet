@@ -9,6 +9,7 @@ import FeedbackViewport from '@/components/FeedbackViewport';
 import { resetFeedbackState } from '@/components/feedback-state';
 import { forgetStudioReturnedPost, rememberStudioReturnedPost } from '@/lib/creations-workspace-cache';
 import { isReturnMount } from '@/lib/list-return';
+import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 
 const navigationState = vi.hoisted(() => {
   const push = vi.fn();
@@ -3792,6 +3793,380 @@ describe('CreationsPage', () => {
 
     await waitFor(() => {
       expect(screen.getByAltText('Generated image')).toHaveAttribute('src', freshUrl);
+    });
+  });
+
+  // Owner, 2026-12-30: "check why the previews are not visible". The links a creation's details open
+  // their files by are signed for an hour, and Studio kept the details it had read for as long as
+  // its tab was open, so every "Inputs used" tile drew a broken image after that hour.
+  describe("a creation's details held past their links' hour", () => {
+    const minutes = (count: number) => count * 60 * 1000;
+    const openDetails = async () => {
+      fireEvent.click(within(await screen.findByTestId('creation-card-gen-inputs')).getByRole('button', { name: 'Details' }));
+      return screen.findByRole('dialog', { name: 'Inputs portrait' });
+    };
+    const closeDetails = (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close preview' }));
+      window.history.replaceState(null, '', '/creations');
+    };
+    const drawnInputLink = (dialog: HTMLElement) => within(dialog).getByAltText('Element 1').getAttribute('src');
+    /** The saved input as a read at `signedAtMs` answers it, its link good for an hour from then. */
+    const inputItem = (signedAtMs: number) => ({
+      id: 'input-1',
+      generationId: 'gen-inputs',
+      mediaType: 'image',
+      role: 'reference_image',
+      label: 'Element 1',
+      url: makeSignedStorageUrl(Math.floor(signedAtMs / 1000) + 3600, 'input'),
+      storagePath: 'generation_inputs/user-1/gen-inputs/00-reference_image.jpg',
+      sourceGenerationId: null,
+      sortOrder: 0,
+      metadata: {},
+    });
+    const summary = makeGeneration({ id: 'gen-inputs', title: 'Inputs portrait' });
+    /** The details as the server answers them: every read signs the input's link again. */
+    const details = () => ({
+      ...summary,
+      input_media: [inputItem(Date.now())],
+      paywallPrefill: null,
+    });
+    const stubDetails = () => stubStudioFetch((url) => {
+      if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [summary] }));
+      if (url === generationDetailUrl('gen-inputs')) return Promise.resolve(jsonResponse({ generations: [details()] }));
+      return null;
+    });
+    const detailReads = (fetchMock: ReturnType<typeof stubStudioFetch>) =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === generationDetailUrl('gen-inputs')).length;
+    const now = Date.now.bind(Date);
+    let passed = 0;
+    const passTime = (ms: number) => {
+      passed += ms;
+      vi.spyOn(Date, 'now').mockImplementation(() => now() + passed);
+    };
+    const chooseFromMenu = async (action: RegExp, question: string, answer: string) => {
+      const card = await screen.findByTestId('creation-card-gen-inputs');
+      fireEvent.click(within(card).getByRole('button', { name: /^More actions/ }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: question })).getByRole('button', { name: answer }));
+    };
+
+    beforeEach(() => {
+      passed = 0;
+      vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      window.history.replaceState(null, '', '/creations');
+    });
+
+    it('are read again, so the inputs draw', async () => {
+      const fetchMock = stubDetails();
+      render(<CreationsPage />);
+      const first = await openDetails();
+      const oldLink = drawnInputLink(first);
+      closeDetails(first);
+
+      passTime(minutes(68));
+      const again = await openDetails();
+
+      expect(isSignedMediaUrlExpiring(oldLink)).toBe(true);
+      expect(isSignedMediaUrlExpiring(drawnInputLink(again))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(2);
+    });
+
+    it('are read again after a reload, which draws them from the snapshot', async () => {
+      const fetchMock = stubDetails();
+      window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [{
+          ...summary,
+          input_media: [inputItem(Date.now() - minutes(68))],
+          paywallPrefill: null,
+        }],
+        posts: [],
+        profile: null,
+      }));
+      render(<CreationsPage />);
+      await waitFor(() => expect(firstPageReads(fetchMock)).toBe(1));
+
+      const dialog = await openDetails();
+
+      expect(isSignedMediaUrlExpiring(drawnInputLink(dialog))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(1);
+    });
+
+    it.each(['after', 'before'])('are read again, once, when Forward opens them, the router drawing the address %s the event', async (order) => {
+      const fetchMock = stubDetails();
+      const view = render(<CreationsPage />);
+      const routerReads = (query: string) => {
+        navigationState.searchParams = new URLSearchParams(query);
+        view.rerender(<CreationsPage />);
+      };
+      const opened = await openDetails();
+      routerReads('generation=gen-inputs');
+      closeDetails(opened);
+      routerReads('');
+
+      passTime(minutes(68));
+      window.history.replaceState(null, '', '/creations?generation=gen-inputs');
+      if (order === 'before') routerReads('generation=gen-inputs');
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate', { state: { reelPushedFor: 'generation' } }));
+      });
+      if (order === 'after') routerReads('generation=gen-inputs');
+
+      const dialog = await screen.findByRole('dialog', { name: 'Inputs portrait' });
+      expect(isSignedMediaUrlExpiring(drawnInputLink(dialog))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(2);
+    });
+
+    it('are not read again while their links still work', async () => {
+      const fetchMock = stubDetails();
+      render(<CreationsPage />);
+      closeDetails(await openDetails());
+
+      passTime(minutes(30));
+      await openDetails();
+
+      expect(detailReads(fetchMock)).toBe(1);
+    });
+
+    // Review of #1233: Forward pressed right after Back, before the router has drawn the address
+    // without the creation, opened nothing: its reading of the address never changed.
+    it('are read again when Forward follows Back at once', async () => {
+      const fetchMock = stubDetails();
+      const view = render(<CreationsPage />);
+      const opened = await openDetails();
+      navigationState.searchParams = new URLSearchParams('generation=gen-inputs');
+      view.rerender(<CreationsPage />);
+
+      const backThenForward = () => act(() => {
+        window.history.replaceState(null, '', '/creations');
+        window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        window.history.replaceState(null, '', '/creations?generation=gen-inputs');
+        window.dispatchEvent(new PopStateEvent('popstate', { state: { reelPushedFor: 'generation' } }));
+      });
+      passTime(minutes(68));
+      backThenForward();
+      expect(opened).not.toBeInTheDocument();
+
+      const dialog = await screen.findByRole('dialog', { name: 'Inputs portrait' });
+      expect(isSignedMediaUrlExpiring(drawnInputLink(dialog))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(2);
+
+      // And once more an hour on: that read has ended, so it holds back none after it.
+      passTime(minutes(68));
+      backThenForward();
+      expect(dialog).not.toBeInTheDocument();
+
+      const again = await screen.findByRole('dialog', { name: 'Inputs portrait' });
+      expect(isSignedMediaUrlExpiring(drawnInputLink(again))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(3);
+    });
+
+    // Review of #1233: the prompt and the settings are still here to read when the network is not.
+    it('open as they are held when the second read fails', async () => {
+      const answers = [() => jsonResponse({ generations: [details()] }), () => jsonResponse({ error: 'Down' }, { status: 500 })];
+      const fetchMock = stubStudioFetch((url) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [summary] }));
+        if (url === generationDetailUrl('gen-inputs')) return Promise.resolve(answers.shift()!());
+        return null;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(<CreationsPage />);
+      closeDetails(await openDetails());
+
+      passTime(minutes(68));
+
+      expect(await openDetails()).toBeInTheDocument();
+      expect(detailReads(fetchMock)).toBe(2);
+      expect(screen.queryByText('Failed to load creation details.')).not.toBeInTheDocument();
+    });
+
+    // Review of #1233: the late answer put the deleted creation back in the grid and opened it.
+    it('stay gone when the creation is deleted while they are read again', async () => {
+      let answerSecondRead!: (response: Response) => void;
+      let deleted = false;
+      let reads = 0;
+      stubStudioFetch((url, init) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: deleted ? [] : [summary] }));
+        if (url === generationDetailUrl('gen-inputs')) {
+          reads += 1;
+          return reads === 1
+            ? Promise.resolve(jsonResponse({ generations: [details()] }))
+            : new Promise<Response>((resolve) => { answerSecondRead = resolve; });
+        }
+        if (url === '/api/generations/gen-inputs' && init?.method === 'DELETE') {
+          deleted = true;
+          return Promise.resolve(jsonResponse({ success: true }));
+        }
+        return null;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(<><CreationsPage /><FeedbackViewport /></>);
+      closeDetails(await openDetails());
+
+      passTime(minutes(68));
+      fireEvent.click(within(await screen.findByTestId('creation-card-gen-inputs')).getByRole('button', { name: 'Details' }));
+      await chooseFromMenu(/^Delete/, 'Delete this creation?', 'Delete');
+      await waitFor(() => expect(screen.queryByTestId('creation-card-gen-inputs')).not.toBeInTheDocument());
+      await act(async () => {
+        answerSecondRead(jsonResponse({ generations: [details()] }));
+        await flushPromises();
+      });
+
+      expect(screen.queryByRole('dialog', { name: 'Inputs portrait' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('creation-card-gen-inputs')).not.toBeInTheDocument();
+      expect(screen.queryByText(/creation details/i)).not.toBeInTheDocument();
+    });
+
+    // Second review of #1233: the late answer, made before the archive, put the card back among the
+    // active creations, and a read that failed opened the details as if nothing were archived.
+    it.each([
+      ['answers', () => jsonResponse({ generations: [details()] })],
+      ['fails', () => jsonResponse({ error: 'Down' }, { status: 500 })],
+    ])('stay archived when the creation is archived while they are read again and the read %s', async (_how, answer) => {
+      let answerSecondRead!: (response: Response) => void;
+      let archivedAt: string | null = null;
+      let reads = 0;
+      stubStudioFetch((url, init) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [{ ...summary, archived_at: archivedAt }] }));
+        if (url === generationDetailUrl('gen-inputs')) {
+          reads += 1;
+          return reads === 1
+            ? Promise.resolve(jsonResponse({ generations: [details()] }))
+            : new Promise<Response>((resolve) => { answerSecondRead = resolve; });
+        }
+        if (url === '/api/generations/gen-inputs/archive' && init?.method === 'POST') {
+          archivedAt = '2026-06-03T10:00:00.000Z';
+          return Promise.resolve(jsonResponse({ success: true }));
+        }
+        return null;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(<><CreationsPage /><FeedbackViewport /></>);
+      closeDetails(await openDetails());
+
+      passTime(minutes(68));
+      fireEvent.click(within(await screen.findByTestId('creation-card-gen-inputs')).getByRole('button', { name: 'Details' }));
+      await chooseFromMenu(/^Archive/, 'Archive this creation?', 'Archive');
+      await waitFor(() => expect(screen.queryByTestId('creation-card-gen-inputs')).not.toBeInTheDocument());
+      await act(async () => {
+        answerSecondRead(answer());
+        await flushPromises();
+      });
+
+      expect(screen.queryByTestId('creation-card-gen-inputs')).not.toBeInTheDocument();
+      const dialog = await screen.findByRole('dialog', { name: 'Inputs portrait' });
+      expect(within(dialog).getByRole('button', { name: /^Restore/ })).toBeInTheDocument();
+    });
+
+    it("keep a change to the creation's post that landed while they were read again", async () => {
+      const run = { ...summary, linked_post_id: 'post-1', linked_post_title: 'Inputs post', linked_post_visibility: 'public', linked_post_archived_at: null };
+      const other = makeGeneration({ id: 'gen-other', title: 'Other portrait' });
+      let answerSecondRead!: (response: Response) => void;
+      let visibility = 'public';
+      let reads = 0;
+      stubStudioFetch((url, init) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [{ ...run, linked_post_visibility: visibility }, other] }));
+        if (url === generationDetailUrl('gen-inputs')) {
+          reads += 1;
+          return reads === 1
+            ? Promise.resolve(jsonResponse({ generations: [{ ...details(), ...run }] }))
+            : new Promise<Response>((resolve) => { answerSecondRead = resolve; });
+        }
+        if (url === '/api/generations/gen-other/archive' && init?.method === 'POST') return Promise.resolve(jsonResponse({ success: true }));
+        return null;
+      });
+      render(<><CreationsPage /><FeedbackViewport /></>);
+      closeDetails(await openDetails());
+
+      passTime(minutes(68));
+      const card = () => screen.getByTestId('creation-card-gen-inputs');
+      const saysPrivate = () => within(card()).queryAllByText('Private').length > 0;
+      expect(saysPrivate()).toBe(false);
+      fireEvent.click(within(card()).getByRole('button', { name: 'Details' }));
+      // Any change here reads the list again, which now has the post private.
+      visibility = 'private';
+      await chooseCardAction('Other portrait', 'Archive creation');
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Archive this creation?' })).getByRole('button', { name: 'Archive' }));
+      await waitFor(() => expect(saysPrivate()).toBe(true));
+      await act(async () => {
+        answerSecondRead(jsonResponse({ generations: [{ ...details(), ...run }] }));
+        await flushPromises();
+      });
+
+      expect(await screen.findByRole('dialog', { name: 'Inputs portrait' })).toBeInTheDocument();
+      expect(saysPrivate()).toBe(true);
+    });
+
+    // Second review of #1233: deleted on another device, it opened with dead pictures and working buttons.
+    it('say the creation was not found, and open nothing, when the server has it no longer', async () => {
+      const answers = [[details()], []];
+      stubStudioFetch((url) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [summary] }));
+        if (url === generationDetailUrl('gen-inputs')) return Promise.resolve(jsonResponse({ generations: answers.shift() }));
+        return null;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(<CreationsPage />);
+      closeDetails(await openDetails());
+
+      passTime(minutes(68));
+      fireEvent.click(within(await screen.findByTestId('creation-card-gen-inputs')).getByRole('button', { name: 'Details' }));
+
+      expect(await screen.findByText('Creation details were not found.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Inputs portrait' })).not.toBeInTheDocument();
+    });
+
+    // The list sends a run's first output only, so a refresh leaves details already read without the
+    // others. They are read again rather than kept: a publish or a restore since may have moved the
+    // first (review of #1233: the old file was drawn beside the new one as a second output).
+    it("are read again for a run's other outputs once the list was refreshed", async () => {
+      const outputs = ['https://example.com/output.jpg', 'https://example.com/output-2.jpg'];
+      const run = { ...summary, output_count: 2 };
+      const fetchMock = stubStudioFetch((url) => {
+        if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [run] }));
+        if (url === generationDetailUrl('gen-inputs')) {
+          return Promise.resolve(jsonResponse({ generations: [{ ...run, output_urls: outputs, input_media: [], paywallPrefill: null }] }));
+        }
+        return null;
+      });
+      window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [{ ...run, output_urls: outputs, input_media: [], paywallPrefill: null }],
+        posts: [],
+        profile: null,
+      }));
+      render(<CreationsPage />);
+      await waitFor(() => expect(firstPageReads(fetchMock)).toBe(1));
+      await act(flushPromises);
+
+      const dialog = await openDetails();
+
+      expect(within(dialog).getByAltText('Additional output 2')).toHaveAttribute('src', outputs[1]);
+      expect(detailReads(fetchMock)).toBe(1);
+    });
+
+    it('draw no old file as a second output after a publish moved the only one', async () => {
+      const privateFile = 'https://example.com/private.jpg';
+      const publicFile = 'https://example.com/public.jpg';
+      const fetchMock = stubStudioFetch((url) => (
+        url === GENERATIONS_PAGE_URL
+          ? Promise.resolve(jsonResponse({ generations: [{ ...summary, output_url: publicFile, output_count: 1 }] }))
+          : null
+      ));
+      window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [{ ...summary, output_url: privateFile, output_urls: [privateFile], output_count: 1, input_media: [], paywallPrefill: null }],
+        posts: [],
+        profile: null,
+      }));
+      render(<CreationsPage />);
+      await waitFor(() => expect(firstPageReads(fetchMock)).toBe(1));
+      await act(flushPromises);
+
+      const dialog = await openDetails();
+
+      expect(within(dialog).getByAltText('Inputs portrait')).toHaveAttribute('src', publicFile);
+      expect(within(dialog).queryByAltText('Additional output 2')).not.toBeInTheDocument();
     });
   });
 
