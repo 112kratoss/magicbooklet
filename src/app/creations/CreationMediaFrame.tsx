@@ -2,7 +2,7 @@
 
 import RecoverableMediaAudio from '@/components/RecoverableMediaAudio';
 
-import { useState, type MouseEvent, type SyntheticEvent } from 'react';
+import { useRef, useState, type MouseEvent, type SyntheticEvent } from 'react';
 import { AlertTriangle, Loader2, UploadCloud, Volume2 } from 'lucide-react';
 
 import { checkMediaAvailability } from '@/lib/media-availability-client';
@@ -73,6 +73,14 @@ export default function CreationMediaFrame({
     );
     const [isRetrying, setIsRetrying] = useState(false);
     const shownSrc = isRetrying && retrySrc ? retrySrc : src;
+    // Counts the plays and the loads that worked, so an answer about the file
+    // that comes after one of them is known to be out of date.
+    const triesRef = useRef(0);
+
+    const handleMediaLoaded = () => {
+        triesRef.current += 1;
+        setLoadState('loaded');
+    };
 
     // Restore overwrites the creation with an upload, so a failure that says
     // nothing of the file (an address that ran out, no connection, a refused
@@ -95,7 +103,10 @@ export default function CreationMediaFrame({
             forgetLoadedClip(event.currentTarget);
         }
 
+        const failedTry = triesRef.current;
         const isGone = await checkMediaAvailability(shownSrc) === 'gone';
+        // Played or loaded since: it works, or it fails again and asks again.
+        if (triesRef.current !== failedTry) return;
         // What was on screen stays there; only a tile with nothing to show says so.
         setLoadState((shown) => (isGone ? 'lost' : shown === 'loading' ? 'unreadable' : shown));
     };
@@ -104,6 +115,7 @@ export default function CreationMediaFrame({
         const video = event.currentTarget;
         // A failed element plays nothing until it starts over.
         if (video.error) forgetLoadedClip(video);
+        triesRef.current += 1;
         const playback = video.play();
         if (playback) {
             void playback.catch(() => undefined);
@@ -168,7 +180,7 @@ export default function CreationMediaFrame({
                         alt={alt}
                         loading="lazy"
                         decoding="async"
-                        onLoad={() => setLoadState('loaded')}
+                        onLoad={handleMediaLoaded}
                         onError={handleMediaError}
                         className="h-full w-full object-contain transition duration-500 group-hover:scale-[1.015]"
                     />
@@ -202,7 +214,7 @@ export default function CreationMediaFrame({
                         loop
                         playsInline
                         preload={defersVideoBytes ? 'none' : 'metadata'}
-                        onLoadedMetadata={() => setLoadState('loaded')}
+                        onLoadedMetadata={handleMediaLoaded}
                         onError={handleMediaError}
                         onMouseEnter={playVideo}
                         onMouseLeave={resetVideo}

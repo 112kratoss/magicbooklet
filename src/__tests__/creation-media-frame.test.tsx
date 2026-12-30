@@ -140,6 +140,36 @@ describe('a creation card whose clip has a poster', () => {
     expect(restore()).toBeNull();
   });
 
+  it('drops a late answer about a clip that plays again by then', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    mediaRoute.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const { container } = render(frame());
+    await fail(video(container));
+    await fail(video(container));
+
+    // The pointer comes back while the question is open, and the clip loads.
+    fireEvent.mouseEnter(video(container));
+    fireEvent.loadedMetadata(video(container));
+    await act(async () => { answer(answered(404)); });
+
+    expect(unavailable()).toBeNull();
+    expect(restore()).toBeNull();
+  });
+
+  it('keeps the answer about a clip that failed again while the question was open', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    mediaRoute.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const { container } = render(frame());
+    await fail(video(container));
+    await fail(video(container));
+
+    fireEvent.mouseEnter(video(container));
+    await fail(video(container));
+    await act(async () => { answer(answered(404)); });
+
+    expect(restore()).toBeInTheDocument();
+  });
+
   it('offers Restore for a file only its provider had, which the media route cannot be asked about', async () => {
     const { container } = render(frame({ src: 'https://provider.example.com/clip.mp4', retrySrc: null }));
 
@@ -168,6 +198,24 @@ describe('a creation card whose clip has no poster yet', () => {
     fireEvent.mouseEnter(video(container));
     expect(startsOver()).toBe(1);
     expect(play).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a creation card whose clip has no poster and never loaded', () => {
+  it.each([
+    ['gone', 404, true],
+    ['there, or nobody can tell', 503, false],
+  ])('stops loading and offers Restore only when the file is gone (%s)', async (_name, status, offersRestore) => {
+    mediaRoute.mockImplementation(async () => answered(status));
+    const { container } = render(frame({ posterSrc: null }));
+
+    await fail(video(container));
+    expect(screen.getByLabelText('Loading media')).toBeInTheDocument();
+    await fail(video(container));
+
+    expect(screen.queryByLabelText('Loading media')).toBeNull();
+    expect(unavailable()).toBeInTheDocument();
+    expect(Boolean(restore())).toBe(offersRestore);
   });
 });
 
