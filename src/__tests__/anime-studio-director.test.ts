@@ -282,7 +282,7 @@ describe('a refused film', () => {
 describe('the instructions', () => {
   it('hold a longer film to more of everything', () => {
     const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
-    expect(short).toContain('6 to 8 shots');
+    expect(short).toContain('6 to 7 shots');
     expect(long).toContain('40 to 48 shots');
     expect(long).toContain('This film has at least 57.');
   });
@@ -391,6 +391,19 @@ describe('the instructions', () => {
     const voice = 0.95 + spokenSeconds(line.words);
     for (const length of lengths.slice(0, 3)) expect(length).toBeGreaterThanOrEqual(voice - 1e-9);
     expect(lengths.reduce((sum, length) => sum + length, 0)).toBeCloseTo(15, 6);
+  });
+
+  it('give a five-second film a line short enough to leave the other shots their least', () => {
+    // Re-check of #1232: twelve kana take 2.7 s, and a 5 s film then cut its last picture to 0.76 s and its hits to
+    // 0.35 s. Six kana leave a line shot, the dead stop, the finishing blow, the ink drawing, the landing and the
+    // last picture all their length.
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 5 })).toContain('at most six characters. In another language at most two words.');
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 10 })).toContain('at most twelve characters. In another language at most four words.');
+    const line = { speaker: 'A', words: 'あ'.repeat(6), meaning: '', delivery: '', callsMove: false };
+    const lengths = shotSeconds([{ line, seconds: 1 }, { line: null, seconds: 0.4 }, { line: null, seconds: 0.6 }, { line: null, seconds: 0.3 }, { line: null, seconds: 0.6 }, { line: null, seconds: 1.2 }], 5);
+    expect(lengths[0]).toBeGreaterThanOrEqual(0.95 + spokenSeconds(line.words) - 1e-9);
+    expect(Math.min(lengths[2], lengths[4])).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    expect(lengths[5]).toBeGreaterThanOrEqual(1);
   });
 
   it('tell a line the time the film gives it', () => {

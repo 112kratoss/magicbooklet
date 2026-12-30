@@ -108,7 +108,7 @@ const UNFOUGHT_SECONDS = 2;
  */
 function measures(seconds: number) {
   const lines = seconds <= 5 ? 1 : seconds <= 10 ? 2 : seconds <= 15 ? 3 : seconds < 45 ? 5 : 7;
-  const [least, most] = seconds <= 5 ? [6, 8] : seconds <= 10 ? [9, 12] : seconds <= 15 ? [13, 16] : seconds < 45 ? [26, 32] : [40, 48];
+  const [least, most] = seconds <= 5 ? [6, 7] : seconds <= 10 ? [9, 12] : seconds <= 15 ? [13, 16] : seconds < 45 ? [26, 32] : [40, 48];
   const fought = Math.max(0, seconds - lines * LINE_SHOT_SECONDS - UNFOUGHT_SECONDS);
   return {
     lines,
@@ -127,10 +127,10 @@ export type DirectorPictures = 0 | 1 | 2;
  * What a character says: Japanese, as in the anime, unless the person says otherwise (owner, 2026-12-27:
  * "the priority should be japaneese unless the user specified").
  */
-const languageRules = (lines: number): string[] => [
+const languageRules = (lines: number, seconds: number): string[] => [
   `Lines: at most ${lines} in the film, or those the idea writes itself, word for word in the language it writes them in. Everything else is said in Japanese, as in the anime, whatever language the idea is typed in: another language only when the idea asks for one ("in English", "English dub", "speaking Hindi"). step4Language is the language the film speaks, in English ("Japanese").`,
   'The biggest blow is called by its real name, in the exact words its own series uses; the others are what only that character would say to this opponent at this moment. Both fighters speak, and the beaten one says nothing once beaten.',
-  '- words: exactly what is heard, short enough to shout. Japanese in hiragana and katakana alone, with no kanji and no Latin letters, since the voice misreads them ("くらえ！", "おもしれえ！"): at most twelve characters. In another language at most four words. No name of a character, show, team or place in it.',
+  `- words: exactly what is heard, short enough to shout. Japanese in hiragana and katakana alone, with no kanji and no Latin letters, since the voice misreads them ("くらえ！", "おもしれえ！"): ${seconds <= 5 ? 'at most six characters. In another language at most two words' : 'at most twelve characters. In another language at most four words'}. No name of a character, show, team or place in it.`,
   '- A shot with a line lasts as long as the voice needs, and the line opens the shot: six kana take 1.8 seconds, nine 2.2, twelve 2.7; in another language two words take 1.7 and four 2.4. Its hits go on under the voice, and the blow it calls lands as the last word ends.',
   '- speaker: their screenName. meaning: the line in plain English. delivery: how it is said, for a voice actor, clearly above the noise, with no actor\'s or character\'s name. callsMove: true when the words are the name of a technique.',
 ];
@@ -197,7 +197,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     '- seconds.',
     'The biggest hit, and one more at most, is followed by an ink drawing told by its colours ("Black screen. White scratch lines of a fist sinking into cloth."), then by what it did to the world: the body landing, or what it broke, which is that shot\'s hit. The last shot, 1 to 1.6 seconds, is the picture of the ending: a face large in it until the film ends, the camera never pulling away from it, and something still moving fast around it.',
     'A good event, of one second and one exchange, reads like this one, from another film: "THE COOK\'s tray smashes THE WAITER\'s shoe aside, and THE WAITER\'s heel answers, spinning into THE COOK\'s crossed forearms." What came next in that film, a pan on a raised shin and the clash that threw both apart through the plates, was the next shot.',
-    ...languageRules(size.lines),
+    ...languageRules(size.lines, seconds),
     '',
     'STEP 5, THE SOUND',
     'At most fifty words: every landed hit is a sharp dry crack and then its boom, tied to what is hit; what the powers sound like; where the music cuts out; in a fight, the total silence of the dead stop before the finishing blow. The voices are the loudest thing.',
@@ -332,14 +332,8 @@ export function shotSeconds(shots: ReadonlyArray<Pick<ScriptShot, 'line' | 'seco
     const room = spare.reduce((sum, length) => sum + length, 0);
     if (room > 0) spare.forEach((length, index) => { lengths[index] -= (length / room) * Math.min(over, room); });
   }
+  // More said than the film has time for: every shot is a little shorter.
   const total = lengths.reduce((sum, length) => sum + length, 0);
-  // Still too long: the shots without a line are shorter, and a line keeps the time its voice needs.
-  const unspoken = lengths.reduce((sum, length, index) => sum + (shots[index].line ? 0 : length), 0);
-  if (total > durationSeconds && unspoken > total - durationSeconds) {
-    const kept = (unspoken - (total - durationSeconds)) / unspoken;
-    return lengths.map((length, index) => (shots[index].line ? length : length * kept));
-  }
-  // More said than the film has time for, or less written than it lasts: every shot is scaled.
   return lengths.map((length) => (length * durationSeconds) / total);
 }
 
