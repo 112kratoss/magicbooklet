@@ -147,6 +147,13 @@ export const ADMIN_OWN_ACCOUNT_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** Switching one of the studio's templates on or off for everyone. */
+export const ADMIN_STUDIO_TEMPLATE_RATE_LIMIT = {
+  scope: 'admin-studio-template',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const ADMIN_REFERRAL_PARTNER_RATE_LIMIT = {
   scope: 'admin-referral-partner',
   limit: 30,

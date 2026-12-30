@@ -12,6 +12,7 @@ import {
   publicCreatorPageTag,
   publicPostArrivalTag,
   publicPostPageTag,
+  STUDIO_TEMPLATE_SWITCHES_CACHE_TAG,
 } from '@/lib/public-page-cache';
 
 export const SHOWCASE_FEED_CACHE_TAG = 'showcase-feed:v3';
@@ -31,7 +32,7 @@ export const SHOWCASE_FEED_CACHE_TAG = 'showcase-feed:v3';
 export const SHOWCASE_FEED_REFRESH_TAG = 'showcase-feed:refresh:v1';
 
 /**
- * What a write does to the cached feeds and public pages comes in five kinds,
+ * What a write does to the cached feeds and public pages comes in six kinds,
  * one helper each, and `public-page-invalidation-classes.test.ts` lists every
  * file that uses one:
  *
@@ -45,7 +46,9 @@ export const SHOWCASE_FEED_REFRESH_TAG = 'showcase-feed:refresh:v1';
  *   page in the background;
  * - a change only the feeds show (a block, a report),
  *   `invalidateShowcaseFeedCacheOnly`: the feeds at once;
- * - the feeds' hourly maintenance, `refreshShowcaseFeedsInBackground`.
+ * - the feeds' hourly maintenance, `refreshShowcaseFeedsInBackground`;
+ * - one of the studio's templates switched on or off,
+ *   `invalidateStudioTemplatePages`: the pages that offer them at once.
  *
  * A cache refreshed in the background (`'max'`) is answered once more, in its
  * previous version, while it is drawn again behind that visitor: nobody waits
@@ -82,6 +85,15 @@ export function invalidateShowcaseFeedCache() {
  */
 export function invalidateShowcaseFeedCacheOnly() {
   revalidateTag(SHOWCASE_FEED_CACHE_TAG, { expire: 0 });
+}
+
+/**
+ * One of the studio's templates switched on or off in the console: Templates,
+ * the templates' own pages and the sitemap at once, so nobody is offered one
+ * that no longer starts. No feed and no other public page draws them.
+ */
+export function invalidateStudioTemplatePages() {
+  revalidateTag(STUDIO_TEMPLATE_SWITCHES_CACHE_TAG, { expire: 0 });
 }
 
 /**

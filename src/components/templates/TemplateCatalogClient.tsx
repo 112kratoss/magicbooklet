@@ -94,6 +94,7 @@ export default function TemplateCatalogClient({
   initialTemplates,
   initialNextCursor = null,
   presets = [],
+  studioTemplates = [],
 }: {
   mode?: 'public' | 'owner';
   initialTemplates?: MediaTemplate[];
@@ -103,6 +104,8 @@ export default function TemplateCatalogClient({
    * (docs/plans/one-tap-templates-plan-2026-11-30.md, section 8). The owner's list has none.
    */
   presets?: PresetSummary[];
+  /** The studio's own templates that are switched on (`studio-template-switches.ts`), for the public catalog. */
+  studioTemplates?: readonly string[];
 }) {
   const { session, isLoading: isAuthLoading } = useAuth();
   const hasInitialPublicTemplates = mode === 'public' && initialTemplates !== undefined;
@@ -236,8 +239,10 @@ export default function TemplateCatalogClient({
   });
 
   const shownPresets = isOwnerMode ? [] : presets;
-  // The public catalog always has a template to offer, Anime Studio, so an empty list of
-  // community formats is left out rather than said, as in the app. The owner's list says so.
+  const shownStudioCards = isOwnerMode ? [] : STUDIO_TEMPLATE_CARDS.filter(({ template }) => studioTemplates.includes(template));
+  const hasOneTap = shownStudioCards.length > 0 || shownPresets.length > 0;
+  // An empty list of community formats is left out rather than said, as in the app, since the
+  // public catalog has the one-tap templates to offer. The owner's list says so.
   const showFormats = isOwnerMode || isLoading || Boolean(error) || templates.length > 0;
 
   return (
@@ -269,12 +274,15 @@ export default function TemplateCatalogClient({
         <div className="pointer-events-none absolute right-[-7rem] top-[-8rem] h-72 w-72 rounded-full bg-rose-500/10 blur-[90px]" />
       </Surface>
 
-      {!isOwnerMode ? (
+      {!hasOneTap && !showFormats ? (
+        <StatusCallout className="mt-8" icon={LayoutTemplate} title="No templates right now" body="New ones will show here." />
+      ) : null}
+      {hasOneTap ? (
         <section aria-labelledby="one-tap-templates" className="mt-8">
           <Text as="h2" variant="sectionTitle" id="one-tap-templates">One-tap templates</Text>
           <div className="ui-stagger mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {/* Anime Studio (anime-studio-plan-2026-12-21.md) and the templates its engine makes. */}
-            {STUDIO_TEMPLATE_CARDS.map(({ template, Card }) => <Card key={template} />)}
+            {shownStudioCards.map(({ template, Card }) => <Card key={template} />)}
             {shownPresets.map((preset) => (
               <PresetCard key={preset.slug} preset={preset} />
             ))}

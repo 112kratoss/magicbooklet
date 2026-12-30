@@ -37,7 +37,7 @@ vi.mock('@/lib/temporary-media-upload', () => ({
 }));
 
 /** Takes a picture, words, or both, and draws its scenes tall. */
-function Portraits() {
+function Portraits({ off }: { off?: boolean }) {
   const [words, setWords] = useState('');
   const [picture, choosePicture] = useChosenPicture();
   const studio = useStudioRun({
@@ -54,7 +54,7 @@ function Portraits() {
     },
   });
   return (
-    <StudioTemplatePage name="Portraits" tagline="A face in, a portrait out." studio={studio}>
+    <StudioTemplatePage name="Portraits" tagline="A face in, a portrait out." studio={studio} off={off}>
       <StudioIdeaField id="portraits-who" label="Who" placeholder="A sailor" value={words} onChange={setWords} />
       {picture
         ? <ChosenPicture name="picture" src={picture.preview} aspectRatio="1 / 1" onRemove={() => choosePicture(null)} />
@@ -62,8 +62,8 @@ function Portraits() {
     </StudioTemplatePage>
   );
 }
-function PortraitsPage() {
-  return <Portraits key={useStudioPageKey()} />;
+function PortraitsPage({ off }: { off?: boolean }) {
+  return <Portraits key={useStudioPageKey()} off={off} />;
 }
 
 const RUN = {
@@ -122,6 +122,19 @@ describe('a template on the studio page', () => {
     expect(asked('POST', '/api/anime-studio/runs/run-1/resume')).toHaveLength(1);
     expect(mocks.requests.length).toBeGreaterThanOrEqual(6);
     for (const { url } of mocks.requests) expect(url).toMatch(/\?template=portraits$/);
+  });
+
+  it('makes nothing new once switched off, and still opens the scenes made before (owner, 2026-12-31)', async () => {
+    mocks.answers['GET /api/anime-studio/runs'] = { runs: [{ ...RUN, status: 'succeeded', stageLabel: 'Done', video: { generationId: 'g', url: 'https://cdn.test/clip.mp4' } }] };
+    render(<PortraitsPage off />);
+    expect(screen.getByText('Portraits is not available right now')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Who')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Make it/ })).toBeNull();
+    expect(screen.queryByText('Your clip shows here while it is made.')).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Done/ }));
+    expect(await screen.findByTestId('clip')).toHaveAttribute('data-src', 'https://cdn.test/clip.mp4');
+    expect(screen.getByText('The scenes you made are still here.')).toBeInTheDocument();
   });
 
   it('draws a tall scene whole, and calls one with no words and no title by the template\'s name', async () => {

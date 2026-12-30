@@ -84,6 +84,8 @@ export interface PresetSummary {
 /** `GET /api/presets?platform=web|mobile`. */
 export interface PresetListResponse {
   presets: PresetSummary[];
+  /** The studio's own templates that are switched on, by id. A server that could not say leaves it out. */
+  studioTemplates?: string[];
 }
 
 /** `GET /api/presets/:slug`, with `?version=` for a tester. */
@@ -347,6 +349,12 @@ export function readPresetSummary(value: unknown): PresetSummary | null {
 export function readPresetList(value: unknown): PresetSummary[] {
   if (!isRecord(value) || !Array.isArray(value.presets)) return [];
   return value.presets.map(readPresetSummary).filter((preset): preset is PresetSummary => preset !== null);
+}
+
+/** The studio's templates `GET /api/presets` says are on, or null from an answer that does not say. */
+export function readShownStudioTemplates(value: unknown): string[] | null {
+  if (!isRecord(value) || !Array.isArray(value.studioTemplates)) return null;
+  return value.studioTemplates.filter((template): template is string => typeof template === 'string');
 }
 
 const STATUS_PATHS: ReadonlySet<string> = new Set(['/api/generate-image', '/api/generate-video', '/api/generate']);

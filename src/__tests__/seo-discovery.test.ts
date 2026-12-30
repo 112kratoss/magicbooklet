@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     templates: vi.fn(),
+    studioTemplates: vi.fn(),
 }));
 
 vi.mock('@/lib/sitemap-entries', () => ({
     getIndexableShowcasePosts: async () => [],
     getIndexableCreators: async () => [],
     getIndexableTemplates: () => mocks.templates(),
+}));
+
+vi.mock('@/lib/studio-template-switches', () => ({
+    loadShownStudioTemplates: () => mocks.studioTemplates(),
 }));
 
 vi.mock('@/lib/model-pages', () => ({
@@ -32,6 +37,7 @@ describe('sitemap routes (SEO audit, 2026-11-13)', () => {
     beforeEach(() => {
         mocks.templates.mockReset();
         mocks.templates.mockResolvedValue([]);
+        mocks.studioTemplates.mockResolvedValue(STUDIO_TEMPLATE_PAGES.map(({ slug }) => slug));
     });
 
     it('lists the marketplace', async () => {
@@ -44,6 +50,12 @@ describe('sitemap routes (SEO audit, 2026-11-13)', () => {
 
         expect(paths.filter((path) => path.startsWith('/templates'))).toEqual(['/templates', ...STUDIO_TEMPLATE_PAGES.map(({ slug }) => `/templates/${slug}`)]);
         expect(paths).toContain('/templates/anime-studio');
+    });
+
+    it('leaves out one an operator switched off', async () => {
+        mocks.studioTemplates.mockResolvedValue(['in-the-hood']);
+
+        expect((await sitemapPaths()).filter((path) => path.startsWith('/templates'))).toEqual(['/templates', '/templates/in-the-hood']);
     });
 
     it('lists each stored template beside them', async () => {

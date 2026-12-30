@@ -26,6 +26,7 @@ import Referrals from '@/app/admin/(console)/referrals/page';
 import Moderation from '@/app/admin/(console)/moderation/page';
 import History from '@/app/admin/(console)/moderation/history/page';
 import Updates from '@/app/admin/(console)/updates/page';
+import Templates from '@/app/admin/(console)/templates/page';
 import Support from '@/app/admin/(console)/support/page';
 import SupportConversation from '@/app/admin/(console)/support/[conversationId]/page';
 
@@ -45,6 +46,7 @@ const pages = [
   { name: 'moderation', run: () => Moderation() },
   { name: 'moderation history', run: () => History({ searchParams: Promise.resolve({}) }) },
   { name: 'updates', run: () => Updates() },
+  { name: 'templates', run: () => Templates() },
   { name: 'support', run: () => Support({ searchParams: Promise.resolve({}) }) },
   { name: 'support conversation', run: () => SupportConversation({ params: Promise.resolve({ conversationId: '10000000-0000-4000-8000-000000000001' }) }) },
 ];

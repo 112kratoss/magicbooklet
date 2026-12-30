@@ -13,7 +13,7 @@ A browser-only operator console living in the same Next.js app under the
 `src/app/admin/(console)/` route group; `/admin/login` sits outside the group so
 it renders without the console chrome. Areas: overview (reuses the
 `/api/ops/*` collectors), insights, moderation queue, support (the contact form's messages too),
-updates and the roadmap, users & credits, generations, posts, revenue, payouts, referrals, operator
+updates and the roadmap, users & credits, generations, posts, templates, revenue, payouts, referrals, operator
 activity, system. (`/admin/content` was split into Generations and Posts on 2026-12-25 and redirects
 to Posts; the contact queue left System for Support the same day, and its old address follows it.)
 
@@ -168,6 +168,17 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   items are kept here (Exploring, Building; ordered by hand; archived to leave
   it); "Mark shipped" names the published update that announced the item, and
   `ship_support_roadmap_item` alerts everyone who reacted, in the app, once.
+
+- **Templates** (`/admin/templates`, owner 2026-12-31: "a toggle in the admin panel . if turned off
+  it should disappear from the app"): one switch for each of the studio's templates (Anime Studio, In
+  the Hood, Manga to anime), through `POST /api/admin/templates` into `studio_template_switches` (no
+  row means on). Off, it leaves Templates on the website and in both apps, and a new run is refused
+  with the pause's code, `ANIME_STUDIO_DISABLED`, which every installed app reads. A run already
+  started goes on, and its page still opens it. The website's ready-made pages are drawn again at
+  once. The apps read `studioTemplates` in `GET /api/presets` when Templates opens and keep the last
+  answer; their cards ship with the app, so a new template still needs an update to arrive, and can be
+  switched off before it does. One-tap templates pushed with `npm run ops:presets` and creators' own
+  are not here: each has a status of its own.
 
 - **Auth is a single master operator**, not per-person accounts: `ADMIN_USERNAME`
   plus a scrypt `ADMIN_PASSWORD_HASH`, an HMAC session cookie signed with

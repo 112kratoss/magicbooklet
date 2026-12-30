@@ -41,6 +41,7 @@ function dependencies(overrides: Record<string, unknown> = {}) {
     getFeedNetworkKeyHash: vi.fn(() => 'network-hash'),
     logError: vi.fn(),
     listPresets: vi.fn(async () => ({ presets: [SUMMARY] })),
+    listShownStudioTemplates: vi.fn(async () => ['anime-studio']),
     getPreset: vi.fn(async () => ({ preset: SUMMARY })),
     quotePreset: vi.fn(async () => ({ version: 3, costCredits: 168 })),
     ...overrides,
@@ -54,7 +55,7 @@ describe('the preset read routes', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('public, s-maxage=60, stale-while-revalidate=300');
     expect(response.headers.get('Vary')).toContain('Authorization');
-    expect(await response.json()).toEqual({ presets: [SUMMARY] });
+    expect(await response.json()).toEqual({ presets: [SUMMARY], studioTemplates: ['anime-studio'] });
     expect(deps.listPresets).toHaveBeenCalledWith(expect.objectContaining({ platform: 'web' }));
     expect(deps.enforceBackendRateLimit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: 'generation-preset:read', key: 'network-hash' }));
   });
@@ -68,6 +69,15 @@ describe('the preset read routes', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(deps.listPresets).toHaveBeenCalledWith(expect.objectContaining({ platform: 'mobile' }));
     expect(deps.enforceBackendRateLimit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ key: 'user-1' }));
+  });
+
+  it('says which of the studio\'s templates are on, and leaves it out rather than fail when that cannot be read', async () => {
+    const ask = async (deps: ReturnType<typeof dependencies>) => (await getPresetListRouteResponse({ request: request('/api/presets'), dependencies: deps as never })).json();
+    expect(await ask(dependencies())).toEqual({ presets: [SUMMARY], studioTemplates: ['anime-studio'] });
+    expect(await ask(dependencies({ listShownStudioTemplates: vi.fn(async () => []) }))).toEqual({ presets: [SUMMARY], studioTemplates: [] });
+    const broken = dependencies({ listShownStudioTemplates: vi.fn(async () => { throw new Error('no table'); }) });
+    expect(await ask(broken)).toEqual({ presets: [SUMMARY] });
+    expect(broken.logError).toHaveBeenCalledWith('studio_template_switches_read_failed', expect.any(Error));
   });
 
   it('answers a token that does not verify 401, never the visitor\'s answer', async () => {

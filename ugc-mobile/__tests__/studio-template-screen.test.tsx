@@ -20,6 +20,8 @@ const auth = vi.hoisted(() => ({
   },
 }));
 const routes = vi.hoisted(() => ({ push: vi.fn() }));
+/** What the console's switches say: null for no answer to go by. */
+const shown = vi.hoisted(() => ({ templates: null as string[] | null | undefined }));
 const media = vi.hoisted(() => ({ pickMedia: vi.fn(), uploadPickedMedia: vi.fn() }));
 
 vi.mock('react-native', () => ({
@@ -37,6 +39,10 @@ vi.mock('lucide-react-native', () => Object.fromEntries(
   ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'RefreshCw', 'Sparkles', 'X'].map((name) => [name, () => null]),
 ));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
+vi.mock('@/lib/shown-studio-templates', () => ({
+  useShownStudioTemplates: () => shown.templates,
+  isStudioTemplateShown: (list: string[] | null | undefined, template: string) => list === null || Boolean(list?.includes(template)),
+}));
 vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children }: MockProps) => React.createElement('keyboard-area', null, children),
   KeyboardInsetScrollView: ({ children, ...props }: MockProps) => React.createElement('scroll', props, children),
@@ -127,6 +133,7 @@ describe('a template on the studio screen', () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     requests = [];
+    shown.templates = null;
     answers = {
       'POST /api/anime-studio/quote': { body: { quote: { total: 100 } } },
       'GET /api/anime-studio/runs': { body: { runs: [] } },
@@ -299,6 +306,36 @@ describe('a template on the studio screen', () => {
     await renderer.act(async () => { await vi.advanceTimersByTimeAsync(ANIME_STUDIO_POLL_MS); });
     expect(hosts(tree, 'status-block').map(({ props }) => props))
       .toEqual([{ tone: 'danger', title: 'There is nobody in this picture', body: 'Try another one. Nothing was charged.' }]);
+  });
+
+  it('offers nothing to make once switched off, and follows a scene started before that (owner, 2026-12-31)', async () => {
+    const titles = (tree: renderer.ReactTestRenderer) => hosts(tree, 'status-block').map(({ props }) => props.title);
+    shown.templates = ['anime-studio'];
+    let tree = await open();
+    expect(titles(tree)).toEqual(['Portraits is not available right now']);
+    expect(hosts(tree, 'text-input')).toHaveLength(0);
+    expect(hosts(tree, 'primary-button')).toHaveLength(0);
+
+    answers['GET /api/anime-studio/runs'] = { body: { runs: [{ ...RUN, stageLabel: 'Filming' }] } };
+    tree = await open();
+    expect(hosts(tree, 'text').some((node) => node.props.children === 'Filming')).toBe(true);
+
+    // On, or not known yet: the box is there.
+    answers['GET /api/anime-studio/runs'] = { body: { runs: [] } };
+    for (const templates of [['portraits'], undefined]) {
+      shown.templates = templates;
+      expect(hosts(await open(), 'text-input')).toHaveLength(1);
+    }
+  });
+
+  it('keeps the box while a start whose answer was lost can be tried again, switched off or not', async () => {
+    answers['POST /api/anime-studio/runs'] = { status: 500, body: {} };
+    const tree = await open();
+    await press(() => hosts(tree, 'text-input')[0].props.onChangeText('a sailor'));
+    await press(hosts(tree, 'primary-button')[0].props.onPress);
+    shown.templates = [];
+    await renderer.act(async () => { tree.update(<PortraitsScreen />); });
+    expect(hosts(tree, 'primary-button')[0].props.label).toContain('Try again');
   });
 
   it('says it is the template that is paused, and brings a person who signs in back to it', async () => {

@@ -295,6 +295,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   showcase_feed_read_ahead_counters: TELEMETRY,
   showcase_media_revocations: UPLOAD_BOOKKEEPING,
   showcase_saves: NO_TEXT,
+  studio_template_switches: 'a template id of ours, on or off, and who switched it',
   // Help & Support's Updates and Roadmap: reactions, the operator's roadmap and an update's alert fan-out.
   support_roadmap_items: SUPPORT_ROADMAP,
   support_roadmap_reactions: SUPPORT_HUB_REACTIONS,

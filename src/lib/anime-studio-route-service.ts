@@ -34,6 +34,7 @@ import {
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
 import { findStudioRecipe } from '@/lib/studio-recipes';
+import { isStudioTemplateOn } from '@/lib/studio-template-switches';
 import {
   ANIME_STUDIO_NAME,
   ANIME_STUDIO_TEMPLATE_ID,
@@ -73,6 +74,14 @@ function requestedName(input: GenerationRouteOperationInput): string {
 
 function paused(input: GenerationRouteOperationInput): GenerationRouteResult {
   return refused(503, ANIME_STUDIO_DISABLED_CODE, `${requestedName(input)} is paused for now.`);
+}
+
+/**
+ * A template an operator has switched off (`studio-template-switches.ts`) starts nothing new. The
+ * pause's own code, so an app that still draws its card says so rather than offering the price again.
+ */
+function switchedOff(input: GenerationRouteOperationInput): GenerationRouteResult {
+  return refused(503, ANIME_STUDIO_DISABLED_CODE, `${requestedName(input)} is not available right now.`);
 }
 
 function unknownTemplate(): GenerationRouteResult {
@@ -128,6 +137,7 @@ export async function quoteAnimeStudioForRoute(input: GenerationRouteOperationIn
   const recipe = findStudioRecipe(requestedTemplate(input));
   if (!recipe) return unknownTemplate();
   try {
+    if (!(await isStudioTemplateOn(signed.admin, recipe.id))) return switchedOff(input);
     const body = (await input.readRequestBody?.()) as Record<string, unknown> | undefined;
     const surface = generationSafetySurfaceForRequest(input.request);
     const quote = await quoteAnimeStudioRun({
@@ -152,6 +162,7 @@ export async function createAnimeStudioRunForRoute(input: GenerationRouteOperati
   const signed = await signedIn(input);
   if (isResult(signed)) return signed;
   try {
+    if (!(await isStudioTemplateOn(signed.admin, requestedTemplate(input)))) return switchedOff(input);
     const raw = await input.readRequestBody?.();
     const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     // The key travels as the header both clients send on every retry, or in the body.

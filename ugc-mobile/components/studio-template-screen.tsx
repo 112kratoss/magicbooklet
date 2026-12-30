@@ -94,7 +94,9 @@ export function StudioTemplateScreen({ name, tagline, returnTo, studio, children
     >
       {run ? <RunCard run={run} name={name} onResume={studio.resume} resuming={studio.resuming} resumeError={studio.resumeError} /> : null}
 
-      {studio.showsBox ? (
+      {studio.off ? (
+        <StatusBlock title={`${name} is not available right now`} body="Take a look at the other templates." />
+      ) : studio.showsBox ? (
         <View style={{ gap: appTheme.spacing.card }}>
           <AppText variant="body" color="muted">{tagline}</AppText>
           {children}

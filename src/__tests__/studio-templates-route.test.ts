@@ -122,6 +122,39 @@ describe('the studio\'s routes, asked for a template', () => {
     expect(await resumeAnimeStudioRunForRoute(asked('test-template', {}, db.client), id)).toMatchObject({ ok: true, body: { run: { status: 'filming' } } });
   });
 
+  // Owner, 2026-12-31. The pause's code, which every installed app reads: one that still draws the card says why.
+  it('start and price nothing new of a template an operator switched off, and only of that one', async () => {
+    const db = fakeStudioDatabase();
+    db.tables.studio_template_switches.push({ template: 'test-template', is_on: false }, { template: 'in-the-hood', is_on: true });
+    runs.createAnimeStudioRun.mockRejectedValue(new Error('stop here'));
+    for (const route of [quoteAnimeStudioForRoute, createAnimeStudioRunForRoute]) {
+      expect(await route(asked('test-template', {}, db.client)))
+        .toMatchObject({ ok: false, status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Test Template is not available right now.' } });
+    }
+    expect(runs.quoteAnimeStudioRun).not.toHaveBeenCalled();
+    expect(runs.createAnimeStudioRun).not.toHaveBeenCalled();
+
+    // Switched back on, and never touched.
+    for (const template of ['in-the-hood', null]) {
+      expect(await quoteAnimeStudioForRoute(asked(template, {}, db.client))).toMatchObject({ ok: true });
+      await createAnimeStudioRunForRoute(asked(template, {}, db.client));
+    }
+    expect(runs.createAnimeStudioRun).toHaveBeenCalledTimes(2);
+  });
+
+  it('still list, read and go on with a run of a template switched off after it started', async () => {
+    const db = fakeStudioDatabase();
+    const { data } = await db.client.from('anime_studio_runs').insert({
+      user_id: USER, idempotency_key: 'k', template: 'test-template', idea: 'x', given_pictures: null, quoted_credits: 1,
+      status: 'needs_credits', resume_status: 'filming',
+    }).single();
+    const { id } = data as unknown as { id: string };
+    db.tables.studio_template_switches.push({ template: 'test-template', is_on: false });
+    expect((await listAnimeStudioRunsForRoute(asked('test-template', {}, db.client))).body.runs).toHaveLength(1);
+    expect(await getAnimeStudioRunForRoute(asked('test-template', {}, db.client), id)).toMatchObject({ ok: true });
+    expect(await resumeAnimeStudioRunForRoute(asked('test-template', {}, db.client), id)).toMatchObject({ ok: true, body: { run: { status: 'filming' } } });
+  });
+
   it('refuse to price or list a template nobody makes', async () => {
     for (const answer of [await quoteAnimeStudioForRoute(asked('nobody-makes-this')), await listAnimeStudioRunsForRoute(asked('nobody-makes-this'))]) {
       expect(answer).toMatchObject({ ok: false, status: 400, body: { code: 'UNKNOWN_TEMPLATE' } });
