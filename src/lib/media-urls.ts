@@ -14,8 +14,13 @@ export function isMediaBucket(bucket: string): bucket is MediaBucket {
   );
 }
 
+/** An address of the media route, which signs a new Storage address on every request. */
+export function isMediaProxyUrl(url: string): boolean {
+  return url.startsWith('/api/media?');
+}
+
 export function getStoredMediaLocation(outputUrl: string): { bucket: MediaBucket; filePath: string } | null {
-  if (outputUrl.startsWith('/api/media?')) {
+  if (isMediaProxyUrl(outputUrl)) {
     return null;
   }
 
