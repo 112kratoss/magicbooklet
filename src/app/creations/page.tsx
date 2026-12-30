@@ -610,13 +610,20 @@ function buildGenerationStatusRefreshUrl(generationIds: string[]): string {
     }).toString()}`;
 }
 
+function hasGenerationDetails(generation: Generation): boolean {
+    return generation.input_media !== undefined || generation.paywallPrefill !== undefined;
+}
+
 /**
- * Whether the details held for a creation can still be shown. The links they open its files by are
- * signed for an hour, while a tab, and the snapshot a reload draws from, hold them for longer: once
- * one has five minutes or less to live they are read again, or its tile draws a broken image.
+ * Whether the details held for a creation can be shown as they are, or are to be read again. The
+ * links they open its files by are signed for an hour, while a tab, and the snapshot a reload draws
+ * from, hold them for longer: with five minutes or less to live, one would soon draw a broken image.
+ * And a refresh of the list leaves a run of several outputs with its first alone (`output_count`
+ * says how many it made).
  */
-function hasUsableGenerationDetails(generation: Generation): boolean {
-    if (generation.input_media === undefined && generation.paywallPrefill === undefined) return false;
+function hasCurrentGenerationDetails(generation: Generation): boolean {
+    if (!hasGenerationDetails(generation)) return false;
+    if ((generation.output_count ?? 0) > 1 && !generation.output_urls && !generation.source_unavailable_at) return false;
     return ![
         generation.output_url,
         ...(generation.output_urls ?? []),
@@ -724,9 +731,7 @@ function mergeGenerationRefresh(
                 );
                 return preserveStableMediaUrl(matchingPreviousUrl, incomingUrl) ?? incomingUrl;
             })
-            // The list sends a run's first output only: the others its details read stay, unless the
-            // files themselves are gone.
-            : incomingGeneration.source_unavailable_at ? undefined : previousGeneration.output_urls;
+            : incomingGeneration.output_urls;
 
         return {
             ...incomingGeneration,
@@ -919,6 +924,10 @@ export default function CreationsPage() {
     const previewRequestRef = useRef(0);
     // Creations deleted here: an entry that still names one (Forward onto it) opens nothing.
     const deletedGenerationIdsRef = useRef(new Set<string>());
+    // Moved on by a Forward onto a creation to read, so the address's effect runs again for it.
+    const [addressReadsAsked, setAddressReadsAsked] = useState(0);
+    // The creation that effect is reading now.
+    const addressReadInFlightRef = useRef<string | null>(null);
     const [highlightedGenerationId, setHighlightedGenerationId] = useState<string | null>(null);
     // "Post together" (owner, 2026-12-22): the creations chosen for one post, in the order chosen.
     const chosenForPost = usePostTogetherSelection();
@@ -1566,7 +1575,7 @@ export default function CreationsPage() {
         generationId: string,
         generation?: Generation
     ): Promise<Generation> => {
-        if (generation && hasUsableGenerationDetails(generation)) {
+        if (generation && hasCurrentGenerationDetails(generation)) {
             return generation;
         }
 
@@ -1589,7 +1598,8 @@ export default function CreationsPage() {
             }
 
             const loadedGeneration = Array.isArray(data.generations) ? data.generations[0] : null;
-            if (!loadedGeneration) {
+            // Deleted here while it was read: a late answer brings it back to neither the grid nor its details.
+            if (!loadedGeneration || deletedGenerationIdsRef.current.has(generationId)) {
                 throw new Error('Creation details were not found.');
             }
 
@@ -1605,6 +1615,9 @@ export default function CreationsPage() {
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to load creation details.';
             console.error('Failed to load creation details:', error);
+            if (deletedGenerationIdsRef.current.has(generationId)) throw error;
+            // Details read before still have the prompt and the settings to show, if not every picture.
+            if (generation && hasGenerationDetails(generation)) return generation;
             setGenerationDetailError(message);
             throw error;
         } finally {
@@ -1640,7 +1653,11 @@ export default function CreationsPage() {
             (generation) => generation.id === requestedGenerationId
         );
 
+        addressReadInFlightRef.current = requestedGenerationId;
         void loadGenerationById(requestedGenerationId, existingGeneration)
+            .finally(() => {
+                if (addressReadInFlightRef.current === requestedGenerationId) addressReadInFlightRef.current = null;
+            })
             .then((generation) => {
                 if (requestedGenerationRef.current === requestedGenerationId) {
                     setPreviewGen(generation);
@@ -1665,7 +1682,7 @@ export default function CreationsPage() {
                     requestedGenerationRef.current = null;
                 }
             });
-    }, [accessToken, loadGenerationById, requestedGenerationId, userId]);
+    }, [accessToken, addressReadsAsked, loadGenerationById, requestedGenerationId, userId]);
 
     // An alert opens one run: its card is brought into view once it is drawn
     // (a failed run's sits below the whole Completed grid) and ringed until a
@@ -1822,9 +1839,15 @@ export default function CreationsPage() {
             // Forward onto a preview's entry: a creation whose details the page holds opens at once;
             // any other is read by the address's own effect, as a link's is.
             const held = generationsRef.current.find((item) => item.id === generationId);
-            if (held && hasUsableGenerationDetails(held)) {
+            if (held && hasCurrentGenerationDetails(held)) {
                 requestedGenerationRef.current = generationId;
                 setPreviewGen(held);
+            } else if (addressReadInFlightRef.current !== generationId) {
+                // Its effect is asked to run: with Forward pressed right after Back, the router may
+                // never have drawn the address in between, and would hand it nothing new. Not while
+                // it reads this creation: the router may have drawn the address before this event.
+                requestedGenerationRef.current = null;
+                setAddressReadsAsked((count) => count + 1);
             }
         };
         window.addEventListener('popstate', handlePopState);
