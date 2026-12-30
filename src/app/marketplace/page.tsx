@@ -10,6 +10,7 @@ import { logBackendWarning } from '@/lib/backend-logger';
 import { MARKETPLACE_RESOURCE_LIST_CACHE_TAG } from '@/lib/marketplace-resource-list-cache';
 import { MARKETPLACE_INITIAL_PAGE_SIZE } from '@/lib/marketplace-resource-list-cache-policy';
 import { getMarketplaceResourceList } from '@/lib/post-resource-bundles-server';
+import { isGeneratedPreviewImage } from '@/lib/preview-images';
 import { cachePublicPageRead } from '@/lib/public-page-cache';
 import { createMetadata } from '@/lib/seo';
 import { FALLBACK_SOURCE_TOOLS, toSourceToolFilterOptions } from '@/lib/source-tools';
@@ -122,9 +123,16 @@ async function loadMarketplacePage() {
 
 export default async function MarketplacePage() {
   const { initialPage, sourceToolOptions } = await loadMarketplacePage();
+  // A phone's largest paint. A clip's still is otherwise asked for last, since a
+  // `<video>` poster has no priority of its own. Only our bounded preview, which
+  // the tile draws at this very address; any other goes through the optimizer.
+  const firstCover = initialPage?.items[0]?.post?.mediaPreviewUrl;
 
   return (
     <OptionalAuth>
+      {firstCover && isGeneratedPreviewImage(firstCover) ? (
+        <link rel="preload" as="image" href={firstCover} fetchPriority="high" />
+      ) : null}
       <div className="min-h-screen bg-black text-white">
         {/* The emerald and sky bokeh blobs that used to sit here are gone:
             docs/design/design-web.md rules out purely atmospheric backgrounds, and they were

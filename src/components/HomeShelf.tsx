@@ -75,11 +75,17 @@ const ACTION_LOOK: Record<HomeShelfAction['id'], { icon: LucideIcon; accent: UiA
 /** The tools the row ends on: the same catalogue as /create, without the canvas. */
 const START_BLANK_TOOLS = CREATOR_TOOLS.filter((tool) => tool.id !== 'workflow');
 
+/** One card's picture as a data URL, for the page to show before any file has arrived. */
+export type HomeShelfInlinePoster = { creationId: string; dataUrl: string };
+
 export default function HomeShelf({
   items,
   offerFreeToTry,
+  inlinePoster = null,
 }: {
   items: HomeShelfItem[];
+  /** The picture the signed-out page carries within itself (`AnonymousHome`). */
+  inlinePoster?: HomeShelfInlinePoster | null;
   /**
    * True on the signed-out home. "Free to try" promises the welcome credits,
    * which only someone without an account is still owed.
@@ -110,6 +116,7 @@ export default function HomeShelf({
       key={visibleItems.map((item) => `${item.kind}-${item.id}`).join(' ')}
       items={visibleItems}
       offerFreeToTry={offerFreeToTry && welcomePromise}
+      inlinePoster={inlinePoster}
     />
   );
 }
@@ -147,7 +154,15 @@ export function HomeShelfPlaceholder() {
   );
 }
 
-function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offerFreeToTry: boolean }) {
+function HomeShelfRow({
+  items,
+  offerFreeToTry,
+  inlinePoster,
+}: {
+  items: HomeShelfItem[];
+  offerFreeToTry: boolean;
+  inlinePoster: HomeShelfInlinePoster | null;
+}) {
   const trackRef = useRef<HTMLUListElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const { prefersReducedMotion, saveData } = useMediaLoadingPreferences();
@@ -649,6 +664,7 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
               ) : item.kind === 'creation' ? (
                 <CreationCard
                   creation={item}
+                  posterSrc={inlinePoster?.creationId === item.id ? inlinePoster.dataUrl : item.posterUrl}
                   clipId={key}
                   offerFreeToTry={offerFreeToTry}
                   // The row opens the page, so the posters a laptop shows first
@@ -672,6 +688,7 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
 
 function CreationCard({
   creation,
+  posterSrc,
   clipId,
   offerFreeToTry,
   eager,
@@ -679,6 +696,7 @@ function CreationCard({
   hidden = false,
 }: {
   creation: HomeShelfCreation;
+  posterSrc: string;
   /**
    * The id this card plays under: the drawn card's own, since the ring draws
    * each creation twice and either may be the first clip card in view.
@@ -703,7 +721,7 @@ function CreationCard({
       className="home-shelf-card home-shelf-card--media ui-focus-ring group border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-raised)]"
     >
       <OptimizedPreviewImage
-        previewSrc={creation.posterUrl}
+        previewSrc={posterSrc}
         alt=""
         sizes="(min-width: 40rem) 210px, 160px"
         loading={eager ? 'eager' : 'lazy'}

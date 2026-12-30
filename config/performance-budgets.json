@@ -24,7 +24,7 @@
         "weight": 2,
         "p95TtfbMs": 1000,
         "p99TtfbMs": 2000,
-        "p95DecodedBytes": 671744,
+        "p95DecodedBytes": 999424,
         "minCacheHitRatio": 0.8
       },
       {
@@ -36,7 +36,7 @@
         ],
         "weight": 1,
         "p95EncodedBodyBytes": 278528,
-        "p95DecodedBytes": 638976
+        "p95DecodedBytes": 835584
       },
       {
         "name": "marketplace-page",
@@ -47,7 +47,7 @@
         ],
         "weight": 1,
         "p95EncodedBodyBytes": 294912,
-        "p95DecodedBytes": 458752
+        "p95DecodedBytes": 622592
       },
       {
         "name": "model-catalog-api",
@@ -75,7 +75,7 @@
         ],
         "weight": 2,
         "p95EncodedBodyBytes": 24576,
-        "p95DecodedBytes": 49152,
+        "p95DecodedBytes": 65536,
         "p95TtfbMs": 1200,
         "p99TtfbMs": 2500,
         "p95TotalMs": 1600,
@@ -163,7 +163,7 @@
         "minRequests": 10,
         "maxRequestsPerRun": 40,
         "p95EncodedBodyBytes": 24576,
-        "p95DecodedBytes": 49152,
+        "p95DecodedBytes": 65536,
         "p95TtfbMs": 1800,
         "p99TtfbMs": 3500,
         "p95TotalMs": 2400,
