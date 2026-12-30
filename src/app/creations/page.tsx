@@ -631,6 +631,22 @@ function hasCurrentGenerationDetails(generation: Generation): boolean {
     ].some((url) => isSignedMediaUrlExpiring(url));
 }
 
+/**
+ * A creation as its read answers it, with what Studio's cards change taken from the row the page
+ * holds: its archive and its post. The read may have been answered before a change made meanwhile.
+ */
+function withHeldCardState(loaded: Generation, held: Generation): Generation {
+    return {
+        ...loaded,
+        archived_at: held.archived_at,
+        linked_post_id: held.linked_post_id,
+        linked_post_title: held.linked_post_title,
+        linked_post_visibility: held.linked_post_visibility,
+        linked_post_archived_at: held.linked_post_archived_at,
+        linked_post_bundle: held.linked_post_bundle,
+    };
+}
+
 /** Studio's address with a creation open in its preview, or with none; the rest of it kept. */
 function studioPreviewAddress(generationId: string | null): string {
     const params = new URLSearchParams(window.location.search);
@@ -1586,6 +1602,9 @@ export default function CreationsPage() {
 
         setGenerationDetailLoadingId(generationId);
         setGenerationDetailError(null);
+        // The row the page holds once the read has ended: a card's menu may have changed it meanwhile.
+        const readHeld = () => generationsRef.current.find((item) => item.id === generationId);
+        let isGoneFromServer = false;
 
         try {
             const response = await fetch(buildGenerationDetailUrl(generationId), {
@@ -1598,14 +1617,17 @@ export default function CreationsPage() {
             }
 
             const loadedGeneration = Array.isArray(data.generations) ? data.generations[0] : null;
+            isGoneFromServer = Array.isArray(data.generations) && !loadedGeneration;
             // Deleted here while it was read: a late answer brings it back to neither the grid nor its details.
             if (!loadedGeneration || deletedGenerationIdsRef.current.has(generationId)) {
                 throw new Error('Creation details were not found.');
             }
 
+            const held = readHeld();
+            const currentGeneration = held && held !== generation ? withHeldCardState(loadedGeneration, held) : loadedGeneration;
             const mergedGeneration = generation
-                ? mergeGenerationRefresh([generation], [loadedGeneration])[0]
-                : loadedGeneration;
+                ? mergeGenerationRefresh([generation], [currentGeneration])[0]
+                : currentGeneration;
             const previousGenerations = generationsRef.current;
             const nextGenerations = previousGenerations.some((item) => item.id === mergedGeneration.id)
                 ? previousGenerations.map((item) => item.id === mergedGeneration.id ? mergedGeneration : item)
@@ -1616,8 +1638,10 @@ export default function CreationsPage() {
             const message = error instanceof Error ? error.message : 'Failed to load creation details.';
             console.error('Failed to load creation details:', error);
             if (deletedGenerationIdsRef.current.has(generationId)) throw error;
-            // Details read before still have the prompt and the settings to show, if not every picture.
-            if (generation && hasGenerationDetails(generation)) return generation;
+            // Details read before still have the prompt and the settings to show, if not every
+            // picture. Not once the server has the creation no longer: its buttons would act on nothing.
+            const held = readHeld() ?? generation;
+            if (!isGoneFromServer && held && hasGenerationDetails(held)) return held;
             setGenerationDetailError(message);
             throw error;
         } finally {
