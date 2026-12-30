@@ -282,8 +282,8 @@ describe('a refused film', () => {
 describe('the instructions', () => {
   it('hold a longer film to more of everything', () => {
     const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
-    expect(short).toContain('4 to 5 shots');
-    expect(long).toContain('30 to 38 shots');
+    expect(short).toContain('6 to 8 shots');
+    expect(long).toContain('34 to 42 shots');
     expect(long).toContain('This film has at least 59.');
   });
 
@@ -298,32 +298,53 @@ describe('the instructions', () => {
     expect(told).toContain('somebody whose own look or power it is');
   });
 
-  it('hold no more hits in one unbroken shot than can be told apart', () => {
+  it('give every exchange a shot of its own', () => {
+    // The live "ichigo vs zoro" (2026-12-30) held three to seven moves a shot, and those shots came back
+    // hidden in an explosion or melted together; the liked Kling fights give each one its own shot.
     for (const durationSeconds of [5, 10, 15, 30, 45]) {
       const told = animeStudioInstructions({ ...INPUT, durationSeconds });
-      expect(told).not.toContain('five or more hits');
-      expect(told).toContain('holds more than four hits');
+      expect(told).toContain('is one exchange: one attack and its answer, at most two hits and never more than two in one second, and nothing else happens in it');
+      expect(told).not.toContain('holds more than four hits');
+      expect(told).not.toContain('continuous take of 2 to 2.5 seconds');
     }
-    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 15 })).toContain('One of them is a continuous take of 2 to 2.5 seconds that holds three or four hits.');
-    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 30 })).toContain('that hold three or four hits each.');
+  });
+
+  it('give a transformation its own shot, in full view', () => {
+    // Bankai came back inside its own black smoke, sharing a shot with a throw and a slash.
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('A transformation is an exchange of its own, its own shot of 0.6 to 1 second');
+    expect(told).toContain('never hidden in the smoke, glow or dark it gives off');
+    expect(told).not.toContain('that same movement becomes the next strike');
+  });
+
+  it('stop dead in silence before the finishing blow, every time', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('The one still moment, and every fight has it: a dead stop of 0.3 to 0.5 seconds, a shot of its own right before the finishing blow, in total silence.');
+    expect(told).toContain('Empty only in an ink drawing, the dead stop and the last shot.');
+    expect(told).toContain('the total silence of the dead stop before the finishing blow');
+    expect(told).toContain('that the dead stop stands right before the finishing blow');
+    // The check that every shot holds a hit must not take the stop out again.
+    expect(told).toContain('is without one, the dead stop aside');
+    expect(told).not.toContain('The one still moment allowed');
   });
 
   it('make up for the hits one shot may no longer hold with more shots', () => {
     // Held to four hits a shot and to nothing else, the writer made a slower film instead of a faster cut.
     const told = animeStudioInstructions({ ...INPUT, durationSeconds: 30 });
-    expect(told).toContain('22 to 28 shots');
+    expect(told).toContain('24 to 30 shots');
     expect(told).toContain('This film has at least 39.');
-    // What is asked for fits at any length, even in the fewest shots, with an ink drawing and a last picture that hold no hit.
+    // What is asked for fits at any length, even in the fewest shots at two hits each, with an ink drawing, the dead stop and a last picture that hold no hit.
     for (const durationSeconds of [5, 10, 15, 30, 45]) {
       const [, least, hits] = /(\d+) to \d+ shots[\s\S]*This film has at least (\d+)\./.exec(animeStudioInstructions({ ...INPUT, durationSeconds }))!.map(Number);
-      expect(hits).toBeLessThanOrEqual((least - 2) * 4);
+      expect(hits).toBeLessThanOrEqual((least - 3) * 2);
       expect(hits).toBeLessThanOrEqual((durationSeconds - 1.6) * 2);
     }
   });
 
   it('show a shot that keeps the limit, and count a rush of blows as one', () => {
     const told = animeStudioInstructions(INPUT);
-    expect(told).toContain('A good event, of two seconds and three hits,');
+    expect(told).toContain('A good event, of one second and one exchange,');
+    expect(told).not.toContain('of two seconds and three hits');
     expect(told).not.toContain('his low sweep is jumped over');
     expect(told).toContain('is told as one hit and counts as one');
   });
