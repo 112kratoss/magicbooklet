@@ -53,7 +53,8 @@ per second: **4 / 9 / 10 / 22 credits per second** at 360p / 720p / 1080p / 4K. 
 ## Shipped (2026-11-14)
 
 - App id `gemini-omni-1.2-flash` ("Gemini Omni 1.2 Flash"), provider `gemini-omni`, maker Google,
-  on `video-v1`. Resolutions 360p, 720p, 1080p, 4k; 3–15 s, default 6; ratios 16:9 and 9:16.
+  on `video-v1`. Resolutions 360p, 720p, 1080p, 4k; 3–15 s, default 6 (5 since
+  2026-12-30, when it became the default video model); ratios 16:9 and 9:16.
 - Inputs: up to 6 reference pictures, or a start frame with an optional end frame — the spec's
   mutual exclusion, as the catalog's either/or. A frame pair longer than 10 s is refused at the
   quote and at the start, before any hold.

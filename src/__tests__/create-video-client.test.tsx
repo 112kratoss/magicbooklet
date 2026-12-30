@@ -4862,21 +4862,23 @@ describe('CreateVideoClient Kling video elements', () => {
   describe('the catalog default', () => {
     const publishedCatalog = serverCatalog.buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 
-    it('opens on Seedance 2 Mini at 480p for 5 s without sound, 19 credits', async () => {
-      expect(publishedCatalog.defaults.video).toBe('seedance-2-mini');
-      modelCatalogState.videoDefault = 'seedance-2-mini';
+    it('opens on Gemini Omni 1.2 Flash at 360p for 5 s, 20 credits', async () => {
+      expect(publishedCatalog.defaults.video).toBe('gemini-omni-1.2-flash');
+      modelCatalogState.videoDefault = 'gemini-omni-1.2-flash';
       modelCatalogState.extraModels = publishedCatalog.models
-        .filter((model) => model.id === 'seedance-2-mini') as unknown as Array<Record<string, unknown>>;
+        .filter((model) => model.id === 'gemini-omni-1.2-flash') as unknown as Array<Record<string, unknown>>;
       render(<CreateVideoClient prefill={{}} />);
 
-      await waitFor(() => expect(quoteStandIn.lastRequest()?.modelId).toBe('seedance-2-mini'));
+      await waitFor(() => expect(quoteStandIn.lastRequest()?.modelId).toBe('gemini-omni-1.2-flash'));
       const request = quoteStandIn.lastRequest()!;
-      expect(request.settings).toMatchObject({ aspectRatio: '16:9', resolution: '480p', duration: 5, sound: false });
+      expect(request.settings).toMatchObject({ aspectRatio: '16:9', resolution: '360p', duration: 5 });
       expect(screen.getByRole('button', { name: /^Generation settings: / }))
-        .toHaveAccessibleName('Generation settings: 480P · 16:9 · 5s · Sound off');
+        .toHaveAccessibleName('Generation settings: 360P · 16:9 · 5s');
       // The server's own price for the request the page asks.
-      expect(serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits).toBe(19);
+      expect(serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits).toBe(20);
     });
+
+    // The tests below are about how the page takes a default, whichever it is: they publish Seedance 2 Mini as theirs.
 
     /** Seedance 2 Mini as published, with its control defaults replaced where named. */
     function miniWithDefaults(defaults: Record<string, string | number | boolean>) {
@@ -5255,7 +5257,8 @@ describe('CreateVideoClient Kling video elements', () => {
      */
     describe('the server\'s opening', () => {
       function openingFor(link: CreatorOpeningLink = {}, costCredits: number | null = 19): CreatorOpening {
-        const opening = creatorOpeningFromCatalog({ ...publishedCatalog, revision: modelCatalogState.revision }, 'video', link)!;
+        const defaults = { ...publishedCatalog.defaults, video: 'seedance-2-mini' };
+        const opening = creatorOpeningFromCatalog({ ...publishedCatalog, defaults, revision: modelCatalogState.revision }, 'video', link)!;
         return { ...opening, costCredits };
       }
       const modelChipName = () => document.querySelector('button[aria-haspopup="listbox"]')?.textContent?.trim();
@@ -5341,6 +5344,17 @@ describe('CreateVideoClient Kling video elements', () => {
         await waitFor(() => expect(costShown()).toBe('Calculating...'));
         expect(generateButton()).not.toHaveAttribute('aria-busy');
         expect(barNote()).not.toHaveTextContent('Leaves 9981');
+      });
+
+      it('draws the default people get today, inside the welcome credits', () => {
+        authState.signedIn = false;
+        modelCatalogState.withoutCatalog = true;
+        const opening = { ...creatorOpeningFromCatalog({ ...publishedCatalog, revision: modelCatalogState.revision }, 'video')!, costCredits: 20 };
+        expect(serverRendered(<CreateVideoClient prefill={{}} visitorWelcomeCredits={25} opening={opening} />)).toEqual({
+          chip: 'Gemini Omni 1.2 Flash',
+          settings: '360P · 16:9 · 5s',
+          note: 'New accounts get 25 free creditsThis run 20 · leaves 5',
+        });
       });
 
       it('draws the default, its settings and its price before the catalog is in', () => {

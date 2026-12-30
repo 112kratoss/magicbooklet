@@ -158,7 +158,7 @@ describe('creator auth return paths', () => {
   // The code catalog's defaults and prices, which are production's.
   it('hands each creator the run it opens on, a link\'s model at its own price, and a remix none', async () => {
     render(await CreateVideoPage({ searchParams: Promise.resolve({}) }));
-    expect(state.clientProps.video).toMatchObject({ opening: { modelId: 'seedance-2-mini', costCredits: 19 } });
+    expect(state.clientProps.video).toMatchObject({ opening: { modelId: 'gemini-omni-1.2-flash', costCredits: 20 } });
     cleanup();
 
     render(await CreateVideoPage({ searchParams: Promise.resolve({ model: 'kling-3.0-video', aspectRatio: '9:16' }) }));

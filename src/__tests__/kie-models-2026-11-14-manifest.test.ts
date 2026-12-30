@@ -10,6 +10,7 @@ import {
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
+import { catalogBeforeOmniDefault } from './fixtures/default-video-omni-2026-12-30';
 
 /**
  * Release 2026-11-14-kie-models: Seedream 5.5, GPT Image 2.6 and MiniMax H3 Image (images),
@@ -58,8 +59,8 @@ const ADDED = ['seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image', 'kling-4.0-f
 const IMAGES = ['seedream-5.5', 'gpt-image-2.6', 'minimax-h3-image'];
 const VIDEOS = ['kling-4.0-flash', 'gemini-omni-1.2-flash'];
 
-const catalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
-const mobileCatalog = catalogBeforeKieSync(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
+const catalog = catalogBeforeKieSync(catalogBeforeOmniDefault(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const mobileCatalog = catalogBeforeKieSync(catalogBeforeOmniDefault(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
 const operations = new Map(
   operationsBeforeKieSync(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
 );

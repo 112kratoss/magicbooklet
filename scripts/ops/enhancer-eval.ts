@@ -517,7 +517,7 @@ const CASES: EvalCase[] = [
       },
     ],
   },
-  // Seedance 2 Mini (the default video model) and Kling 3.0 Video by their vendors' guides and
+  // Seedance 2 Mini (the default video model until 2026-12-30) and Kling 3.0 Video by their vendors' guides and
   // Kie's limits (2026-12-14): no label of the planner's own, the creator's exclusions kept, a
   // start frame not described back, a shot inside the 500 characters Kie takes for one.
   {

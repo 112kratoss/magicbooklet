@@ -401,7 +401,7 @@ describe('Model Pricing', () => {
             expect(getVideoCost('gemini-omni-1.2-flash', { resolution: '1080p', durationSeconds: 10, hasReferenceImage: true })).toBe(100);
             expect(getVideoCost('gemini-omni-1.2-flash', { resolution: '4k', durationSeconds: 15 })).toBe(330);
             expect(getVideoDurationRange('kling-4.0-flash')).toEqual({ min: 3, max: 20, default: 5 });
-            expect(getVideoDurationRange('gemini-omni-1.2-flash')).toEqual({ min: 3, max: 15, default: 6 });
+            expect(getVideoDurationRange('gemini-omni-1.2-flash')).toEqual({ min: 3, max: 15, default: 5 });
         });
         it('prices Nano Banana 3 by tier, and Kling Image 4.0 with 0.5 for every picture, rounded up', () => {
             // docs/model-api-references/nano-banana-3.md and kling-4-0-image.md, read 2026-12-12.

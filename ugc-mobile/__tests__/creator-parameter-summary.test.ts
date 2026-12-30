@@ -58,13 +58,15 @@ describe('the video bar summary', () => {
     expect(creatorParameterSummary(draft, { controls: [] })).toBe('480P · 9:16 · 5s');
   });
 
-  it('says the sound of the app\'s opening before its model is in, as the model then does', () => {
-    const draft = createOpeningCreationDraft('video');
-    expect(creatorParameterSummary(draft, null, APP_CREATOR_OPENINGS.video)).toBe('480P · 16:9 · 5s · Sound off');
-    expect(creatorParameterSummary(draft, null)).toBe('480P · 16:9 · 5s');
-    // An opening with no sound to switch says none, and once the model is in its controls decide.
-    expect(creatorParameterSummary(draft, null, { settings: { resolution: '480p' } })).toBe('480P · 16:9 · 5s');
-    expect(creatorParameterSummary(draft, { controls: [] }, APP_CREATOR_OPENINGS.video)).toBe('480P · 16:9 · 5s');
+  it('says the sound of an opening before its model is in, as the model then does', () => {
+    const draft = { ...createOpeningCreationDraft('video'), sound: false };
+    // The app's own opening has no sound to switch, so it says none.
+    expect(creatorParameterSummary(draft, null, APP_CREATOR_OPENINGS.video)).toBe('360P · 16:9 · 5s');
+    const withSound = { settings: { ...APP_CREATOR_OPENINGS.video.settings, sound: false } };
+    expect(creatorParameterSummary(draft, null, withSound)).toBe('360P · 16:9 · 5s · Sound off');
+    expect(creatorParameterSummary(draft, null)).toBe('360P · 16:9 · 5s');
+    // Once the model is in, its controls decide.
+    expect(creatorParameterSummary(draft, { controls: [] }, withSound)).toBe('360P · 16:9 · 5s');
   });
 
   it('gives a multi-shot run\'s length as its shots together, as the request sends them', () => {

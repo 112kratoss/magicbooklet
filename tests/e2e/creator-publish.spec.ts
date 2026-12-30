@@ -177,7 +177,8 @@ async function answerApi(page: Page, answers: Answers) {
   });
 }
 
-async function runToDone(page: Page, path = '/create-video') {
+/** The link names the model, so the run and its price stay these whatever the default is. */
+async function runToDone(page: Page, path = '/create-video?model=seedance-2-mini') {
   await page.goto(path, COLD_PAGE);
   // The prompt box takes in what was typed before the page's script ran. Generate shows the server's
   // price from the first paint, held: only the page's script enables it, once the page has hydrated and

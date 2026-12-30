@@ -274,8 +274,9 @@ publish.
 The app's guided first video, a new account's first run, opens on the catalog's default video model at its
 published settings, so a release that changes the default changes it too, with no app update (since 2026-12-25;
 a bundle from before that starts on Seedance 2 Mini at 480p for 5 s, written into the app). A new account has
-only its welcome credits, so keep the default within the `welcome_credits_v1` grant
-(`src/__tests__/default-video-price.test.ts` prices it with the code catalog).
+only its welcome credits, and many people press Enhance before their first run, so keep the default and one
+Enhance within the `welcome_credits_v1` grant (`src/__tests__/default-video-price.test.ts` prices both with the
+code catalog).
 
 The catalog's default model is also the one each creator opens on when nothing else chose one. The web
 creators draw it from their first paint: each page's server reads the published default, or a link's model,

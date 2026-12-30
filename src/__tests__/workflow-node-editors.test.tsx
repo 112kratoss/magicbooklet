@@ -416,7 +416,7 @@ describe('WorkflowNodeEditors', () => {
     const menu = screen.getByLabelText('Model') as HTMLSelectElement;
     const groups = Array.from(menu.querySelectorAll('optgroup'));
     expect(groups.map((group) => group.label)).toEqual(['Recommended', 'More models, newest first', 'Older versions']);
-    expect(groups[0].querySelector('option')).toHaveTextContent('Seedance 2 Mini');
+    expect(groups[0].querySelector('option')).toHaveTextContent('Gemini Omni 1.2 Flash');
     expect(Array.from(groups[2].querySelectorAll('option')).map((option) => option.textContent)).toContain('Seedance 2');
     expect(Array.from(menu.options).map((option) => option.value)).toEqual(
       buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.filter(({ kind }) => kind === 'video').map(({ id }) => id),
