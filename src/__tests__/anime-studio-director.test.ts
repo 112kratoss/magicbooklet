@@ -283,8 +283,8 @@ describe('the instructions', () => {
   it('hold a longer film to more of everything', () => {
     const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
     expect(short).toContain('6 to 8 shots');
-    expect(long).toContain('34 to 42 shots');
-    expect(long).toContain('This film has at least 59.');
+    expect(long).toContain('40 to 48 shots');
+    expect(long).toContain('This film has at least 57.');
   });
 
   it('keep a fast body one solid body, never a ghost of itself', () => {
@@ -309,6 +309,25 @@ describe('the instructions', () => {
     }
   });
 
+  it('keep a throw in the exchange it answers, and give each hitless shot the same name everywhere', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('The throw or slam that answers an attack is part of its exchange; where the body lands, far across the place, is the next shot.');
+    // A change of form has one hit, and the shot after an ink drawing has its landing: only the ink drawing, the
+    // dead stop and the last shot are without one, in bHits and in STEP 7 alike.
+    expect(told).toContain('Its one hit is what the change itself does to the other');
+    expect(told).toContain("which is that shot's hit");
+    expect(told).toContain('Empty only in an ink drawing, the dead stop and the last shot.');
+    // The example names its fighters as every event must.
+    expect(told).toContain("spinning into THE COOK's crossed forearms");
+  });
+
+  it('keep the exchanges and the dead stop out of a film that is no fight', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('none of the counts of shots and hits below hold, nor the exchanges or the dead stop');
+    expect(told).toContain('in a fight, the total silence of the dead stop');
+    expect(told).toContain('that in a fight every shot is one exchange');
+  });
+
   it('give a transformation its own shot, in full view', () => {
     // Bankai came back inside its own black smoke, sharing a shot with a throw and a slash.
     const told = animeStudioInstructions(INPUT);
@@ -324,20 +343,30 @@ describe('the instructions', () => {
     expect(told).toContain('the total silence of the dead stop before the finishing blow');
     expect(told).toContain('that the dead stop stands right before the finishing blow');
     // The check that every shot holds a hit must not take the stop out again.
-    expect(told).toContain('is without one, the dead stop aside');
+    expect(told).toContain('is without one but an ink drawing and the dead stop');
+    // Nor the pace rule, nor the ban on standing and waiting, nor the words an event may not use (review of #1232).
+    expect(told).toContain('never more than 1.2 seconds pass without one, the dead stop aside');
+    expect(told).toContain('outside the dead stop nobody stands, poses, stares, floats or waits');
+    expect(told).toContain('The dead stop is the one still event, told by what still moves in it.');
+    expect(told).not.toContain('a breath apart');
     expect(told).not.toContain('The one still moment allowed');
   });
 
   it('make up for the hits one shot may no longer hold with more shots', () => {
     // Held to four hits a shot and to nothing else, the writer made a slower film instead of a faster cut.
     const told = animeStudioInstructions({ ...INPUT, durationSeconds: 30 });
-    expect(told).toContain('24 to 30 shots');
-    expect(told).toContain('This film has at least 39.');
-    // What is asked for fits at any length, even in the fewest shots at two hits each, with an ink drawing, the dead stop and a last picture that hold no hit.
+    expect(told).toContain('26 to 32 shots');
+    expect(told).toContain('This film has at least 36.');
+    // What is asked for fits at any length, with room to spare (review of #1232): in the time no line, ink drawing,
+    // dead stop or last picture takes, at two hits a second at most, plus two under each line; and in the fewest
+    // shots, at two a shot, beside the ink drawing, the dead stop, the last picture and a change of form.
     for (const durationSeconds of [5, 10, 15, 30, 45]) {
-      const [, least, hits] = /(\d+) to \d+ shots[\s\S]*This film has at least (\d+)\./.exec(animeStudioInstructions({ ...INPUT, durationSeconds }))!.map(Number);
-      expect(hits).toBeLessThanOrEqual((least - 3) * 2);
-      expect(hits).toBeLessThanOrEqual((durationSeconds - 1.6) * 2);
+      const told = animeStudioInstructions({ ...INPUT, durationSeconds });
+      const [, least, hits] = /(\d+) to \d+ shots[\s\S]*This film has at least (\d+)\./.exec(told)!.map(Number);
+      const lines = Number(/Lines: at most (\d+) in the film/.exec(told)![1]);
+      const fought = durationSeconds - lines * 2.2 - 2;
+      expect(hits).toBeLessThanOrEqual(0.9 * (fought * 2 + lines * 2));
+      expect(hits).toBeLessThanOrEqual(0.9 * (least - 4) * 2);
     }
   });
 
@@ -347,6 +376,21 @@ describe('the instructions', () => {
     expect(told).not.toContain('of two seconds and three hits');
     expect(told).not.toContain('his low sweep is jumped over');
     expect(told).toContain('is told as one hit and counts as one');
+  });
+
+  it('keep the time a line needs among the short shots of one exchange each', () => {
+    // Review of #1232: 15 s in the new range, three nine-kana lines written short, and the last scaling took the
+    // end of every line again ("Serious Punch").
+    const line = { speaker: 'A', words: 'あ'.repeat(9), meaning: '', delivery: '', callsMove: false };
+    const shots = [
+      ...[0, 1, 2].map(() => ({ line, seconds: 1.2 })),
+      ...Array.from({ length: 10 }, () => ({ line: null, seconds: 0.8 })),
+      { line: null, seconds: 0.3 }, { line: null, seconds: 0.3 }, { line: null, seconds: 0.4 }, { line: null, seconds: 1.3 },
+    ];
+    const lengths = shotSeconds(shots, 15);
+    const voice = 0.95 + spokenSeconds(line.words);
+    for (const length of lengths.slice(0, 3)) expect(length).toBeGreaterThanOrEqual(voice - 1e-9);
+    expect(lengths.reduce((sum, length) => sum + length, 0)).toBeCloseTo(15, 6);
   });
 
   it('tell a line the time the film gives it', () => {

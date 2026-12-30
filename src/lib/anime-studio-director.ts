@@ -93,20 +93,29 @@ export const DIRECTOR_SCHEMA = record({
   step7Title: TEXT,
 }) as Record<string, unknown>;
 
+/** What a shot with a line takes: the voice of nine kana (`languageRules`), with its exchange going on under it. */
+const LINE_SHOT_SECONDS = 2.2;
+/** What holds no exchange: the dead stop (about 0.4), one ink drawing (0.3) and the last picture (1.3). */
+const UNFOUGHT_SECONDS = 2;
+
 /**
  * How much a film of this length holds. One exchange a shot (owner, 2026-12-30: "Change the director",
  * after the liked Kling fights were found to give every beat its own shot; "exchange" in the prompt, since
- * the story's beats are another thing): the shots are as many as the hits need at two a shot, with an ink
- * drawing, the dead stop and the last picture holding none.
+ * the story's beats are another thing). The hits are worked out from the time that can hold them, at 1.8 a
+ * second of it and about one in each shot with a line, since no shot holds more than two in a second; the
+ * shots are as many as those hits need, with the lines, the ink drawing, the dead stop, the last picture and
+ * a change of form beside them.
  */
 function measures(seconds: number) {
   const lines = seconds <= 5 ? 1 : seconds <= 10 ? 2 : seconds <= 15 ? 3 : seconds < 45 ? 5 : 7;
-  const [least, most] = seconds <= 5 ? [6, 8] : seconds <= 10 ? [10, 13] : seconds <= 15 ? [13, 17] : seconds < 45 ? [24, 30] : [34, 42];
+  const [least, most] = seconds <= 5 ? [6, 8] : seconds <= 10 ? [9, 12] : seconds <= 15 ? [13, 16] : seconds < 45 ? [26, 32] : [40, 48];
+  const fought = Math.max(0, seconds - lines * LINE_SHOT_SECONDS - UNFOUGHT_SECONDS);
   return {
     lines,
     least,
     most,
-    hits: Math.round((seconds - lines * 0.8) * (seconds <= 5 ? 1.2 : seconds > 15 ? 1.5 : 1.6)),
+    fought,
+    hits: Math.max(3, Math.round(fought * 1.8 + lines)),
     beats: seconds <= 10 ? 'two or three' : seconds <= 15 ? 'three or four' : seconds < 45 ? 'five or six' : 'six to eight',
   };
 }
@@ -144,7 +153,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     '- turn: the moment nobody expects, past the middle. It comes out of something already seen.',
     '- ending: the decisive blow, and the last picture, which answers the question. Something seen in the first two seconds comes back in it, changed.',
     'Everything the idea asks for is in the story at the size it asks for: its place, powers, rules, lines, winner, ending. A long idea is a finished plan: carry it, and where it has more moments than the film has time for, keep the biggest ones whole, from its first to its ending, and leave the smaller ones out. You invent only what it leaves open. When it names no winner, pick the one the story earns. Never a truce, a handshake or respect nobody asked for.',
-    'When the idea is no fight, chase or battle, the same steps make its story: a want, a turn, a last picture. It is then paced by itself: as many shots as its moments need, of 1.5 to 4 seconds; bHits holds what each body does; none of the counts of shots and hits below hold, and nothing becomes a fight that nobody asked for. A quiet scene stays quiet, a joke stays a joke.',
+    'When the idea is no fight, chase or battle, the same steps make its story: a want, a turn, a last picture. It is then paced by itself: as many shots as its moments need, of 1.5 to 4 seconds; bHits holds what each body does; none of the counts of shots and hits below hold, nor the exchanges or the dead stop, and nothing becomes a fight that nobody asked for. A quiet scene stays quiet, a joke stays a joke.',
     '',
     'STEP 2, THE CAST',
     'They are exactly the characters the idea names, as fans know them, with their own hair, build, clothes, marks and colours. Never an original design, a variation or a stand-in. Only their names stay out of the film\'s text:',
@@ -168,12 +177,12 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
       : 'step3StartsOnSheet: true when the picture the film starts on is no moment of a film but a sheet: a character sheet, a storyboard, several pictures on one page. It is then shown for a second before shot 1, which is the first moment of the story, full screen, with the cast and the place as the sheet draws them.',
     '',
     'STEP 4, THE SCRIPT',
-    `${size.least} to ${size.most} shots, about ${seconds} seconds in all. Give each its length by feel and do no sums: they are scaled to the exact total. Most run 0.5 to 1.4 seconds, an ink drawing of an impact 0.2 to 0.4. Three shots of one length in a row are a slideshow. Every shot, and every moment of an unbroken take, is one exchange: one attack and its answer, at most two hits and never more than two in one second, and nothing else happens in it. The next attack, a change of form, a body driven into the ground, a throw across the place: each is the next shot. Past one exchange the film model melts the moves into each other and hides them in smoke and sparks. A faster fight is more shots, never more in a shot and never fewer hits.`,
-    `Pace decides everything else. A fight is measured in hits: a strike that lands, is blocked, caught or dodged by a hair, or a body thrown, slammed or driven along the ground. This film has at least ${size.hits}. From the first shot to the finishing blow never more than 1.2 seconds pass without one, whatever else a shot is for: nobody stands, poses, stares, floats or waits, and nothing is shown for its own sake. Each of these happens inside the fight, with a body in motion:`,
+    `${size.least} to ${size.most} shots, about ${seconds} seconds in all. Give each its length by feel and do no sums: they are scaled to the exact total. Most run 0.5 to 1.4 seconds, a shot with a line as long as its voice needs (below), an ink drawing of an impact 0.2 to 0.4. Three shots of one length in a row are a slideshow. Every shot, and every moment of an unbroken take, is one exchange: one attack and its answer, at most two hits and never more than two in one second, and nothing else happens in it. The next attack and a change of form are the next shot. The throw or slam that answers an attack is part of its exchange; where the body lands, far across the place, is the next shot. Past one exchange the film model melts the moves into each other and hides them in smoke and sparks. A faster fight is more shots, never more in a shot and never fewer hits.`,
+    `Pace decides everything else. A fight is measured in hits: a strike that lands, is blocked, caught or dodged by a hair, or a body thrown, slammed or driven along the ground. This film has at least ${size.hits}. From the first shot to the finishing blow never more than 1.2 seconds pass without one, the dead stop aside, whatever else a shot is for: outside the dead stop nobody stands, poses, stares, floats or waits, and nothing is shown for its own sake. Each of these happens inside the fight, with a body in motion:`,
     '- A line is shouted or thrown out in mid-move, a charge, a skid, a turn out of a guard, and the blow lands as it ends.',
-    '- A transformation is an exchange of its own, its own shot of 0.6 to 1 second: it breaks out of the hit that ends the shot before, the body changes from feet to hair in full view, never hidden in the smoke, glow or dark it gives off, and the next shot opens on the new form already striking. The only hit in it is what the change itself does to the other.',
+    '- A transformation is an exchange of its own, its own shot of 0.6 to 1 second: it breaks out of the hit that ends the shot before, the body changes from feet to hair in full view, never hidden in the smoke, glow or dark it gives off, and the next shot opens on the new form already striking. Its one hit is what the change itself does to the other: a blast, a shove, a blade knocked away.',
     '- A wide view is of something huge that happens to them, 0.8 seconds or less, and even there each fighter stands at least a quarter of the frame high, never a dot. In every other shot the nearer fighter fills at least half the height of the frame, a view from overhead included. Never an empty place.',
-    '- The one still moment, and every fight has it: a dead stop of 0.3 to 0.5 seconds, a shot of its own right before the finishing blow, in total silence. Both fighters frozen a breath apart, only hair, cloth or dust still moving. The finishing blow is the next shot.',
+    '- The one still moment, and every fight has it: a dead stop of 0.3 to 0.5 seconds, a shot of its own right before the finishing blow, in total silence. Both fighters are stock-still an arm\'s length apart, and its event says only what still moves: hair, cloth or dust. The finishing blow is the next shot.',
     'Both fighters act in every exchange: while one strikes, the other is already slipping, guarding, countering or falling. Both win exchanges, or there is no story. Hits differ in kind, never the same twice running: straight, hook, elbow, knee, roundhouse, spinning heel, a sweep jumped over, a grab and throw, a slam, a wall run, a double clash that hurls both apart, and each one\'s own powers. The same limb, weapon or power meets the same target at most three times in the film (a glowing palm on crossed swords is one such pair): after that it finds another way in, another part of the body, or something of the place. A rush of blows that is one power (a hundred fists in a breath) is told as one hit and counts as one. Most land on a body and show what they do to it: the jaw snaps, the back bends round the fist, the feet leave the ground.',
     'Count the hands in every shot. An arm that is missing strikes, holds and blocks nothing. Each weapon stays where the look puts it, the same one in the same hand or in the teeth, until a shot shows it change places. A hand that holds a weapon strikes with that weapon: it punches, grabs or gathers a power only once the film has shown the weapon sheathed, dropped, thrown or driven into the ground, and holds it again only once it is seen taken back. Somebody with a weapon in every hand has no fist: until one is put away the other blows are kicks, knees, shoulders and the head. A weapon put away comes back out when the fight turns, and a power may run along the weapon as well as out of a bare hand. A weapon held in the teeth is named there in the shots that use it.',
     'Movement never breaks. Each shot starts where the last one left both bodies: same height, same direction, same side of the frame. Somebody punched into the air is still in the air when the next shot begins. One fighter keeps the left and the other the right, unless a throw changes it on screen.',
@@ -182,16 +191,16 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     '- aBodies: where each fighter is and which way each is moving as the shot begins, in at most twenty words. It is the end of the shot before.',
     '- bHits: every hit in it, in order: who, with which hand, foot or weapon, onto what, in at most twelve words each. Empty only in an ink drawing, the dead stop and the last shot.',
     '- camera: at most eighteen words: how close, from what height and side, how it moves and where it stops. One idea to a shot. Never the same size and height twice running: jump from a knuckle to the whole beach, from straight overhead to the floor. A camera on a fast exchange races with it; a camera on one huge hit is locked.',
-    '- event: at most forty words, present tense, whole moves in the order they happen, each fighter by screenName. Say what each does and what it does to the other. A named move is told by what it looks like, never by its name. Never small steps of a wrist, an eye or a breath, which come back as slow motion, and never the words slowly, floats, lingers, poses, holds or faces off.',
+    '- event: at most forty words, present tense, whole moves in the order they happen, each fighter by screenName. Say what each does and what it does to the other. A named move is told by what it looks like, never by its name. Never small steps of a wrist, an eye or a breath, which come back as slow motion, and never the words slowly, floats, lingers, poses, holds or faces off. The dead stop is the one still event, told by what still moves in it.',
     '- line: what is said in it, or null.',
     '- result: at most fifteen words: where both bodies are thrown or carried, and what broke. Cloth that tears is something their look says they wear or carry. What broke stays broken, and what is torn off or lost stays off: from then on the shots say so ("bareheaded") until the story brings it back.',
     '- seconds.',
-    'The biggest hit, and one more at most, is followed by an ink drawing told by its colours ("Black screen. White scratch lines of a fist sinking into cloth."), then by what it did to the world. The last shot, 1 to 1.6 seconds, is the picture of the ending: a face large in it until the film ends, the camera never pulling away from it, and something still moving fast around it.',
-    'A good event, of one second and one exchange, reads like this one, from another film: "THE COOK\'s tray smashes THE WAITER\'s shoe aside, and THE WAITER\'s heel answers, spinning into the cook\'s crossed forearms." What came next in that film, a pan on a raised shin and the clash that threw both apart through the plates, was the next shot.',
+    'The biggest hit, and one more at most, is followed by an ink drawing told by its colours ("Black screen. White scratch lines of a fist sinking into cloth."), then by what it did to the world: the body landing, or what it broke, which is that shot\'s hit. The last shot, 1 to 1.6 seconds, is the picture of the ending: a face large in it until the film ends, the camera never pulling away from it, and something still moving fast around it.',
+    'A good event, of one second and one exchange, reads like this one, from another film: "THE COOK\'s tray smashes THE WAITER\'s shoe aside, and THE WAITER\'s heel answers, spinning into THE COOK\'s crossed forearms." What came next in that film, a pan on a raised shin and the clash that threw both apart through the plates, was the next shot.',
     ...languageRules(size.lines),
     '',
     'STEP 5, THE SOUND',
-    'At most fifty words: every landed hit is a sharp dry crack and then its boom, tied to what is hit; what the powers sound like; where the music cuts out; the total silence of the dead stop before the finishing blow. The voices are the loudest thing.',
+    'At most fifty words: every landed hit is a sharp dry crack and then its boom, tied to what is hit; what the powers sound like; where the music cuts out; in a fight, the total silence of the dead stop before the finishing blow. The voices are the loudest thing.',
     '',
     'STEP 6, THE FIRST PICTURE',
     ...(pictures === 0
@@ -204,7 +213,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
       ]),
     '',
     'STEP 7, YOUR OWN CHECK',
-    'Read the script as the person who asked for it. step7Notes: in at most sixty words, the weakest second of it and what you changed because of it. Then see to it that the hits are there, that no shot between the first and the finishing blow is without one, the dead stop aside, that every shot starts where the last one ended, that every weapon is where its look puts it or where a shot has since moved it, that every fist comes from an empty hand, that whatever tears is worn, that every shot is one exchange and holds no more hits than it may, a change of form in a shot of its own, that the dead stop stands right before the finishing blow, that nobody has a second name, that no pair of weapon and target comes back a fourth time, and that the story can be told by somebody who saw it without sound. Put right what fails before you answer.',
+    'Read the script as the person who asked for it. step7Notes: in at most sixty words, the weakest second of it and what you changed because of it. Then see to it that the hits are there, that no shot between the first and the finishing blow is without one but an ink drawing and the dead stop, that every shot starts where the last one ended, that every weapon is where its look puts it or where a shot has since moved it, that every fist comes from an empty hand, that whatever tears is worn, that in a fight every shot is one exchange and holds no more hits than it may, a change of form in a shot of its own, and that the dead stop stands right before the finishing blow, that nobody has a second name, that no pair of weapon and target comes back a fourth time, and that the story can be told by somebody who saw it without sound. Put right what fails before you answer.',
     'step7Title: at most sixty characters, in screen names.',
     '',
     `${shared.nothingSexual} No blood, wounds or gore: blows are flashes, shockwaves, debris and torn cloth. No names, logos, signs or lettering anywhere but in sourceNames and step2SourceWorks.`,
@@ -298,6 +307,9 @@ export function spokenSeconds(words: string): number {
   return words.trim().split(/\s+/).length / 2.7;
 }
 
+/** The shortest a shot without a line is made when a line needs its time. */
+const SHORTEST_GIVING_SHOT = 0.5;
+
 /** The voice comes in most of a second after its shot begins. */
 const VOICE_COMES_IN = 0.95;
 
@@ -315,12 +327,19 @@ export function shotSeconds(shots: ReadonlyArray<Pick<ScriptShot, 'line' | 'seco
   });
   const over = lengths.reduce((sum, length) => sum + length, 0) - durationSeconds;
   if (over > 0) {
-    const spare = lengths.map((length, index) => (shots[index].line || length <= 0.5 ? 0 : Math.max(0, length - (index === last ? 1.1 : 0.7))));
+    // Shots of one exchange run 0.5 to 1.4 seconds (2026-12-30), so they give up time down to half a second.
+    const spare = lengths.map((length, index) => (shots[index].line || length <= SHORTEST_GIVING_SHOT ? 0 : Math.max(0, length - (index === last ? 1.1 : SHORTEST_GIVING_SHOT))));
     const room = spare.reduce((sum, length) => sum + length, 0);
     if (room > 0) spare.forEach((length, index) => { lengths[index] -= (length / room) * Math.min(over, room); });
   }
-  // More said than the film has time for: every shot is a little shorter.
   const total = lengths.reduce((sum, length) => sum + length, 0);
+  // Still too long: the shots without a line are shorter, and a line keeps the time its voice needs.
+  const unspoken = lengths.reduce((sum, length, index) => sum + (shots[index].line ? 0 : length), 0);
+  if (total > durationSeconds && unspoken > total - durationSeconds) {
+    const kept = (unspoken - (total - durationSeconds)) / unspoken;
+    return lengths.map((length, index) => (shots[index].line ? length : length * kept));
+  }
+  // More said than the film has time for, or less written than it lasts: every shot is scaled.
   return lengths.map((length) => (length * durationSeconds) / total);
 }
 
