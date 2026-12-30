@@ -13,7 +13,7 @@ import { createEditLookMaker } from './video-edit-look';
 import { settleSources } from './video-edit-ops';
 import { createEditPainter } from './video-edit-paint';
 import { createEditPlayer } from './video-edit-player';
-import { createEditSaves, editIsHeldBack } from './video-edit-saves';
+import { createEditSaves } from './video-edit-saves';
 import { sendShot, sendSound } from './video-edit-send';
 import { createEditMaking } from './video-edit-sound-run';
 import { createEditSources } from './video-edit-sources';
@@ -25,6 +25,8 @@ import type { StoredVideoEdit } from './video-edits';
 export interface OpenRoom extends EditRoom {
   /** Reads the edit's clips and follows its changes. Until then nothing happens in it: React may make a room and never show it. */
   begin(): void;
+  /** Its creator was asked, and leaves without what is not saved: nothing is said of that again. */
+  leaveUnsaved(): void;
   /** Takes it down. Resolves once what was left of it to do is done: its last save, and a start that was on its way. */
   dispose(): Promise<void>;
   /** The edit is open anew: whatever is still to come of this room keeps its hands off it. */
@@ -68,6 +70,9 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   const saves = createEditSaves({ api, studio, id: edit.id, docVersion: edit.docVersion });
   let left = false;
   let isLetGo = false;
+  // By the answer, not by how the save stands once the page goes: one that was still on its way when
+  // somebody left, unasked, may have failed while the next page was loading.
+  let isLeftUnsaved = false;
   const filming = createEditFilming({
     studio,
     sources,
@@ -157,19 +162,20 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       offs = [studio.subscribe(follow), sources.subscribe(read)];
       player.setDoc(shown);
     },
+    leaveUnsaved() {
+      isLeftUnsaved = true;
+    },
     async dispose() {
       left = true;
       offs[0]?.();
       player.dispose();
       strips.dispose();
-      // Whoever was asked before leaving knows what is lost with it.
-      const wasAsked = editIsHeldBack(saves.getState());
       try {
         // What is on its way is paid for: what a shot starts from stays until it is in the edit, and stored.
         await saves.flush(true);
         await Promise.all([filming.settled(), making.settled()]);
         const isStored = await saves.flush(true);
-        if (!isStored && !wasAsked && !isLetGo && saves.getState() !== 'gone') onLost('changes');
+        if (!isStored && !isLeftUnsaved && !isLetGo && saves.getState() !== 'gone') onLost('changes');
       } finally {
         offs[1]?.();
         saves.dispose();

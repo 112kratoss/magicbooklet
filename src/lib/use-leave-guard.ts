@@ -31,7 +31,9 @@
  *   leave, as the page starts to go, for anything the page drops on its way
  *   out. It is told where the leave goes where the guard knows it, a link's
  *   own address (path, search and fragment), and null for Back and for a way
- *   out it was only handed to run. It does not run for `leave()`.
+ *   out it was only handed to run; and which question was answered, for a page
+ *   whose `question` may have changed while it was open. It does not run for
+ *   `leave()`.
  *
  * Returns `leave(navigate)`, for the page's own ways out once its work is
  * safe or the person has already said to drop it (a save that moves on,
@@ -78,7 +80,7 @@ export interface LeaveGuardOptions {
   question: ConfirmationRequest;
   historyKey: string;
   guardBack?: boolean;
-  onLeave?: (to: string | null) => void;
+  onLeave?: (to: string | null, asked: ConfirmationRequest) => void;
 }
 
 export interface LeaveGuard {
@@ -183,8 +185,13 @@ export function useLeaveGuard({
   const afterLeaveGuardPopRef = useRef<(() => void) | null>(null);
   // A Back was undone by a Forward onto the guard entry, and its question waits for that to land.
   const askOnGuardEntryRef = useRef(false);
-  const askToLeave = useEffectEvent(() => askToConfirm(question));
-  const reportLeaving = useEffectEvent((to: string | null) => onLeave?.(to));
+  // The question that is open, or was answered last: the page's may be another one by then.
+  const askedRef = useRef(question);
+  const askToLeave = useEffectEvent(() => {
+    askedRef.current = question;
+    return askToConfirm(question);
+  });
+  const reportLeaving = useEffectEvent((to: string | null) => onLeave?.(to, askedRef.current));
 
   // Every way out (a save, Skip for now, a confirmed link, a confirmed Back)
   // steps off the guard entry before it moves on: left under the next page,

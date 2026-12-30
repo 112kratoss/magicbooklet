@@ -329,6 +329,11 @@ test('asks before work is left whose save never comes back, and says it where th
   await expect(shots(page).first()).toBeVisible(EDITOR_COLD_PAGE);
   await expect(page.locator('[data-edit-save="saved"]')).toBeVisible({ timeout: 40_000 });
   line = 'cut';
+  // The list takes its time to come: the save has failed before this page goes, and nobody was asked.
+  await page.route((url) => url.pathname === '/create-edit' && !url.searchParams.has('id'), async (route) => {
+    await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible();
+    await route.fallback();
+  });
   await page.getByRole('textbox', { name: 'Name of the edit' }).fill('Night run');
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: 'Back to your edits' }).click();

@@ -188,10 +188,18 @@ const isUnsettled = ({ starting, trouble }: { starting: unknown; trouble: { why:
  * film was made and not taken; and before the tab is closed or loaded again, also while a save is on its
  * way or a paid start has no answer. Returns the way out for what is safe to leave.
  */
-function useEditLeaving({ saves, filming, making }: OpenRoom, hasFilm: boolean): (navigate: () => void) => void {
+function useEditLeaving({ saves, filming, making, leaveUnsaved }: OpenRoom, hasFilm: boolean): (navigate: () => void) => void {
   const heldBack = editIsHeldBack(useEditSaveState());
   const isGuarded = heldBack || hasFilm;
-  const { leave } = useLeaveGuard({ isDirty: isGuarded, question: heldBack ? words.leave.unsaved : words.leave.film, historyKey: 'videoEditLeaveGuard' });
+  const { leave } = useLeaveGuard({
+    isDirty: isGuarded,
+    question: heldBack ? words.leave.unsaved : words.leave.film,
+    historyKey: 'videoEditLeaveGuard',
+    // Asked about the film, nobody has heard of a save that failed since.
+    onLeave: (_to, asked) => {
+      if (asked === words.leave.unsaved) leaveUnsaved();
+    },
+  });
   useEffect(() => {
     // The guard asks for itself: two questions would follow one Back.
     if (isGuarded) return;

@@ -32,7 +32,7 @@ function DraftPage({
 }: {
   guardBack?: boolean;
   historyKey?: string;
-  onLeave?: (to: string | null) => void;
+  onLeave?: (to: string | null, asked: ConfirmationRequest) => void;
   question?: ConfirmationRequest;
 }) {
   const [draft, setDraft] = useState('');
@@ -200,7 +200,7 @@ describe('useLeaveGuard', () => {
     expect(back).toHaveBeenCalledTimes(2);
     expect(onLeave).toHaveBeenCalledTimes(1);
     // Back names no address.
-    expect(onLeave).toHaveBeenCalledWith(null);
+    expect(onLeave).toHaveBeenCalledWith(null, QUESTION);
   });
 
   // Seen in Layout Studio (2026-12-24): a new layout first stored while the guard is up has its
@@ -324,7 +324,7 @@ describe('useLeaveGuard', () => {
     expect(back.mock.invocationCallOrder[0]).toBeLessThan(routerMocks.push.mock.invocationCallOrder[0]);
     expect(onLeave).toHaveBeenCalledTimes(1);
     // The page is told where the leave goes, where the guard knows: a link's own address.
-    expect(onLeave).toHaveBeenCalledWith('/showcase?tab=new');
+    expect(onLeave).toHaveBeenCalledWith('/showcase?tab=new', QUESTION);
   });
 
   // The layout's "Skip to content" (`#main-content`) is the first link a
@@ -391,6 +391,27 @@ describe('useLeaveGuard', () => {
     fireEvent.click(addLink('/showcase'));
 
     expect(await screen.findByRole('alertdialog', { name: 'Leave this post?' })).toBeInTheDocument();
+  });
+
+  // The video editor has two: its film is gone with the page, and its changes are not saved. A save can
+  // fail while the first is open, and only whoever read the second knows of it.
+  it('tells the page which question was answered, where its own changed while that one was open', async () => {
+    const onLeave = vi.fn();
+    const page = (question?: ConfirmationRequest) => (
+      <>
+        <DraftPage onLeave={onLeave} question={question} />
+        <FeedbackViewport />
+      </>
+    );
+    const view = render(page());
+    typeDraft('A first line');
+    fireEvent.click(addLink('/showcase'));
+    const open = await screen.findByRole('alertdialog', { name: 'Leave this draft?' });
+    view.rerender(page({ ...QUESTION, title: 'Leave this post?' }));
+    fireEvent.click(within(open).getByRole('button', { name: 'Leave' }));
+
+    await waitFor(() => expect(onLeave).toHaveBeenCalledWith('/showcase', QUESTION));
+    expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
   it("steps off its entry, unmarked, before the page's own way out, and asks nothing", async () => {
