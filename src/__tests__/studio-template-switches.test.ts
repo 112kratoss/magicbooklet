@@ -5,12 +5,17 @@ vi.mock('server-only', () => ({}));
 const service = vi.hoisted(() => ({ createServiceClient: vi.fn() }));
 vi.mock('@/lib/server-helpers', () => service);
 
-// Next's cache: what it was set up with, and the answer it keeps when a test gives it one.
-const nextCache = vi.hoisted(() => ({ setUp: [] as unknown[], kept: undefined as string[] | undefined }));
+// Next's cache: what it was set up with, the answer it keeps when a test gives it one, and the
+// windows of what a page read, the shortest of which Next takes as the page's own.
+type CacheOptions = { revalidate: number; tags?: string[] };
+const nextCache = vi.hoisted(() => ({ setUp: [] as CacheOptions[], kept: undefined as string[] | undefined, windows: [] as number[] }));
 vi.mock('next/cache', () => ({
-  unstable_cache: (read: () => Promise<string[]>, key: string[], options: unknown) => {
-    nextCache.setUp.push({ key, options });
-    return async () => nextCache.kept ?? read();
+  unstable_cache: (read: () => Promise<unknown>, _key: string[], options: CacheOptions) => {
+    nextCache.setUp.push(options);
+    return async () => {
+      nextCache.windows.push(options.revalidate);
+      return options.tags && nextCache.kept ? nextCache.kept : read();
+    };
   },
 }));
 
@@ -52,6 +57,7 @@ describe('the studio\'s templates and their switches', () => {
   let restoreLog = () => {};
   beforeEach(() => {
     logged.length = 0;
+    nextCache.windows.length = 0;
     restoreLog = setBackendLogSink((record) => logged.push(record));
   });
   afterEach(() => restoreLog());
@@ -84,9 +90,7 @@ describe('the studio\'s templates and their switches', () => {
   });
 
   it('keeps which are off for the website\'s pages, under the tag a switch clears', async () => {
-    expect(nextCache.setUp).toEqual([
-      { key: [expect.any(String)], options: { revalidate: 3600, tags: [STUDIO_TEMPLATE_SWITCHES_CACHE_TAG] } },
-    ]);
+    expect(nextCache.setUp).toContainEqual({ revalidate: 3600, tags: [STUDIO_TEMPLATE_SWITCHES_CACHE_TAG] });
     // The ones that are off, never the ones that are on: an answer kept from before a build that
     // brings a new template must not hide it.
     nextCache.kept = ['in-the-hood'];
@@ -105,5 +109,12 @@ describe('the studio\'s templates and their switches', () => {
     service.createServiceClient.mockReturnValue(broken.client);
     expect(await loadShownStudioTemplates()).toEqual(ALL);
     expect(JSON.stringify(logged)).toContain('studio_template_switches_read_failed');
+    // A page drawn from a guess is drawn again in a minute, not an hour (review of PR 1239).
+    expect(Math.min(...nextCache.windows)).toBe(60);
+
+    nextCache.windows.length = 0;
+    service.createServiceClient.mockReturnValue(database().client);
+    expect(await loadShownStudioTemplates()).toEqual(ALL);
+    expect(Math.min(...nextCache.windows)).toBe(3600);
   });
 });

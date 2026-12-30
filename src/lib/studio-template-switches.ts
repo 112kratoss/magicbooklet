@@ -14,7 +14,7 @@ import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
  * Which of the studio's templates are shown (owner, 2026-12-31). Their cards and screens are built
  * into the website and the app, so an operator's switch in the console (`/admin/templates`,
  * `studio_template_switches`) is what takes one off: it leaves Templates on both, and a new run of
- * it is refused (`anime-studio-route-service.ts`), an app that still draws its card included. A run
+ * it is refused (`createAnimeStudioRun`), an app that still draws its card included. A run
  * already started goes on to its end, and is still there to be opened. No row means on.
  */
 
@@ -76,9 +76,12 @@ const readKeptSwitchedOff = unstable_cache(readSwitchedOff, ['studio-template-sw
   tags: [STUDIO_TEMPLATE_SWITCHES_CACHE_TAG],
 });
 
+/** Holds nothing. A page that reads it is drawn again in a minute, as `anonymous-home-data.ts` does. */
+const readRetryWindowMarker = unstable_cache(async () => true, ['studio-template-switches:retry:v1'], { revalidate: 60 });
+
 /**
- * The same list for the website's own pages. A read that fails shows them all: a page is never
- * emptied by a slow database, and a run of one that is off is refused all the same.
+ * The same list for the website's own pages. A read that fails shows them all, for a minute: a page
+ * is never emptied by a slow database, and a run of one that is off is refused all the same.
  */
 export const loadShownStudioTemplates = cache(async (): Promise<string[]> => {
   const all = STUDIO_TEMPLATE_PAGES.map(({ slug }) => slug);
@@ -90,6 +93,8 @@ export const loadShownStudioTemplates = cache(async (): Promise<string[]> => {
     return all.filter((slug) => !off.includes(slug));
   } catch (error) {
     logBackendError('studio_template_switches_read_failed', { error });
+    // Outside a render there is no window to shorten.
+    await readRetryWindowMarker().catch(() => undefined);
     return all;
   }
 });

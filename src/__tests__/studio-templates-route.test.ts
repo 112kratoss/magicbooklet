@@ -123,23 +123,18 @@ describe('the studio\'s routes, asked for a template', () => {
   });
 
   // Owner, 2026-12-31. The pause's code, which every installed app reads: one that still draws the card says why.
-  it('start and price nothing new of a template an operator switched off, and only of that one', async () => {
+  // A start is refused by the service, once its key has been looked up (studio-templates-run-service.test.ts).
+  it('price nothing of a template an operator switched off, and only of that one', async () => {
     const db = fakeStudioDatabase();
     db.tables.studio_template_switches.push({ template: 'test-template', is_on: false }, { template: 'in-the-hood', is_on: true });
-    runs.createAnimeStudioRun.mockRejectedValue(new Error('stop here'));
-    for (const route of [quoteAnimeStudioForRoute, createAnimeStudioRunForRoute]) {
-      expect(await route(asked('test-template', {}, db.client)))
-        .toMatchObject({ ok: false, status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Test Template is not available right now.' } });
-    }
+    expect(await quoteAnimeStudioForRoute(asked('test-template', {}, db.client)))
+      .toMatchObject({ ok: false, status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Test Template is not available right now.' } });
     expect(runs.quoteAnimeStudioRun).not.toHaveBeenCalled();
-    expect(runs.createAnimeStudioRun).not.toHaveBeenCalled();
 
     // Switched back on, and never touched.
     for (const template of ['in-the-hood', null]) {
       expect(await quoteAnimeStudioForRoute(asked(template, {}, db.client))).toMatchObject({ ok: true });
-      await createAnimeStudioRunForRoute(asked(template, {}, db.client));
     }
-    expect(runs.createAnimeStudioRun).toHaveBeenCalledTimes(2);
   });
 
   it('still list, read and go on with a run of a template switched off after it started', async () => {

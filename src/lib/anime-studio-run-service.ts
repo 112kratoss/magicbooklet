@@ -73,10 +73,12 @@ import {
 } from '@/lib/studio-recipe';
 import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
+import { isStudioTemplateOn } from '@/lib/studio-template-switches';
 import { IMAGE_MODELS, VIDEO_MODELS } from '@/lib/models';
 import { studioSteps, withStudioUpdate, type StudioMade } from '@/lib/studio-run-updates';
 import { canWakeStudioWriter, wakeStudioWriter } from '@/lib/studio-write-wake';
 import {
+  ANIME_STUDIO_PAUSED_CODE,
   ANIME_STUDIO_TEMPLATE_ID,
   animeStudioChangeNote,
   animeStudioStageLabel,
@@ -367,6 +369,12 @@ export async function createAnimeStudioRun(input: {
   // so of a run that another build already made under it.
   const recipe = findStudioRecipe(input.template ?? ANIME_STUDIO_TEMPLATE_ID);
   if (!recipe) throw new AnimeStudioRunError('This template is not available.', 400, 'UNKNOWN_TEMPLATE');
+  // After the key too: a repeat of a start whose answer was lost is answered with its run, which is
+  // being made and paid for, whatever an operator has switched off since. The pause's own code, so an
+  // app that still draws the card says why.
+  if (!(await isStudioTemplateOn(client, recipe.id))) {
+    throw new AnimeStudioRunError(`${recipe.name} is not available right now.`, 503, ANIME_STUDIO_PAUSED_CODE);
+  }
   const given = readGiven(recipe, body, userId);
   const settings = readAnimeStudioSettings(body.settings);
 

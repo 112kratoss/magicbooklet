@@ -23,7 +23,8 @@
 // And one post editor's: an image post of
 // the E2E user's with one picture and no recipe (fixtures/post-composer-saved-twice.json). And
 // Pricing's referral terms: no active program, which Pricing drew from the failed read too. And
-// the one-tap templates /templates lists: none. And a one-tap
+// the one-tap templates /templates lists: none. And the switches of the studio's templates: none touched,
+// so every one is on. And a one-tap
 // template's page, /templates/e2e-one-tap (fixtures/one-tap-template.json). And
 // /api/search/suggest's two calls (its rate limit, by its scope, and its read, for one query:
 // fixtures/search-suggestions.json), a route and not a page. And /api/search/starter's two
@@ -1133,6 +1134,15 @@ const READS = [
     methods: ['GET'],
     path: '/rest/v1/generation_presets',
     filters: { status: 'eq.live', available_web: 'eq.true', live_version_id: 'not.is.null', limit: '50' },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // listStudioTemplateSwitches (src/lib/studio-template-switches.ts): which of the studio's templates
+    // an operator has switched off, for /templates, their own pages and the sitemap. No row, so all on,
+    // as the failed read has them, without its retries.
+    methods: ['GET'],
+    path: '/rest/v1/studio_template_switches',
+    filters: { select: 'template,is_on,changed_at' },
     answer: () => json([], { 'content-range': '*/0' }),
   },
   {

@@ -176,7 +176,7 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   with the pause's code, `ANIME_STUDIO_DISABLED`, which every installed app reads. A run already
   started goes on, and its page still opens it. The website's ready-made pages are drawn again at
   once. The apps read `studioTemplates` in `GET /api/presets` when Templates opens and keep the last
-  answer; their cards ship with the app, so a new template still needs an update to arrive, and can be
+  answer (a request with no token takes the edge's copy, up to six minutes old); their cards ship with the app, so a new template still needs an update to arrive, and can be
   switched off before it does. One-tap templates pushed with `npm run ops:presets` and creators' own
   are not here: each has a status of its own.
 

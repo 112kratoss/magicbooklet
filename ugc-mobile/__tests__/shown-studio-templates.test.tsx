@@ -93,6 +93,31 @@ describe('which of the studio\'s templates are on', () => {
     expect(await launch()).toBeNull();
   });
 
+  // Review of PR 1239: a request that hangs is given up on after a minute, and Templates was empty for all of it.
+  it('shows them all once a first answer has kept a phone waiting, and goes by it when it comes', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    state.listPresets.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      forgetShownStudioTemplatesForTests();
+      seen = [];
+      await renderer.act(async () => {
+        trees.push(renderer.create(<QueryClientProvider client={new QueryClient()}><Reader /></QueryClientProvider>));
+      });
+      await renderer.act(async () => { await vi.advanceTimersByTimeAsync(2_900); });
+      expect(seen.at(-1)).toBeUndefined();
+      await renderer.act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(seen.at(-1)).toBeNull();
+      await renderer.act(async () => {
+        answer({ presets: [], studioTemplates: ['in-the-hood'] });
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(seen.at(-1)).toEqual(['in-the-hood']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reads the server\'s answer as the contract gives it', () => {
     const { response, responseVariants } = mobileApiContract.endpoints.listPresets;
     expect(readShownStudioTemplates(response)).toEqual(['anime-studio', 'in-the-hood', 'manga-to-anime']);

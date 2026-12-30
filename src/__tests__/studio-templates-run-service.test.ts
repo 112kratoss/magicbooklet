@@ -167,6 +167,21 @@ describe('starting a run of another template', () => {
     expect(run).toMatchObject({ template: 'anime-studio', idea: 'a duel', given_pictures: null });
   });
 
+  // Review of PR 1239: the answer to the start was lost, and the template was switched off before the
+  // person pressed Try again. Their scene is being made and paid for, so it is what they are answered.
+  it('makes nothing new of a template switched off, and still answers a repeat with the run already made', async () => {
+    const db = fakeStudioDatabase();
+    const { run } = await create(db, 'test-drawn', { idea: 'a hero' });
+    db.tables.studio_template_switches.push({ template: 'test-drawn', is_on: false });
+    expect(await create(db, 'test-drawn', { idea: 'a hero' })).toMatchObject({ run: { id: run.id }, replay: true });
+
+    const quote = vi.fn(async () => QUOTE);
+    expect(await refusal(create(db, 'test-drawn', { idea: 'a hero', idempotencyKey: '22222222-2222-4222-8222-222222222222' }, quote)))
+      .toEqual({ status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Drawn Test is not available right now.' } });
+    expect(quote).not.toHaveBeenCalled();
+    expect(db.tables.anime_studio_runs).toHaveLength(1);
+  });
+
   it('films the first picture as it is where the template draws no frame', async () => {
     const quote = vi.fn(async () => QUOTE);
     const { run } = await create(fakeStudioDatabase(), 'test-direct', { pictures: [PICTURE, SECOND] }, quote);

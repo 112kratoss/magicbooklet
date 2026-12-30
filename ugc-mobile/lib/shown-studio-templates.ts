@@ -12,12 +12,16 @@ import { readShownStudioTemplates } from '@/lib/preset-policy/preset-policy';
  * of one that is off whatever is drawn here (`src/lib/studio-template-switches.ts`).
  *
  * - a list: the ones that are on.
- * - `null`: nothing to go by (no answer could be had, or a server that does not say): all are shown.
+ * - `null`: nothing to go by (no answer could be had, or none in time, or a server that does not
+ *   say): all are shown.
  * - `undefined`: the first answer is still on its way.
  */
 export type ShownStudioTemplates = readonly string[] | null | undefined;
 
 const STORAGE_KEY = 'magicbooklet.studioTemplates.v1';
+
+/** How long a phone that has never had an answer waits for its first: a request that hangs takes a minute to fail. */
+const FIRST_ANSWER_WAIT_MS = 3_000;
 
 // The last answer, kept from one launch to the next: Templates draws its cards at once from it, and
 // one that was switched off does not come back for the second a fresh answer takes.
@@ -61,9 +65,17 @@ export function useShownStudioTemplates(): ShownStudioTemplates {
     void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(answer)).catch(() => undefined);
   }, [answer]);
 
+  const waiting = !last && answer === undefined && !isError && fetchStatus !== 'paused';
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setWaitedLong(true), FIRST_ANSWER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
   if (answer) return answer;
   if (last) return last;
-  return answer === null || isError || fetchStatus === 'paused' ? null : undefined;
+  return waiting && !waitedLong ? undefined : null;
 }
 
 /** Whether a template's card is drawn. Nothing is drawn before the first answer, so none has to be taken away again. */
