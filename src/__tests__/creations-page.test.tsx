@@ -4690,9 +4690,13 @@ describe('CreationsPage', () => {
   // tile into "Preview unavailable", whose Restore overwrites the creation.
   it('loads an expired tile once more through the media route before it offers Restore', async () => {
     const expiredUrl = makeSignedStorageUrl(Math.floor(Date.now() / 1000) - 60, 'expired');
-    stubStudioFetch((url) => (url === GENERATIONS_PAGE_URL
-      ? Promise.resolve(jsonResponse({ generations: [makeGeneration({ output_url: expiredUrl })] }))
-      : null));
+    stubStudioFetch((url) => {
+      if (url === GENERATIONS_PAGE_URL) {
+        return Promise.resolve(jsonResponse({ generations: [makeGeneration({ output_url: expiredUrl })] }));
+      }
+      // Asked once both loads failed: the file is gone.
+      return url.startsWith('/api/media?') ? Promise.resolve(new Response(null, { status: 404 })) : null;
+    });
 
     render(<CreationsPage />);
 

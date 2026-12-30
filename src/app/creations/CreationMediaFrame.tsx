@@ -2,8 +2,11 @@
 
 import RecoverableMediaAudio from '@/components/RecoverableMediaAudio';
 
-import { useState, type MouseEvent } from 'react';
+import { useRef, useState, type MouseEvent, type SyntheticEvent } from 'react';
 import { AlertTriangle, Loader2, UploadCloud, Volume2 } from 'lucide-react';
+
+import { checkMediaAvailability } from '@/lib/media-availability-client';
+import { isMediaProxyUrl } from '@/lib/media-urls';
 
 export type CreationMediaKind = 'image' | 'video' | 'audio';
 
@@ -19,11 +22,25 @@ interface CreationMediaFrameProps {
      * The same file through the media route, which signs a new address on
      * every request. Studio's addresses are signed for an hour, so a tab left
      * open past that fails a tile that is fine: one load from here comes
-     * first, and only a second failure counts as the file being unreadable.
+     * first, and a second failure asks the route whether the file is gone.
      */
     retrySrc?: string | null;
+    /** Offered only once the file is known to be lost: it overwrites the creation. */
     onRestore?: () => void;
     isRestoring?: boolean;
+}
+
+/**
+ * Lets go of the clip a video holds and of the address it came from. The media
+ * route redirects to an address signed for ten minutes, and the element keeps
+ * asking that one, not the route, for as long as it keeps the clip. Setting
+ * `src` again starts over: the poster returns, and the next play asks the
+ * route, however much later it comes. `load()` would not do: Chrome drops
+ * `preload="none"` for it and downloads the clip at once.
+ */
+function forgetLoadedClip(video: HTMLVideoElement) {
+    const src = video.getAttribute('src');
+    if (src) video.setAttribute('src', src);
 }
 
 export default function CreationMediaFrame({
@@ -49,15 +66,26 @@ export default function CreationMediaFrame({
     const defersVideoBytes = mediaKind === 'video' && Boolean(posterSrc);
     // Nothing will load, so nothing can report itself loaded -- start settled
     // or the spinner would sit over the poster forever.
-    const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>(
+    // `unreadable` could not be loaded, for a reason that says nothing of the
+    // file; `lost` has no file behind it any more.
+    const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unreadable' | 'lost'>(
         defersVideoBytes || mediaKind === 'audio' ? 'loaded' : 'loading',
     );
     const [isRetrying, setIsRetrying] = useState(false);
     const shownSrc = isRetrying && retrySrc ? retrySrc : src;
+    // Counts the plays and the loads that worked, so an answer about the file
+    // that comes after one of them is known to be out of date.
+    const triesRef = useRef(0);
 
-    // "Preview unavailable" offers Restore, which overwrites the creation with
-    // an upload, so an address that merely expired must not get that far.
-    const handleMediaError = () => {
+    const handleMediaLoaded = () => {
+        triesRef.current += 1;
+        setLoadState('loaded');
+    };
+
+    // Restore overwrites the creation with an upload, so a failure that says
+    // nothing of the file (an address that ran out, no connection, a refused
+    // session) must not get that far: the media route is asked first.
+    const handleMediaError = async (event: SyntheticEvent<HTMLImageElement | HTMLVideoElement>) => {
         if (!isRetrying && retrySrc && retrySrc !== src) {
             setIsRetrying(true);
             // A deferred video loads nothing until it is played again, so it
@@ -65,20 +93,44 @@ export default function CreationMediaFrame({
             setLoadState(defersVideoBytes ? 'loaded' : 'loading');
             return;
         }
-        setLoadState('error');
+        // An address outside the route, a provider's own, cannot be asked.
+        if (!isMediaProxyUrl(shownSrc)) {
+            setLoadState('lost');
+            return;
+        }
+        // Back to its poster, with nothing asked for until the next hover.
+        if (defersVideoBytes && event.currentTarget instanceof HTMLVideoElement) {
+            forgetLoadedClip(event.currentTarget);
+        }
+
+        const failedTry = triesRef.current;
+        const isGone = await checkMediaAvailability(shownSrc) === 'gone';
+        // Played or loaded since: it works, or it fails again and asks again.
+        if (triesRef.current !== failedTry) return;
+        // What was on screen stays there; only a tile with nothing to show says so.
+        setLoadState((shown) => (isGone ? 'lost' : shown === 'loading' ? 'unreadable' : shown));
     };
 
-    const safelyPlayVideo = (event: MouseEvent<HTMLVideoElement>) => {
-        const playback = event.currentTarget.play();
+    const playVideo = (event: MouseEvent<HTMLVideoElement>) => {
+        const video = event.currentTarget;
+        // A failed element plays nothing until it starts over.
+        if (video.error) forgetLoadedClip(video);
+        triesRef.current += 1;
+        const playback = video.play();
         if (playback) {
             void playback.catch(() => undefined);
         }
     };
 
+    // A clip with a poster goes back to it, so an address that runs out while
+    // the pointer is elsewhere is never asked for the rest of the clip.
     const resetVideo = (event: MouseEvent<HTMLVideoElement>) => {
-        event.currentTarget.pause();
-        if (event.currentTarget.readyState >= 1) {
-            event.currentTarget.currentTime = 0;
+        const video = event.currentTarget;
+        video.pause();
+        if (defersVideoBytes) {
+            forgetLoadedClip(video);
+        } else if (video.readyState >= 1) {
+            video.currentTime = 0;
         }
     };
 
@@ -93,11 +145,11 @@ export default function CreationMediaFrame({
                 </div>
             ) : null}
 
-            {loadState === 'error' ? (
+            {loadState === 'unreadable' || loadState === 'lost' ? (
                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-zinc-950 px-5 text-center text-zinc-500">
                     <AlertTriangle className="h-5 w-5" />
                     <span className="text-xs font-medium">Preview unavailable</span>
-                    {onRestore ? (
+                    {onRestore && loadState === 'lost' ? (
                         <button
                             type="button"
                             onClick={onRestore}
@@ -128,7 +180,7 @@ export default function CreationMediaFrame({
                         alt={alt}
                         loading="lazy"
                         decoding="async"
-                        onLoad={() => setLoadState('loaded')}
+                        onLoad={handleMediaLoaded}
                         onError={handleMediaError}
                         className="h-full w-full object-contain transition duration-500 group-hover:scale-[1.015]"
                     />
@@ -162,9 +214,9 @@ export default function CreationMediaFrame({
                         loop
                         playsInline
                         preload={defersVideoBytes ? 'none' : 'metadata'}
-                        onLoadedMetadata={() => setLoadState('loaded')}
+                        onLoadedMetadata={handleMediaLoaded}
                         onError={handleMediaError}
-                        onMouseEnter={safelyPlayVideo}
+                        onMouseEnter={playVideo}
                         onMouseLeave={resetVideo}
                         className="h-full w-full object-contain"
                     />
