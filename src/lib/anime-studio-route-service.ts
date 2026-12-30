@@ -34,6 +34,7 @@ import {
   type AnimeStudioRunRow,
 } from '@/lib/anime-studio-run-service';
 import { findStudioRecipe } from '@/lib/studio-recipes';
+import { isStudioTemplateOn } from '@/lib/studio-template-switches';
 import {
   ANIME_STUDIO_NAME,
   ANIME_STUDIO_TEMPLATE_ID,
@@ -128,6 +129,10 @@ export async function quoteAnimeStudioForRoute(input: GenerationRouteOperationIn
   const recipe = findStudioRecipe(requestedTemplate(input));
   if (!recipe) return unknownTemplate();
   try {
+    // A template an operator has switched off is not priced, and `createAnimeStudioRun` starts nothing of it.
+    if (!(await isStudioTemplateOn(signed.admin, recipe.id))) {
+      return refused(503, ANIME_STUDIO_DISABLED_CODE, `${recipe.name} is not available right now.`);
+    }
     const body = (await input.readRequestBody?.()) as Record<string, unknown> | undefined;
     const surface = generationSafetySurfaceForRequest(input.request);
     const quote = await quoteAnimeStudioRun({

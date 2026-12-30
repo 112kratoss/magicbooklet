@@ -9,11 +9,17 @@ const mocks = vi.hoisted(() => ({
   listActiveMediaTemplates: vi.fn(),
   catalogProps: vi.fn(),
   livePresets: [] as unknown[] | null,
+  shownStudioTemplates: [] as string[],
 }));
 
 // The one-tap templates the page lists above the community formats (generation-preset-pages.ts).
 vi.mock('@/lib/generation-preset-pages', () => ({
   loadLivePresets: async () => mocks.livePresets,
+}));
+
+// Which of the studio's templates an operator has left on (studio-template-switches.ts).
+vi.mock('@/lib/studio-template-switches', () => ({
+  loadShownStudioTemplates: async () => mocks.shownStudioTemplates,
 }));
 
 vi.mock('@/lib/server-helpers', () => ({
@@ -78,6 +84,7 @@ describe('TemplatesPage server bootstrap', () => {
     mocks.createServiceClient.mockReset();
     mocks.listActiveMediaTemplates.mockReset();
     mocks.catalogProps.mockReset();
+    mocks.shownStudioTemplates = STUDIO_TEMPLATE_PAGES.map(({ slug }) => slug);
   });
 
   it('server-loads active templates and gives the public catalog hydrated data', async () => {
@@ -97,6 +104,7 @@ describe('TemplatesPage server bootstrap', () => {
       })],
       initialNextCursor: 'next-page',
       presets: [],
+      studioTemplates: ['anime-studio', 'in-the-hood', 'manga-to-anime'],
     });
     expect(mocks.catalogProps.mock.calls[0]?.[0]).not.toHaveProperty(
       'initialTemplates.0.authoring'
@@ -117,6 +125,19 @@ describe('TemplatesPage server bootstrap', () => {
     expect(items.map(({ name, url }) => [name, new URL(url).pathname]))
       .toEqual(STUDIO_TEMPLATE_PAGES.map(({ name, slug }) => [name, `/templates/${slug}`]));
     expect(items[0].name).toBe('Anime Studio');
+  });
+
+  it('leaves a template an operator switched off out of the page and of what search engines read', async () => {
+    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
+    mocks.listActiveMediaTemplates.mockResolvedValue([]);
+    mocks.shownStudioTemplates = ['in-the-hood'];
+    const { default: TemplatesPage } = await import('@/app/templates/page');
+    const { container } = render(await TemplatesPage());
+
+    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ studioTemplates: ['in-the-hood'] }));
+    const listed = container.querySelector('script[type="application/ld+json"]')!.textContent!;
+    expect(listed).toContain('/templates/in-the-hood');
+    expect(listed).not.toContain('/templates/anime-studio');
   });
 
   it('hands the catalog the one-tap templates, and none when they could not be read', async () => {
@@ -146,6 +167,7 @@ describe('TemplatesPage server bootstrap', () => {
       initialTemplates: undefined,
       initialNextCursor: null,
       presets: [],
+      studioTemplates: ['anime-studio', 'in-the-hood', 'manga-to-anime'],
     });
     expect(consoleError).toHaveBeenCalledWith(
       'Failed to server-render the template catalog:',

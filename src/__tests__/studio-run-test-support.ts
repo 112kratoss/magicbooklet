@@ -4,7 +4,9 @@ export type StudioRow = Record<string, unknown>;
 
 /** The PostgREST calls the studio's engine makes, over its runs and the generations they start, in memory. */
 export function fakeStudioDatabase() {
-  const tables: Record<'anime_studio_runs' | 'generations', StudioRow[]> = { anime_studio_runs: [], generations: [] };
+  const tables: Record<'anime_studio_runs' | 'generations' | 'studio_template_switches', StudioRow[]> = {
+    anime_studio_runs: [], generations: [], studio_template_switches: [],
+  };
 
   class Query {
     private filters: Array<(row: StudioRow) => boolean> = [];

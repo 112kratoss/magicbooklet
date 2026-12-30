@@ -28,7 +28,9 @@ import { describe, expect, it } from 'vitest';
  * - `refreshShowcaseFeedsInBackground`: the feeds alone, in the background
  *   (their hourly maintenance, which reorders and removes nothing);
  * - `invalidateMarketplaceResourceListCache`: the storefront in the
- *   background (a sale, a free unlock).
+ *   background (a sale, a free unlock);
+ * - `invalidateStudioTemplatePages`: Templates, the studio's template pages
+ *   and the sitemap at once (one of them switched on or off).
  *
  * Next's own `revalidateTag`, `revalidatePath` and `updateTag` are imported
  * by those two modules alone, where each tag keeps one profile
@@ -77,6 +79,7 @@ const HELPERS = [
   'invalidateShowcaseFeedCacheOnly',
   'refreshShowcaseFeedsInBackground',
   'invalidateMarketplaceResourceListCache',
+  'invalidateStudioTemplatePages',
 ] as const;
 const NEXT_INVALIDATORS = ['revalidateTag', 'revalidatePath', 'updateTag'] as const;
 const NAMES = [...NEXT_INVALIDATORS, ...HELPERS] as const;
@@ -92,8 +95,8 @@ type Classified = {
 const CLASSIFIED: Record<string, Classified> = {
   // The helpers themselves.
   'src/lib/showcase-feed-cache.ts': {
-    uses: { revalidateTag: 17 },
-    why: 'the five kinds: a removal (the feed and the removal tag at once: 2), the feed alone (1), the feed in the background (its refresh tag: 1), the feeds after a change that removes nothing (their refresh tag in the background, or the feed tag at once when media a card draws was deleted: 2), one post\'s pages (its own and its legacy address, its creator, the storefront, its remixes and their creators in the background; its own page at once on an arrival or deleted media; every page when its remixes cannot be named: 7), every page (the background tag, the storefront in the background, a post\'s or a handle\'s arrival at once: 4)',
+    uses: { revalidateTag: 18 },
+    why: 'the six kinds: a removal (the feed and the removal tag at once: 2), the feed alone (1), the feed in the background (its refresh tag: 1), the feeds after a change that removes nothing (their refresh tag in the background, or the feed tag at once when media a card draws was deleted: 2), one post\'s pages (its own and its legacy address, its creator, the storefront, its remixes and their creators in the background; its own page at once on an arrival or deleted media; every page when its remixes cannot be named: 7), every page (the background tag, the storefront in the background, a post\'s or a handle\'s arrival at once: 4), the studio\'s template pages at once (1)',
   },
   'src/lib/marketplace-resource-list-cache.ts': {
     uses: { revalidateTag: 1 },
@@ -175,6 +178,12 @@ const CLASSIFIED: Record<string, Classified> = {
     why: 'feeds only: a report, which hides nothing until a moderator decides (the default under its alias, the import of it, the call)',
   },
 
+  // The studio's templates: the pages that offer them at once.
+  'src/lib/admin-studio-template-route-adapter-service.ts': {
+    uses: { invalidateStudioTemplatePages: 1 },
+    why: 'removal or change: a template switched off or on in the console, drawn on Templates, on its own page and in the sitemap',
+  },
+
   // A sale or a free unlock: the storefront in the background.
   'src/lib/mobile-commerce.ts': {
     uses: { invalidateMarketplaceResourceListCache: 6 },
@@ -244,6 +253,7 @@ const HELPER_MODULES: Record<Helper, string> = {
   invalidateShowcaseFeedCacheOnly: 'src/lib/showcase-feed-cache.ts',
   refreshShowcaseFeedsInBackground: 'src/lib/showcase-feed-cache.ts',
   invalidateMarketplaceResourceListCache: 'src/lib/marketplace-resource-list-cache.ts',
+  invalidateStudioTemplatePages: 'src/lib/showcase-feed-cache.ts',
 };
 
 /** The repository file a module specifier names (`@/…` or a relative path, with or without its extension), or null. */

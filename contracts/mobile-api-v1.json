@@ -4512,7 +4512,7 @@
         "limit": 300,
         "windowSeconds": 600
       },
-      "note": "Only templates live on the platform whose model that platform's catalog offers. Never a model, setting, prompt or slot.",
+      "note": "Only templates live on the platform whose model that platform's catalog offers. Never a model, setting, prompt or slot. studioTemplates: the studio's own templates, whose cards ship with the apps, that are switched on in the console, by id; left out when the server could not read it, and the app then goes by the last answer it had, or shows them all.",
       "response": {
         "presets": [
           {
@@ -4623,11 +4623,23 @@
             },
             "staged": false
           }
+        ],
+        "studioTemplates": [
+          "anime-studio",
+          "in-the-hood",
+          "manga-to-anime"
         ]
       },
       "responseVariants": {
         "none": {
           "presets": []
+        },
+        "oneSwitchedOff": {
+          "presets": [],
+          "studioTemplates": [
+            "anime-studio",
+            "manga-to-anime"
+          ]
         }
       }
     },

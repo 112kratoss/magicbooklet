@@ -46,9 +46,9 @@ import { describeProviderFailure } from '@/lib/provider-failure-messages';
 
 type Row = Record<string, unknown>;
 
-/** The PostgREST calls the service makes, over two in-memory tables. */
+/** The PostgREST calls the service makes, over in-memory tables. */
 function fakeDatabase() {
-  const tables: Record<string, Row[]> = { anime_studio_runs: [], generations: [] };
+  const tables: Record<string, Row[]> = { anime_studio_runs: [], generations: [], studio_template_switches: [] };
   let counter = 0;
 
   class Query {

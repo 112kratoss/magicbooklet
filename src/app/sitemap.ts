@@ -9,7 +9,7 @@ import {
     getIndexableShowcasePosts,
     getIndexableTemplates,
 } from '@/lib/sitemap-entries';
-import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
+import { loadShownStudioTemplates } from '@/lib/studio-template-switches';
 
 const INDEXABLE_ROUTES: Array<{
     path: string;
@@ -25,9 +25,7 @@ const INDEXABLE_ROUTES: Array<{
     { path: '/ai-motion-transfer', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/ai-workflow-builder', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/marketplace', changeFrequency: 'daily', priority: 0.75 },
-    // Never empty: the studio's templates are part of the site, whatever is stored.
     { path: '/templates', changeFrequency: 'daily', priority: 0.75 },
-    ...STUDIO_TEMPLATE_PAGES.map(({ slug }) => ({ path: `/templates/${slug}`, changeFrequency: 'weekly' as const, priority: 0.75 })),
     { path: '/models', changeFrequency: 'weekly', priority: 0.8 },
     { path: '/alternatives', changeFrequency: 'monthly', priority: 0.7 },
     { path: '/developers/mcp', changeFrequency: 'monthly', priority: 0.6 },
@@ -53,11 +51,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // Independent reads; one round trip rather than three sequential ones. Each
     // resolves to an empty list on failure, so a database problem degrades the
     // sitemap to its static routes instead of failing the response.
-    const [showcasePosts, creators, templates, models] = await Promise.all([
+    const [showcasePosts, creators, templates, models, studioTemplates] = await Promise.all([
         getIndexableShowcasePosts(),
         getIndexableCreators(),
         getIndexableTemplates(),
         listPublicModels().catch(() => []),
+        loadShownStudioTemplates(),
     ]);
 
     return [
@@ -68,6 +67,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
             url: `${baseUrl}${route.path === '/' ? '' : route.path}`,
             changeFrequency: route.changeFrequency,
             priority: route.priority,
+        })),
+        // The studio's own, less any an operator has switched off.
+        ...studioTemplates.map((slug) => ({
+            url: `${baseUrl}/templates/${slug}`,
+            changeFrequency: 'weekly' as const,
+            priority: 0.75,
         })),
         ...posts.map((post) => ({
             url: `${baseUrl}/blog/${post.slug}`,

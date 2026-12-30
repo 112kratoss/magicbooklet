@@ -55,6 +55,7 @@ vi.mock('lucide-react-native', () => {
   };
 });
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
+vi.mock('@/lib/shown-studio-templates', () => ({ useShownStudioTemplates: () => null, isStudioTemplateShown: () => true }));
 vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children }: MockProps) => React.createElement('keyboard-area', null, children),
   KeyboardInsetScrollView: ({ children, ...props }: MockProps) => React.createElement('scroll', props, children),

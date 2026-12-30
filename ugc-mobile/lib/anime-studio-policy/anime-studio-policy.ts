@@ -433,7 +433,10 @@ export function animeStudioStartBody(input: StudioGiven & Readonly<{
 /** The code of every answer while the kill switch is on (`ANIME_STUDIO_DISABLED_CODE` on the server). */
 export const ANIME_STUDIO_PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
 
-/** Every refusal of a start by the service that looks at its key (`createAnimeStudioRun` on the server). */
+/**
+ * Every refusal of a start by the service that looks at its key (`createAnimeStudioRun` on the server),
+ * but for a template switched off: that one is said with the pause's code, which keeps the key.
+ */
 const START_REFUSED_CODES: ReadonlySet<string> = new Set([
   'IDEMPOTENCY_KEY_REQUIRED',
   'IDEA_REQUIRED',

@@ -47,10 +47,12 @@ export function useStudioPageKey(): number {
   return page.count;
 }
 
-export function StudioTemplatePage({ name, tagline, studio, children }: {
+export function StudioTemplatePage({ name, tagline, studio, off = false, children }: {
   name: string;
   tagline: string;
   studio: StudioRun;
+  /** Switched off in the console: nothing new is made here, and the person's scenes are still there. */
+  off?: boolean;
   /** The template's own fields, above the length and quality. */
   children: ReactNode;
 }) {
@@ -83,6 +85,14 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
       </Surface>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        {off ? (
+          <StatusCallout
+            icon={Clapperboard}
+            title={`${name} is not available right now`}
+            body={recent.length > 0 ? 'The scenes you made are still here.' : undefined}
+            action={<Button href="/templates" variant="secondary">See templates</Button>}
+          />
+        ) : (
         <Surface as="section" variant="panel" className="flex flex-col gap-5">
           <fieldset disabled={locked} className="flex min-w-0 flex-col gap-5 disabled:opacity-55">
             {children}
@@ -136,7 +146,9 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
             {signedIn && quoteError ? <Text variant="bodySm">{quoteError}</Text> : null}
           </div>
         </Surface>
+        )}
 
+        {off && !run ? null : (
         <Surface as="section" variant="panel" ariaLive="polite" className="flex flex-col gap-4">
           {run ? <RunView run={run} name={name} onResume={() => void resume()} /> : (
             <div className="flex min-h-48 flex-col items-center justify-center gap-3 text-center">
@@ -145,6 +157,7 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
             </div>
           )}
         </Surface>
+        )}
       </div>
 
       {recent.length > 0 ? (

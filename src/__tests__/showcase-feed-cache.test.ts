@@ -20,12 +20,14 @@ import {
   publicCreatorPageTag,
   publicPostArrivalTag,
   publicPostPageTag,
+  STUDIO_TEMPLATE_SWITCHES_CACHE_TAG,
 } from '@/lib/public-page-cache';
 import {
   invalidateShowcaseFeedAndRefreshEveryPage,
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
   invalidateShowcaseFeedCacheOnly,
+  invalidateStudioTemplatePages,
   refreshShowcaseFeedsInBackground,
   REMIX_PAGE_REFRESH_LIMIT,
   SHOWCASE_FEED_CACHE_TAG,
@@ -97,6 +99,14 @@ describe('showcase feed cache', () => {
     // Never the feed tag removals expire at once: one tag, one profile.
     expect(cacheMocks.revalidateTag.mock.calls).toEqual([
       [SHOWCASE_FEED_REFRESH_TAG, IN_THE_BACKGROUND],
+    ]);
+  });
+
+  it("has the studio's template pages drawn again at once, and leaves the feeds and the other pages", () => {
+    invalidateStudioTemplatePages();
+
+    expect(cacheMocks.revalidateTag.mock.calls).toEqual([
+      [STUDIO_TEMPLATE_SWITCHES_CACHE_TAG, AT_ONCE],
     ]);
   });
 

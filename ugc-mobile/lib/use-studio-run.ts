@@ -27,6 +27,7 @@ import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { pickMedia, uploadPickedMedia } from '@/lib/media';
 import { createPostCreateKey } from '@/lib/post-create-key';
+import { isStudioTemplateShown, useShownStudioTemplates } from '@/lib/shown-studio-templates';
 import { runWeightedUploadQueue, UploadCancelledError } from '@/lib/upload-file';
 
 /** One of the person's own pictures, on the phone until its scene is made. */
@@ -97,6 +98,7 @@ export function useStudioRun({ template, name, quote, words, ready, pictures, gi
   const signedIn = Boolean(user);
   const userId = user?.id ?? null;
   const pausedWords = `${name} is paused for now.`;
+  const shownTemplates = useShownStudioTemplates();
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
   const [editIfRefused, setEditIfRefused] = useState(true);
@@ -358,6 +360,11 @@ export function useStudioRun({ template, name, quote, words, ready, pictures, gi
     /** A start is on its way, or its answer was lost: what it was started from stays as it is. */
     locked: busy || pending,
     run,
+    /**
+     * Switched off in the console: nothing new is made here, and a scene already started is followed to
+     * its end. Not said while a start of this screen's own is on its way or its answer was lost.
+     */
+    off: shownTemplates !== undefined && !isStudioTemplateShown(shownTemplates, template) && start.phase === 'idle' && !pending,
     // A scene being made stands in the box's place, but never over a start of this screen's own that
     // is on its way or has failed: what became of that one is said in the box.
     showsBox: !runActive || start.phase !== 'idle',

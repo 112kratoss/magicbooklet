@@ -62,6 +62,13 @@ export const PUBLIC_PAGE_CACHE_TAG = 'public-pages:v1';
 export const PUBLIC_PAGE_REFRESH_TAG = 'public-pages:refresh:v1';
 
 /**
+ * Templates, the pages of the studio's own templates and the sitemap, which all
+ * draw which of them are switched on (`studio-template-switches.ts`); at once
+ * (`{ expire: 0 }`) only, as one switched off has to be gone.
+ */
+export const STUDIO_TEMPLATE_SWITCHES_CACHE_TAG = 'studio-template-switches:v1';
+
+/**
  * One post page, by the id in its address (`'max'` only): the post's own
  * changes, and those of a post its remix credit names. A legacy address, the
  * post's creation's id, carries the tag of that id.
@@ -113,7 +120,8 @@ export function creatorPageCacheTags(creatorId: string): string[] {
   return [publicCreatorPageTag(creatorId)];
 }
 
-function isMissingIncrementalCacheError(error: unknown): boolean {
+/** Outside a Next request (vitest, scripts) `unstable_cache` has nowhere to keep an answer, and throws this. */
+export function isMissingIncrementalCacheError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('incrementalCache missing');
 }
 
