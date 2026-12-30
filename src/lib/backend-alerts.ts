@@ -102,9 +102,10 @@ type CollectBackendAlertsOptions = {
   collectPaymentCaptureAnomalies?: (client: SupabaseClient, now: Date) => Promise<PaymentCaptureAnomalyStatus>;
   /**
    * False for the half-hourly alert push: the balance job pushes its own alert
-   * once per episode, so the summary push must not re-send it every run.
+   * once per episode, so the summary push must not re-send it every run. A
+   * check that keeps failing stays in, as that job tells nobody of it.
    */
-  includeKieBalance?: boolean;
+  includeKieEpisode?: boolean;
 };
 
 const MONITOR_ENDPOINTS = [
@@ -256,7 +257,7 @@ export async function collectBackendAlerts(
     collectHealth(client, now),
     collectCosts(client, now),
     collectModeration(client, now),
-    options.includeKieBalance === false ? null : collectKieBalance(client),
+    collectKieBalance(client),
     collectOutputImportFailures(client, now),
     collectPaymentAnomalies(client, now),
   ]);
@@ -265,7 +266,7 @@ export async function collectBackendAlerts(
     health,
     costs,
     moderation,
-    kieBalance,
+    kieBalance: kieBalance && options.includeKieEpisode === false ? { ...kieBalance, episodeLevel: 'ok' } : kieBalance,
     outputImportFailures,
     paymentCaptureAnomalies,
     checkedAt: now.toISOString(),

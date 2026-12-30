@@ -20,8 +20,11 @@
 
 export const UNKNOWN_PROVIDER_FAILURE = 'Unknown error';
 
-/** What a known refusal is about: a real person's likeness, or the model's own content filter. */
-export type ProviderRefusalKind = 'real_person' | 'content_filter';
+/**
+ * What a known refusal is about: a real person's likeness, a work someone else owns, or
+ * anything else the model's own content filter stops.
+ */
+export type ProviderRefusalKind = 'real_person' | 'copyright' | 'content_filter';
 
 type ProviderFailureRule = {
   readonly kind: ProviderRefusalKind;
@@ -47,11 +50,29 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
     retryable: false,
   },
   {
+    // The model took the result, or an input, for a character or work someone else owns.
+    // Seedance 2 Mini says the output "may be related to copyright restrictions", Kling 4.5
+    // Preview "the input or output", HappyWan that they "may involve intellectual property
+    // infringement". Mini judges the finished clip, so the same run sent again can pass, but
+    // only after the whole wait once more, and models differ far more than tries do. So another
+    // model is offered, not the same run.
+    kind: 'copyright',
+    patterns: [
+      /copyright/i,
+      /intellectual property/i,
+    ],
+    message:
+      'This model would not make this because it looks like a copyrighted character or work. Try a different model, or change your prompt.',
+    retryable: false,
+  },
+  {
     // A model's own safety filter turned down the prompt, an input or what it made.
     // GPT Image 2 says the picture "may violate OpenAI's content policies", Flux 2 Pro
     // that the prompt "was flagged by website as violating content policies", Nano
     // Banana 2 and Seedream that "the input or output was flagged as sensitive", and
-    // OpenAI's image API documents "rejected as a result of our safety system". Shown
+    // OpenAI's image API documents "rejected as a result of our safety system". Kling 4.5
+    // Preview, Seedream 5.5 and Seedance 2 Mini also speak of "sensitive information",
+    // Kling 2.6 of "our guidelines", and Nano Banana 2 of what "Google declined". Shown
     // as is, they named the provider and spoke as its maker. The same run meets the
     // same filter, so it is not offered again. The credits are left to the creator
     // pages, which already say they are back.
@@ -59,7 +80,10 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
     patterns: [
       /content[ _-]?polic(?:y|ies)/i,
       /flagged as sensitive/i,
+      /sensitive information/i,
       /safety system/i,
+      /violates our guidelines/i,
+      /declined to generate/i,
     ],
     message: 'This model’s safety check blocked this creation. Change your prompt or picture and try again.',
     retryable: false,
@@ -101,10 +125,11 @@ export function describeKnownProviderRefusal(raw: string | null | undefined): st
 
 /**
  * The kind of provider refusal a failure is, read off the provider's words or the rewrite stored
- * for them, or null for any other failure. Anime Studio rewrites its scene on either kind and
- * films again (docs/plans/anime-studio-plan-2026-12-21.md): Kling 4.5 Preview says only "The
- * input or output was flagged as sensitive" whatever it refused, so the kind says which rule
- * matched, never why the provider refused.
+ * for them, or null for any other failure. Anime Studio rewrites its scene on a real person or
+ * the content filter and films again (docs/plans/anime-studio-plan-2026-12-21.md): Kling 4.5
+ * Preview says little more than "The input or output was flagged as sensitive" whatever it
+ * refused, so the kind says which rule matched, never why the provider refused. The cost
+ * report counts a refusal of any kind apart from a failure (backend-cost-report.ts).
  */
 export function providerRefusalKind(message: string | null | undefined): ProviderRefusalKind | null {
   const trimmed = typeof message === 'string' ? message.trim() : '';

@@ -58,6 +58,22 @@ describe('sortGenerationFailure', () => {
     expect(sortGenerationFailure('Image dimensions are too small')).toBe('final');
     expect(sortGenerationFailure(null)).toBe('final');
   });
+
+  // The characters are what the person asked for: a rewrite keeps them, so the
+  // scene would be paid for again to be refused again. It ends the run, as it
+  // did when no rule knew the words.
+  it('ends the run on a copyright refusal, raw or as stored, at the film and at the start', () => {
+    const raw = 'The input or output may be related to copyright restrictions. Please replace the material and try again.';
+    for (const words of [raw, describeProviderFailure(raw)]) {
+      expect(providerRefusalKind(words)).toBe('copyright');
+      expect(sortGenerationFailure(words)).toBe('final');
+      expect(sortStartFailure('provider_rejected', words)).toBe('final');
+    }
+  });
+
+  it('rewrites on Kling\'s other wording of the same content refusal', () => {
+    expect(sortGenerationFailure('Generation failed because the content includes sensitive information.')).toBe('content_filter');
+  });
 });
 
 describe('sortStartFailure', () => {

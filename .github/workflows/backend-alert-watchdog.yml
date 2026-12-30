@@ -26,11 +26,16 @@ name: Backend alert watchdog
 # Interval note: each run bills ~1 GitHub Actions minute on a private repo
 # (hourly ≈ 720 min/month against the 2,000-minute free allowance, leaving room
 # for CI). Public repos bill nothing. Tighten to '*/30 * * * *' for faster
-# detection if the allowance allows, or loosen to '0 */2 * * *' to save minutes.
+# detection if the allowance allows, or loosen to '17 */2 * * *' to save minutes.
+#
+# Never on the hour: GitHub delays and drops scheduled runs when many are due at
+# once, most of all at minute 0. :17 also follows the Kie balance check of :10.
+# Late runs are still possible, so the phone push (BACKEND_ALERT_PUSH_USER_ID) is
+# the channel that is meant to be fast.
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 # Least privilege, stated explicitly rather than inherited from repository

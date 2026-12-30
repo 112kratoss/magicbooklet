@@ -18,6 +18,8 @@ import {
   fetchBackendCostAggregates,
   type BackendCostAggregates,
 } from '@/lib/backend-cost-aggregates';
+import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { providerRefusalKind } from '@/lib/provider-failure-messages';
 import { STORAGE_BUCKET_IDS } from '@/lib/storage-buckets';
 
 export type BackendCostReportStatus = 'ok' | 'warning' | 'degraded';
@@ -28,6 +30,12 @@ type GenerationCostRow = {
   cost: number | string | null;
   created_at: string | null;
   output_url: string | null;
+};
+
+type FailedGenerationRow = {
+  status: string | null;
+  cost: number | string | null;
+  error_message: string | null;
 };
 
 type AiUsageCostRow = {
@@ -77,6 +85,7 @@ export type BackendCostBudgetPolicy = {
   aiUsageCreditCostWarning: number;
   aiUsageCreditCostDegraded: number;
   failedPaidGenerationDegradedCredits: number;
+  failedPaidGenerationDegradedCount: number;
   quoteRequestsWarning: number;
   quoteRequestsDegraded: number;
   mediaReadRequestsWarning: number;
@@ -119,8 +128,12 @@ export type BackendCostReport = {
   generationSpend: {
     recentRuns: number;
     recentCreditCost: number;
+    /** Every failed run that held credits, refusals included. */
     failedPaidCount: number;
     failedPaidCreditCost: number;
+    /** Those of them a content check turned down: a model's own, or ours before any was asked. */
+    refusedPaidCount: number;
+    refusedPaidCreditCost: number;
     completedOutputCount: number;
     byStatus: Record<string, number>;
     byModel: Record<string, number>;
@@ -216,7 +229,10 @@ const DEFAULT_BUDGET_POLICY: BackendCostBudgetPolicy = {
   generationCreditCostDegraded: 50_000,
   aiUsageCreditCostWarning: 1_000,
   aiUsageCreditCostDegraded: 5_000,
+  // Both, since 2026-12-30: 100 credits were some ten failed runs when this was
+  // set, and one Kling 4.5 run now holds up to 531. Refusals are not in either.
   failedPaidGenerationDegradedCredits: 100,
+  failedPaidGenerationDegradedCount: 5,
   quoteRequestsWarning: 1_000,
   quoteRequestsDegraded: 5_000,
   mediaReadRequestsWarning: 5_000,
@@ -234,6 +250,7 @@ const BUDGET_POLICY_ENV_KEYS: Record<keyof BackendCostBudgetPolicy, string> = {
   aiUsageCreditCostWarning: 'BACKEND_BUDGET_AI_USAGE_CREDITS_WARNING',
   aiUsageCreditCostDegraded: 'BACKEND_BUDGET_AI_USAGE_CREDITS_DEGRADED',
   failedPaidGenerationDegradedCredits: 'BACKEND_BUDGET_FAILED_PAID_GENERATION_CREDITS_DEGRADED',
+  failedPaidGenerationDegradedCount: 'BACKEND_BUDGET_FAILED_PAID_GENERATIONS_DEGRADED',
   quoteRequestsWarning: 'BACKEND_BUDGET_QUOTE_REQUESTS_WARNING',
   quoteRequestsDegraded: 'BACKEND_BUDGET_QUOTE_REQUESTS_DEGRADED',
   mediaReadRequestsWarning: 'BACKEND_BUDGET_MEDIA_READS_WARNING',
@@ -655,7 +672,7 @@ function buildStorageGrowth(rows: StorageObjectCostRow[]) {
 
 function buildGenerationSpendFromAggregates(
   aggregates: BackendCostAggregates,
-): BackendCostReport['generationSpend'] {
+): BackendCostSummaries['generationSpend'] {
   const { generations } = aggregates;
   return {
     recentRuns: generations.rowCount,
@@ -770,17 +787,33 @@ function buildCostIssues({
     });
   }
 
-  if (generationSpend.failedPaidCreditCost >= budgetPolicy.failedPaidGenerationDegradedCredits) {
+  // A refusal is an answer: the model works, the credits went back, and nothing
+  // here is for an operator to repair. Counted as failures, the refusals of one
+  // model can hold this alarm red over real ones, so they are told apart and
+  // never degrade it (since 2026-12-30).
+  const failedCount = generationSpend.failedPaidCount - generationSpend.refusedPaidCount;
+  const failedCredits = rounded(generationSpend.failedPaidCreditCost - generationSpend.refusedPaidCreditCost);
+  if (
+    failedCredits >= budgetPolicy.failedPaidGenerationDegradedCredits
+    && failedCount >= budgetPolicy.failedPaidGenerationDegradedCount
+  ) {
     issues.push({
       severity: 'degraded',
       code: 'FAILED_PAID_GENERATION_SPIKE',
-      message: `${generationSpend.failedPaidCreditCost} credits are tied to failed paid generations in the report window.`,
+      message: `${failedCount} paid generations failed in the report window, holding ${failedCredits} credits; refusals are counted apart.`,
     });
-  } else if (generationSpend.failedPaidCount > 0) {
+  } else if (failedCount > 0) {
     issues.push({
       severity: 'warning',
       code: 'FAILED_PAID_GENERATIONS',
-      message: `${generationSpend.failedPaidCount} paid generation(s) failed in the report window.`,
+      message: `${failedCount} paid generation(s) failed in the report window.`,
+    });
+  }
+  if (generationSpend.refusedPaidCount > 0) {
+    issues.push({
+      severity: 'warning',
+      code: 'PROVIDER_REFUSED_GENERATIONS',
+      message: `${generationSpend.refusedPaidCount} paid generation(s) were refused by a content check in the report window; their ${generationSpend.refusedPaidCreditCost} credits were refunded.`,
     });
   }
 
@@ -870,7 +903,8 @@ function buildCostIssues({
  * `src/__tests__/backend-cost-aggregates.test.ts` asserts.
  */
 type BackendCostSummaries = {
-  generationSpend: BackendCostReport['generationSpend'];
+  /** Without the refusals, which `countRefusedGenerations` reads apart. */
+  generationSpend: Omit<BackendCostReport['generationSpend'], 'refusedPaidCount' | 'refusedPaidCreditCost'>;
   aiUsageSpend: BackendCostReport['aiUsageSpend'];
   providerDependencies: Omit<
     BackendCostReport['providerDependencies'],
@@ -1014,6 +1048,41 @@ async function summarizeFromRawRows(
   };
 }
 
+/**
+ * How many of the window's failed paid runs were refusals. Read here, from the
+ * stored reasons, rather than in `get_backend_cost_aggregates`: what counts as a
+ * refusal is `provider-failure-messages.ts`, and a copy of its rules in SQL would
+ * drift from it. A failure whose reason is missing or unknown is not a refusal,
+ * and when the reasons cannot be read every failure counts as one, as before.
+ */
+async function countRefusedGenerations(
+  client: SupabaseClient,
+  since: string,
+): Promise<{ refusedPaidCount: number; refusedPaidCreditCost: number }> {
+  let refusedPaidCount = 0;
+  let refusedPaidCreditCost = 0;
+  try {
+    const { data, error } = await client
+      .from('generations')
+      .select('status,cost,error_message')
+      .gte('created_at', since)
+      .eq('status', 'failed')
+      .gt('cost', 0)
+      .limit(QUERY_LIMIT);
+    if (error) return { refusedPaidCount, refusedPaidCreditCost };
+    for (const row of (data ?? []) as FailedGenerationRow[]) {
+      const cost = numericValue(row.cost);
+      if (row.status !== 'failed' || cost <= 0) continue;
+      if (row.error_message !== GENERATION_PROMPT_BLOCKED_MESSAGE && !providerRefusalKind(row.error_message)) continue;
+      refusedPaidCount += 1;
+      refusedPaidCreditCost += cost;
+    }
+  } catch {
+    // The report still goes out, with every failure counted as one.
+  }
+  return { refusedPaidCount, refusedPaidCreditCost: rounded(refusedPaidCreditCost) };
+}
+
 export async function collectBackendCostReport(
   client: SupabaseClient,
   now = new Date(),
@@ -1032,7 +1101,7 @@ export async function collectBackendCostReport(
     SLOW_PROVIDER_DURATION_MS,
   );
   const {
-    generationSpend,
+    generationSpend: generationSpendTotals,
     aiUsageSpend,
     providerDependencies,
     rateLimitPressure,
@@ -1042,6 +1111,12 @@ export async function collectBackendCostReport(
   } = aggregates
     ? summarizeFromAggregates(aggregates)
     : await summarizeFromRawRows(client, since);
+  const generationSpend = {
+    ...generationSpendTotals,
+    ...(generationSpendTotals.failedPaidCount > 0
+      ? await countRefusedGenerations(client, since)
+      : { refusedPaidCount: 0, refusedPaidCreditCost: 0 }),
+  };
 
   // Attempt counters are the failure-rate denominator; fail soft because a
   // database without the migration must still produce a report. The whole

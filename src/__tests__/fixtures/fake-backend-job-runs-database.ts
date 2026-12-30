@@ -3,9 +3,10 @@ import { vi } from 'vitest';
 import { KIE_ACCOUNT_BALANCE_ENDPOINT } from '@/lib/kie-account-balance';
 
 /**
- * `backend_job_runs` and the job-lock RPCs, in memory: enough of PostgREST for
- * the job-run ledger, the job lock and the Kie balance alert's own state reads
- * and writes, with rows stored as JSON the way the database stores them.
+ * `backend_job_runs`, `mobile_push_tokens` and the job-lock RPCs, in memory:
+ * enough of PostgREST for the job-run ledger, the job lock, the Kie balance
+ * alert's own state reads and writes and the phones it tells, with rows stored
+ * as JSON the way the database stores them.
  */
 
 type RunRow = Record<string, unknown> & {
@@ -17,10 +18,13 @@ type RunRow = Record<string, unknown> & {
   summary: unknown;
 };
 
+type PushTokenRow = Record<string, unknown> & { user_id: string; expo_push_token: string; is_active: boolean };
+
 type QueryResult = { data: unknown; error: { message: string } | null };
 
 export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
   const runs: RunRow[] = [];
+  const pushTokens: PushTokenRow[] = [];
   const locks = new Map<string, { lockedUntilMs: number; lockedBy: string }>();
   const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
   let nextId = 1;
@@ -30,11 +34,13 @@ export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
 
   class Query implements PromiseLike<QueryResult> {
     private mode: 'select' | 'insert' | 'update' = 'select';
-    private filters: Array<(row: RunRow) => boolean> = [];
+    private filters: Array<(row: Record<string, unknown>) => boolean> = [];
     private orderings: Array<{ column: string; ascending: boolean }> = [];
     private limitCount: number | null = null;
     private payload: Record<string, unknown> | null = null;
     private singleRow = false;
+
+    constructor(private readonly rows: Array<Record<string, unknown>>) {}
 
     select() { return this; }
     insert(values: Record<string, unknown>) { this.mode = 'insert'; this.payload = values; return this; }
@@ -78,7 +84,7 @@ export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
       if (this.mode === 'select' && failReads) {
         return { data: null, error: { message: 'database unavailable' } };
       }
-      const matching = runs.filter((row) => this.filters.every((filter) => filter(row)));
+      const matching = this.rows.filter((row) => this.filters.every((filter) => filter(row)));
       if (this.mode === 'update') {
         for (const row of matching) Object.assign(row, stored(this.payload));
         return { data: null, error: null };
@@ -98,8 +104,9 @@ export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
 
   const client = {
     from(table: string) {
-      if (table !== 'backend_job_runs') throw new Error(`Unexpected table ${table}`);
-      return new Query();
+      if (table === 'backend_job_runs') return new Query(runs);
+      if (table === 'mobile_push_tokens') return new Query(pushTokens);
+      throw new Error(`Unexpected table ${table}`);
     },
     async rpc(fn: string, args: Record<string, unknown>) {
       rpcCalls.push({ fn, args });
@@ -126,6 +133,7 @@ export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
   return {
     client,
     runs,
+    pushTokens,
     locks,
     rpcCalls,
     failReads(value: boolean) {
@@ -136,12 +144,14 @@ export function createFakeBackendJobRunsDatabase(clock: { nowMs: number }) {
 
 export type FakeBalanceAnswer = number | 'network_error' | 'http_500';
 
-/** Kie's credit endpoint and one alert receiver, behind a single fetch. */
+/** Kie's credit endpoint, one alert receiver and Expo's push service, behind a single fetch. */
 export function createFakeKieAndAlertReceiver(receiverUrl: string) {
   const posts: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+  const pushes: Array<Record<string, unknown>> = [];
   const state = {
     balance: 5000 as FakeBalanceAnswer,
     receiverStatus: 202,
+    pushStatus: 'ok' as 'ok' | 'error',
     kieCalls: 0,
   };
 
@@ -158,8 +168,13 @@ export function createFakeKieAndAlertReceiver(receiverUrl: string) {
       posts.push({ body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) });
       return new Response('{}', { status: state.receiverStatus });
     }
+    if (url === 'https://exp.host/--/api/v2/push/send') {
+      const messages = JSON.parse(String(init?.body)) as Array<Record<string, unknown>>;
+      pushes.push(...messages);
+      return new Response(JSON.stringify({ data: messages.map(() => ({ status: state.pushStatus })) }), { status: 200 });
+    }
     throw new Error(`Unexpected request to ${url}`);
   });
 
-  return { posts, state, fetcher };
+  return { posts, pushes, state, fetcher };
 }
