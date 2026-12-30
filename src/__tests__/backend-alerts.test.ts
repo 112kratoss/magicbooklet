@@ -205,10 +205,18 @@ describe('backend alerts', () => {
     // Backend health is collected apart and never sees the balance: the release gate stays open.
     expect(await collectHealth.mock.results[0].value).toMatchObject({ status: 'ok', issues: [] });
 
-    // The ten-minute push leaves the balance out: the balance job posts its own events once per episode.
-    const pushed = await collectBackendAlerts(client as never, { ...options, includeKieBalance: false });
+    // The half-hourly push leaves the episode out: the balance job posts its own events once per episode.
+    const pushed = await collectBackendAlerts(client as never, { ...options, includeKieEpisode: false });
     expect(pushed.status).toBe('ok');
     expect(pushed.alerts).toEqual([]);
+
+    // A check that keeps failing stays in: the balance job tells nobody of it, and a low balance would go unnoticed.
+    const failing = await collectBackendAlerts(client as never, {
+      ...options,
+      includeKieEpisode: false,
+      collectKieBalance: vi.fn(async () => ({ ...lowBalance, consecutiveFailures: 3, lastCheckError: 'network_error' as const })),
+    });
+    expect(failing.alerts).toEqual([expect.objectContaining({ severity: 'degraded', code: 'KIE_BALANCE_CHECK_FAILING' })]);
 
     // Once the episode closes, nothing is reported.
     const recovered = await collectBackendAlerts(client as never, {

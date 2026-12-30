@@ -4,6 +4,8 @@ import {
   buildBackendCostBudgetPolicy,
   collectBackendCostReport,
 } from '@/lib/backend-cost-report';
+import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { describeProviderFailure } from '@/lib/provider-failure-messages';
 
 type QueryResult = {
   data: unknown[] | null;
@@ -12,6 +14,8 @@ type QueryResult = {
 
 class FakeQueryBuilder {
   select = vi.fn(() => this);
+  eq = vi.fn(() => this);
+  gt = vi.fn(() => this);
   gte = vi.fn(() => this);
   in = vi.fn(() => this);
   order = vi.fn(() => this);
@@ -441,6 +445,7 @@ describe('collectBackendCostReport', () => {
         aiUsageCreditCostWarning: 10,
         aiUsageCreditCostDegraded: 20,
         failedPaidGenerationDegradedCredits: 5,
+        failedPaidGenerationDegradedCount: 1,
         quoteRequestsWarning: 5,
         quoteRequestsDegraded: 20,
         mediaReadRequestsWarning: 8,
@@ -456,6 +461,7 @@ describe('collectBackendCostReport', () => {
       aiUsageCreditCostWarning: 10,
       aiUsageCreditCostDegraded: 20,
       failedPaidGenerationDegradedCredits: 5,
+      failedPaidGenerationDegradedCount: 1,
       quoteRequestsWarning: 5,
       quoteRequestsDegraded: 20,
       mediaReadRequestsWarning: 8,
@@ -472,6 +478,81 @@ describe('collectBackendCostReport', () => {
       expect.objectContaining({ code: 'MEDIA_READ_PRESSURE_ELEVATED', severity: 'warning' }),
       expect.objectContaining({ code: 'STORAGE_GROWTH_ELEVATED', severity: 'warning' }),
     ]));
+  });
+
+  describe('a model that refuses is not a failing one', () => {
+    const now = new Date('2026-12-30T10:00:00.000Z');
+    const COPYRIGHT = describeProviderFailure('The request failed because the output video may be related to copyright restrictions.');
+    const failed = (cost: number, error_message: string | null) => ({
+      status: 'failed', model: 'seedance-2-mini', cost, created_at: '2026-12-30T09:00:00.000Z', output_url: null, error_message,
+    });
+    const times = <T,>(count: number, value: T) => Array.from({ length: count }, () => value);
+    const report = (generations: ReturnType<typeof failed>[], options = {}) => {
+      const empty = { data: [], error: null };
+      const db = createClient({
+        generations: { data: generations, error: null },
+        ai_usage_events: empty,
+        provider_dependency_events: empty,
+        backend_rate_limits: empty,
+        'storage.objects': empty,
+      });
+      return collectBackendCostReport(db.client as never, now, { environment: { NODE_ENV: 'test' }, ...options });
+    };
+    const codes = (result: Awaited<ReturnType<typeof report>>) => Object.fromEntries(
+      result.issues.filter((issue) => /GENERATION/.test(issue.code)).map((issue) => [issue.code, issue.severity]),
+    );
+
+    // A refused run was refunded, and its model works. Counted as failures, one
+    // model's refusals can hold the alarm red over real ones.
+    it('counts refusals of every kind apart, ours included, and only warns of them', async () => {
+      const result = await report([
+        ...times(30, failed(19, COPYRIGHT)),
+        ...times(5, failed(59, 'Generation failed because the content includes sensitive information.')),
+        failed(177, describeProviderFailure("The request failed because the input image 'content[0]' may contain real person.")),
+        failed(8, GENERATION_PROMPT_BLOCKED_MESSAGE),
+        failed(24, 'Internal Error'),
+      ]);
+
+      expect(result.generationSpend).toMatchObject({
+        failedPaidCount: 38, failedPaidCreditCost: 1074, refusedPaidCount: 37, refusedPaidCreditCost: 1050,
+      });
+      expect(codes(result)).toEqual({ FAILED_PAID_GENERATIONS: 'warning', PROVIDER_REFUSED_GENERATIONS: 'warning' });
+      expect(result.issues.find((issue) => issue.code === 'FAILED_PAID_GENERATIONS')?.message).toMatch(/^1 paid generation/);
+      expect(result.issues.find((issue) => issue.code === 'PROVIDER_REFUSED_GENERATIONS')?.message)
+        .toBe('37 paid generation(s) were refused by a content check in the report window; their 1050 credits were refunded.');
+    });
+
+    // One 4K Kling run holds 531 credits: by credits alone, a single file Kie
+    // could not fetch held the alarm red for a day.
+    it('does not call one dear failure a spike', async () => {
+      expect(codes(await report([failed(531, 'File fetch failed. Check access settings or use our File Upload API instead.')])))
+        .toEqual({ FAILED_PAID_GENERATIONS: 'warning' });
+      expect(codes(await report(times(4, failed(177, 'Internal Error'))))).toEqual({ FAILED_PAID_GENERATIONS: 'warning' });
+    });
+
+    it('still degrades on five failures that hold the credits, whatever was refused beside them', async () => {
+      const result = await report([...times(5, failed(24, 'Internal Error')), ...times(9, failed(19, COPYRIGHT))]);
+
+      expect(codes(result)).toEqual({ FAILED_PAID_GENERATION_SPIKE: 'degraded', PROVIDER_REFUSED_GENERATIONS: 'warning' });
+      expect(result.issues.find((issue) => issue.code === 'FAILED_PAID_GENERATION_SPIKE')?.message)
+        .toBe('5 paid generations failed in the report window, holding 120 credits; refusals are counted apart.');
+      // Five cheap ones stay a warning, as they were.
+      expect(codes(await report(times(5, failed(6, 'Internal Error'))))).toEqual({ FAILED_PAID_GENERATIONS: 'warning' });
+    });
+
+    it('counts a failure with no reason, or one it cannot read, as a failure', async () => {
+      expect(codes(await report(times(5, failed(40, null))))).toEqual({ FAILED_PAID_GENERATION_SPIKE: 'degraded' });
+    });
+
+    it('takes both limits from the environment', async () => {
+      expect(codes(await report(times(2, failed(10, 'Internal Error')), {
+        environment: {
+          NODE_ENV: 'test',
+          BACKEND_BUDGET_FAILED_PAID_GENERATIONS_DEGRADED: '2',
+          BACKEND_BUDGET_FAILED_PAID_GENERATION_CREDITS_DEGRADED: '20',
+        },
+      }))).toEqual({ FAILED_PAID_GENERATION_SPIKE: 'degraded' });
+    });
   });
 
   it('says so when a source was capped, instead of reporting a sample as the population', async () => {

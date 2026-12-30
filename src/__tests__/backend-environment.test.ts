@@ -172,5 +172,6 @@ describe('backend environment contract', () => {
     expect(template).toContain('BACKEND_BUDGET_MEDIA_READS_WARNING=');
     expect(template).toContain('BACKEND_BUDGET_STORAGE_BYTES_WARNING=');
     expect(template).toContain('BACKEND_BUDGET_FAILED_PAID_GENERATION_CREDITS_DEGRADED=');
+    expect(template).toContain('BACKEND_BUDGET_FAILED_PAID_GENERATIONS_DEGRADED=');
   });
 });

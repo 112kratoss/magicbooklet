@@ -112,10 +112,19 @@ const GLITCH_PATTERNS: readonly RegExp[] = [
   /rate limit/i,
 ];
 
+/**
+ * The refusals a rewritten scene can answer. A copyright refusal is not one: the characters are
+ * what the person asked for, so the scene would be filmed, and paid for, to be refused again.
+ */
+function rewritableRefusal(message: string | null | undefined): 'real_person' | 'content_filter' | null {
+  const kind = providerRefusalKind(message);
+  return kind === 'copyright' ? null : kind;
+}
+
 export function sortGenerationFailure(errorMessage: string | null | undefined): AnimeStudioFailureSort {
   const message = typeof errorMessage === 'string' ? errorMessage.trim() : '';
   if (message === GENERATION_PROMPT_BLOCKED_MESSAGE) return 'prompt_gate';
-  const kind = providerRefusalKind(message);
+  const kind = rewritableRefusal(message);
   if (kind) return kind;
   if (GLITCH_PATTERNS.some((pattern) => pattern.test(message))) return 'glitch';
   return 'final';
@@ -141,7 +150,7 @@ export function sortStartFailure(
     case 'prompt_blocked':
       return 'prompt_gate';
     case 'provider_rejected':
-      return providerRefusalKind(message) ?? 'final';
+      return rewritableRefusal(message) ?? 'final';
     case 'provider_busy':
     case 'provider_unavailable':
       return 'busy';

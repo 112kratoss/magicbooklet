@@ -357,6 +357,64 @@ describe('checkKieAccountBalance', () => {
     ]);
   });
 
+  describe('on the owner\'s phone', () => {
+    const OWNER = '11111111-1111-4111-8111-111111111111';
+    const onPhone = (overrides: Record<string, string> = {}) => env({ BACKEND_ALERT_DELIVERY_URL: '', BACKEND_ALERT_PUSH_USER_ID: OWNER, ...overrides });
+
+    beforeEach(() => {
+      db.pushTokens.push({ user_id: OWNER, expo_push_token: 'ExponentPushToken[owner]', is_active: true });
+      db.pushTokens.push({ user_id: 'someone-else', expo_push_token: 'ExponentPushToken[stranger]', is_active: true });
+      db.pushTokens.push({ user_id: OWNER, expo_push_token: 'ExponentPushToken[old]', is_active: false });
+    });
+
+    // A balance can run out within hours of going low, and the check on GitHub
+    // says nothing new while it is already red for something else.
+    it('says it is low, then used up, once each, and not that it recovered', async () => {
+      providers.state.balance = 1900;
+      expect(await check(minutes(0), { environment: onPhone() })).toMatchObject({
+        transition: 'raised', notifiedLevel: 'low', delivery: { configured: true, delivered: true, devices: 1 },
+      });
+      await check(minutes(60), { environment: onPhone() });
+      await check(minutes(70), { environment: onPhone(), trigger: 'provider-refusal' });
+      providers.state.balance = 9000;
+      expect(await check(minutes(120), { environment: onPhone() })).toMatchObject({
+        transition: 'resolved', delivery: { delivered: false, reason: 'notify_ok_disabled' },
+      });
+
+      expect(providers.pushes).toEqual([
+        expect.objectContaining({
+          to: 'ExponentPushToken[owner]',
+          title: 'The Kie balance is low',
+          body: expect.stringMatching(/balance is 1900 credits.*Top up the Kie\.ai account to at least 2200 credits/),
+        }),
+        expect.objectContaining({ to: 'ExponentPushToken[owner]', title: 'The Kie balance is used up' }),
+      ]);
+      expect(providers.posts).toHaveLength(0);
+    });
+
+    it('is told again at the next check when the push failed', async () => {
+      providers.state.balance = 1900;
+      providers.state.pushStatus = 'error';
+      expect(await check(minutes(0), { environment: onPhone() })).toMatchObject({
+        notifiedLevel: 'ok', delivery: { configured: true, delivered: false, reason: 'failed' }, consecutiveFailures: 1,
+      });
+      providers.state.pushStatus = 'ok';
+      expect(await check(minutes(60), { environment: onPhone() })).toMatchObject({ notifiedLevel: 'low', delivery: { delivered: true } });
+      expect(providers.pushes).toHaveLength(2);
+    });
+
+    it('counts as told when either destination took it, so neither hears it twice', async () => {
+      providers.state.balance = 1900;
+      providers.state.receiverStatus = 503;
+      expect(await check(minutes(0), { environment: onPhone({ BACKEND_ALERT_DELIVERY_URL: RECEIVER_URL }) })).toMatchObject({
+        notifiedLevel: 'low', delivery: { delivered: true, devices: 1, error: expect.stringContaining('503') },
+      });
+      await check(minutes(60), { environment: onPhone({ BACKEND_ALERT_DELIVERY_URL: RECEIVER_URL }) });
+      expect(providers.pushes).toHaveLength(1);
+      expect(providers.posts).toHaveLength(1);
+    });
+  });
+
   it('reads its state only from its own summaries', async () => {
     providers.state.balance = 1900;
     await check(minutes(0));

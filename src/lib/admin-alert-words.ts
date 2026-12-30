@@ -60,9 +60,10 @@ const forQueue = (problem: string, next: string) => (alert: WordableAlert) => (
 const COLLECTING = jobUnderSystem('generation-completions');
 const REFUNDED = 'People were refunded. Open the list to see why they failed.';
 const SPENDING = 'Check that the Kie balance can carry it, and whether one account made most of them.';
-const NAMED = 'The alert itself names it.';
-const NAMED_LOOK = `${NAMED} If this lasts, a developer should look.`;
-const NAMED_MODEL = `${NAMED} A generation that fails is refunded; if this lasts, a developer should look.`;
+/** Where the name is in the alert's own message. A phone, which has no console beside it, says that message instead. */
+export const ALERT_NAMES_IT = 'The alert itself names it.';
+const NAMED_LOOK = `${ALERT_NAMES_IT} If this lasts, a developer should look.`;
+const NAMED_MODEL = `${ALERT_NAMES_IT} A generation that fails is refunded; if this lasts, a developer should look.`;
 const PEOPLE_OR_A_SCRIPT = 'It is either more people or a script. A developer can tell which.';
 const HELPERS_USED = 'Many people used them, or one account did over and over. A developer can tell which.';
 const UNREFUNDED_HELPER = 'A developer should check that these people got their credits back.';
@@ -184,7 +185,7 @@ const WORDS: Record<string, AdminAlertWords | ((alert: WordableAlert) => AdminAl
   ),
   PAYMENT_CAPTURE_UNMATCHED: forYou(
     'A payment was taken and gave nothing',
-    `${NAMED} Find it in Razorpay, then credit or refund the person.`,
+    `${ALERT_NAMES_IT} Find it in Razorpay, then credit or refund the person.`,
     ALL_ORDERS,
   ),
   PROVIDER_DEPENDENCY_FAILURE_SPIKE: forDeveloper(
@@ -205,7 +206,7 @@ const WORDS: Record<string, AdminAlertWords | ((alert: WordableAlert) => AdminAl
   ),
   PROVIDER_ERROR_RATE_DEGRADED: forDeveloper(
     'An outside service is failing a lot',
-    `${NAMED} What people start may be failing with it, so a developer should look.`,
+    `${ALERT_NAMES_IT} What people start may be failing with it, so a developer should look.`,
   ),
   PROVIDER_ERROR_RATE_ELEVATED: forDeveloper('An outside service fails more than it should', NAMED_LOOK),
   PROVIDER_TIMEOUT_RATE_DEGRADED: forDeveloper('An outside service often does not answer in time', NAMED_LOOK),
@@ -227,8 +228,13 @@ const WORDS: Record<string, AdminAlertWords | ((alert: WordableAlert) => AdminAl
   // What a day cost.
   GENERATION_SPEND_SPIKE: forYou('Generations cost far more credits than planned in a day', SPENDING, '/admin/generations?when=24h'),
   GENERATION_SPEND_ELEVATED: forYou('Generations cost more credits than planned in a day', SPENDING, '/admin/generations?when=24h'),
-  FAILED_PAID_GENERATION_SPIKE: forYou('Generations worth a lot of credits failed in a day', REFUNDED, FAILED_24H),
+  FAILED_PAID_GENERATION_SPIKE: forYou('Several paid generations failed in a day', REFUNDED, FAILED_24H),
   FAILED_PAID_GENERATIONS: forYou('Paid generations failed in the last day', REFUNDED, FAILED_24H),
+  PROVIDER_REFUSED_GENERATIONS: forYou(
+    'Models refused some creations in the last day',
+    'People were refunded. If one model refuses most of its runs, offer another in its place.',
+    FAILED_24H,
+  ),
   AI_USAGE_SPEND_SPIKE: forDeveloper('Enhance and the assistants cost far more credits than planned in a day', HELPERS_USED),
   AI_USAGE_SPEND_ELEVATED: forDeveloper('Enhance and the assistants cost more credits than planned in a day', HELPERS_USED),
   QUOTE_PRESSURE_SPIKE: forDeveloper('Prices were asked for far more often than planned in a day', PEOPLE_OR_A_SCRIPT),
@@ -268,16 +274,16 @@ const WORDS: Record<string, AdminAlertWords | ((alert: WordableAlert) => AdminAl
   ),
   OPERATIONAL_TABLE_GROWTH_SPIKE: forDeveloper(
     'A kind of record in the database has grown very large',
-    `${NAMED} A developer should look at whether old ones can go.`,
+    `${ALERT_NAMES_IT} A developer should look at whether old ones can go.`,
   ),
   OPERATIONAL_TABLE_GROWTH_ELEVATED: forDeveloper(
     'A kind of record in the database is getting large',
-    `${NAMED} Nothing is broken; a developer should plan for it.`,
+    `${ALERT_NAMES_IT} Nothing is broken; a developer should plan for it.`,
   ),
 
   // The settings, and the checks themselves.
-  ENVIRONMENT_MISSING_REQUIRED: forDeveloper('A setting the server needs is missing', `${NAMED} A developer has to add it.`),
-  ENVIRONMENT_INVALID_PRODUCTION_SETTING: forDeveloper('A server setting is not safe for the live site', `${NAMED} A developer has to change it.`),
+  ENVIRONMENT_MISSING_REQUIRED: forDeveloper('A setting the server needs is missing', `${ALERT_NAMES_IT} A developer has to add it.`),
+  ENVIRONMENT_INVALID_PRODUCTION_SETTING: forDeveloper('A server setting is not safe for the live site', `${ALERT_NAMES_IT} A developer has to change it.`),
   HEALTH_SAMPLE_TRUNCATED: forDeveloper(
     'These checks could read only part of the records',
     'There were too many to read, so some alerts and figures here may be off. A developer can raise the limit.',
