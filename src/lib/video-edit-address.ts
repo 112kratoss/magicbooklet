@@ -5,11 +5,37 @@ export const VIDEO_EDIT_PATH = '/create-edit';
 
 export type VideoEditOpen = { list: true } | { id: string } | { clips: readonly string[] };
 
-export function readVideoEditAddress(params: { get(name: string): string | null }): VideoEditOpen {
+type AddressParams = { get(name: string): string | null };
+
+/** What `?clips=` asks a new edit to be made of, as this page reads it. */
+export interface VideoEditClipsAsked {
+  /** The creations it names, each once and in its order, as many as an edit holds, with where the link names each (from 1). */
+  clips: ReadonlyArray<{ id: string; place: number }>;
+  /** Where it names something that is no creation's id: a link cut short or mistyped. */
+  notClips: readonly number[];
+  /** How many creations it names past what an edit holds, which are left out. */
+  pastRoom: number;
+}
+
+/** Every part of `?clips=`, each once, and what is made of it: a place is counted among them, so it is where the link names it. */
+export function readVideoEditClipsAsked(params: AddressParams): VideoEditClipsAsked {
+  const parts = [...new Set((params.get('clips') ?? '').toLowerCase().split(',').map((part) => part.trim()).filter(Boolean))];
+  const clips: Array<{ id: string; place: number }> = [];
+  const notClips: number[] = [];
+  let pastRoom = 0;
+  parts.forEach((part, index) => {
+    if (!isVideoEditRowId(part)) notClips.push(index + 1);
+    else if (clips.length < VIDEO_EDIT_LIMITS.shots) clips.push({ id: part, place: index + 1 });
+    else pastRoom += 1;
+  });
+  return { clips, notClips, pastRoom };
+}
+
+export function readVideoEditAddress(params: AddressParams): VideoEditOpen {
   const id = params.get('id')?.trim().toLowerCase();
   if (isVideoEditRowId(id)) return { id };
-  const clips = [...new Set((params.get('clips') ?? '').toLowerCase().split(',').map((clip) => clip.trim()).filter(isVideoEditRowId))].slice(0, VIDEO_EDIT_LIMITS.shots);
-  return clips.length > 0 ? { clips } : { list: true };
+  const { clips } = readVideoEditClipsAsked(params);
+  return clips.length > 0 ? { clips: clips.map((clip) => clip.id) } : { list: true };
 }
 
 export function videoEditAddress(open: VideoEditOpen): string {

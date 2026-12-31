@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import ffmpegPath from 'ffmpeg-static';
 
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 
 import { VIDEO_EDIT_WORDS } from '../../src/lib/video-edit-words';
 
@@ -97,6 +97,43 @@ test('joins the clips chosen in Studio into one film, plays it in time and keeps
   await expect.poll(() => stored().shots.length).toBe(1);
   await page.reload();
   await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
+});
+
+test('says which clips of a link it could not open and why, and makes the edit of the rest', async ({ page }) => {
+  const said = VIDEO_EDIT_WORDS.list.notOpened;
+  // Another account's clips: the library, read as this one, has no row for them, as for an id nobody has.
+  // On 2026-12-31 such a link left the list as it was, with a toast gone four seconds later.
+  const elsewhere = [editorCreationId(40), editorCreationId(41)];
+  const notice = page.locator('[data-edit-not-opened]');
+  await page.goto(`/create-edit?clips=${elsewhere.join(',')}`);
+  await expect(notice).toContainText(said.title(2), EDITOR_COLD_PAGE);
+  await expect(notice).toContainText('They are not in this account. A clip opens only in the account that made it');
+  // Said for as long as the list is open, not for a toast's few seconds.
+  await page.waitForTimeout(5_000);
+  await expect(notice).toBeVisible();
+  expect(server.edits).toHaveLength(0);
+
+  // One of them is this account's: the edit is made of it, and the editor names the rest and why.
+  await page.goto(`/create-edit?clips=${FIRST},${elsewhere[0]},not-a-clip`);
+  const toasts = page.locator('.ui-toast-viewport');
+  await expect(toasts).toContainText('2 of the 3 clips were not added. Clip 2 is not in this account.', EDITOR_COLD_PAGE);
+  await expect(toasts).toContainText('Part 3 of the link is not a clip.');
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
+  expect(server.edits).toHaveLength(1);
+
+  // A library that did not answer has not said the clips are not there: the list says so and asks again.
+  const unread = (url: URL) => url.pathname === '/api/generations' && url.searchParams.has('ids');
+  const lost = (route: Route) => route.abort();
+  await page.route(unread, lost);
+  await page.goto(`/create-edit?clips=${SECOND}`);
+  await expect(page.locator('[data-edit-not-opened="unanswered"]')).toContainText('Your library did not answer', EDITOR_COLD_PAGE);
+  expect(server.edits).toHaveLength(1);
+  await page.unroute(unread, lost);
+  await notice.getByRole('button', { name: said.retry }).click();
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
+  expect(server.edits).toHaveLength(2);
 });
 
 test('changes nothing by opening an edit, and steps through it one picture at a time', async ({ page }) => {
