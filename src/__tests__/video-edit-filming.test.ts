@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
-import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
+import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, isShorterTake, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
 import { createEditFilming, type FilmingDeps } from '@/lib/video-edit-filming-run';
 import { VIDEO_EDIT_LIMITS, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
@@ -37,6 +37,36 @@ describe('the models that can film a missing shot', () => {
       expect(model.qualities.map(({ value }) => value)).not.toContain('preview');
       expect(model.lengths).toContain(nearestLength(model, 5));
     }
+  });
+});
+
+describe('a long shot, filmed again', () => {
+  const happywan = filmModels(catalog.models, 'take').find(({ id }) => id === 'happywan')!;
+  const costOf = (seconds: number) => {
+    const run = filmRun(ask({ kind: 'take', model: happywan, seconds, quality: happywan.quality }), null, null);
+    return (quoteGenerationModel(catalogRunQuoteInput({ ...run, inputs: run.inputs ?? [] }) as never, catalog as never) as { costCredits: number }).costCredits;
+  };
+
+  it('is as long as it was, at the price of all of it', () => {
+    expect(nearestLength(happywan, 28.04)).toBe(28);
+    expect(filmRun(ask({ kind: 'take', model: happywan, seconds: 28.04 }), null, null).settings).toMatchObject({ duration: 28 });
+    expect(costOf(28.04)).toBe(costOf(1) / nearestLength(happywan, 1) * 28);
+  });
+
+  it('may be as long as its model films, whatever the model', () => {
+    for (const model of filmModels(catalog.models, 'take')) {
+      const control = model.descriptor.controls.find(({ key }) => key === 'duration');
+      if (control?.type === 'integer') expect(model.lengths[model.lengths.length - 1], model.id).toBe(control.max);
+    }
+  });
+
+  it('says so where it will be shorter than the shot, and only there', () => {
+    expect(isShorterTake(28.04, 15)).toBe(true);
+    expect(isShorterTake(28.04, 28)).toBe(false);
+    expect(isShorterTake(5.5, 5)).toBe(false);
+    expect(isShorterTake(5, 10)).toBe(false);
+    // A picture has no length of its own to fall short of.
+    expect(isShorterTake(0, 5)).toBe(false);
   });
 });
 

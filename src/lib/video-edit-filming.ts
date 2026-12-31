@@ -30,7 +30,6 @@ export interface FilmModel {
 
 /** What an edit starts on: the model the drawings of it were approved with. */
 export const FILM_MODEL_FIRST = 'kling-4.5-preview';
-const MOST_SECONDS = 15;
 
 type Control = GenerationModelDescriptor['controls'][number];
 const controlOf = (descriptor: GenerationModelDescriptor, key: string): Control | undefined => descriptor.controls.find((control) => control.key === key);
@@ -40,7 +39,7 @@ function lengthsOf(control: Control | undefined): number[] {
   if (control.type === 'choice') return control.options.map(({ value }) => Number(value)).filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
   if (control.type !== 'integer') return [];
   const lengths: number[] = [];
-  for (let at = control.min; at <= Math.min(control.max, MOST_SECONDS); at += Math.max(1, control.step)) lengths.push(at);
+  for (let at = control.min; at <= control.max; at += Math.max(1, control.step)) lengths.push(at);
   return lengths;
 }
 
@@ -69,6 +68,11 @@ export function filmModels(models: readonly GenerationModelDescriptor[], kind: F
 export const nearestLength = (model: FilmModel, seconds: number): number => (
   model.lengths.reduce((best, length) => (Math.abs(length - seconds) < Math.abs(best - seconds) ? length : best))
 );
+
+/** A take is a whole number of seconds and a shot is not: this much less is the same length. */
+const SAME_LENGTH_S = 0.5;
+/** Whether a take of this length leaves out part of its shot. A picture has no length to fall short of. */
+export const isShorterTake = (shotSeconds: number, takeSeconds: number): boolean => shotSeconds - takeSeconds > SAME_LENGTH_S;
 
 /** The shape a model films in that is nearest to the film's. */
 function shapeOf(descriptor: GenerationModelDescriptor, aspect: VideoEditAspect): string | null {

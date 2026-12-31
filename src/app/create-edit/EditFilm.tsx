@@ -12,7 +12,7 @@ import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
 import { useWebGenerationModelCatalog, webCatalogStartRequest } from '@/lib/generation-model-client';
 import { useCreatorQuote } from '@/lib/use-creator-quote';
 import type { VideoEditAspect, VideoEditShot } from '@/lib/video-edit-doc';
-import { FILM_MODEL_FIRST, filmModels, filmRun, nearestLength, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
+import { FILM_MODEL_FIRST, filmModels, filmRun, isShorterTake, nearestLength, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
 import { sameFilmPlace, type FilmPlace } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
 import { chooseTake, dropTake } from '@/lib/video-edit-ops';
@@ -175,7 +175,8 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
     return model && revision ? { kind: 'take', model, revision, words: '', seconds: shot.long > 0 ? shot.long : NEXT_SECONDS, quality: model.quality, aspect, fromPicture: true } : null;
   }, [creation, models, madeBy, revision, shot.long, aspect]);
   const price = useFilmPrice(ask, desk.retry);
-  return <FilmRow label={words.newTake} about={words.newTakeAbout} cost={price.status === 'ready' ? price.quote?.costCredits ?? null : null} onOpen={onOpen} />;
+  const seconds = ask ? nearestLength(ask.model, ask.seconds) : shot.long;
+  return <FilmRow label={words.newTake} about={isShorterTake(shot.long, seconds) ? words.newTakeShorter(seconds, shot.long) : words.newTakeAbout} cost={price.status === 'ready' ? price.quote?.costCredits ?? null : null} onOpen={onOpen} />;
 }
 
 /** The picture one of the two shots beside a gap has at that edge, drawn from the clip itself. */
@@ -261,6 +262,8 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const mine = sameFilmPlace(starting, place);
   const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
   const wordless = said.trim() === '';
+  const longest = model?.lengths[model.lengths.length - 1] ?? 0;
+  const isShorter = kind === 'take' && model !== null && isShorterTake(shot.long, seconds);
 
   const start = async () => {
     if (!ask || cost === null) return;
@@ -377,6 +380,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
             <Button variant={short ? 'primary' : 'secondary'} onClick={() => openCreditTopUp(cost !== null && balance !== null ? { cost, balance } : null)}>{words.topUp}</Button>
           ) : null}
           {blocked ? <Text variant="bodySm">{words.notReady}</Text> : null}
+          {isShorter ? <Text variant="bodySm">{[words.takeShorter(seconds, shot.long), isShorterTake(shot.long, longest) ? words.takeLongest(model.name, longest) : null].filter(Boolean).join(' ')}</Text> : null}
           {short ? null : (
             <Button variant="primary" pending={mine} disabled={cost === null || busy || blocked} onClick={() => void start()}>
               {mine ? words.pictures : cost === null ? words.asking : press(cost)}
