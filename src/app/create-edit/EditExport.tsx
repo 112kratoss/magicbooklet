@@ -1,13 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Download, Film, Send } from 'lucide-react';
+import { Download, Film, FolderPlus, Send } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { useConfirmation } from '@/components/useConfirmation';
 import { handOverFilm } from '@/lib/post-film-handover';
 import { POST_VIDEO_MAX_UPLOAD_BYTES } from '@/lib/post-video-limits';
+import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { videoEditSeenSources, type VideoEditSource } from '@/lib/video-edit-doc';
 import { EDIT_EXPORT_DEFAULTS, EDIT_EXPORT_RATES, EDIT_EXPORT_SIDES, editFileNameOf, planEditExport, type EditExportRate, type EditExportSettings, type EditExportSide } from '@/lib/video-edit-export-plan';
@@ -27,8 +29,14 @@ const words = VIDEO_EDIT_WORDS.export;
 type Making =
   | { state: 'choose'; trouble: string | null }
   | { state: 'making'; part: number }
-  /** `isTaken`: it was downloaded or went to a post, so nothing goes with this page. */
-  | { state: 'done'; file: File; url: string; sound: 'whole' | 'opus' | 'none'; isTaken: boolean };
+  /** `isTaken`: it was downloaded, saved or went to a post, so nothing goes with this page. */
+  | { state: 'done'; file: File; url: string; seconds: number; sound: 'whole' | 'opus' | 'none'; isTaken: boolean };
+
+/** Whether the film was saved to Studio. `part`: how much of it is there, null once all of it is and it is being put away. */
+type Saving = { state: 'no'; trouble: string | null } | { state: 'going'; part: number | null } | { state: 'yes'; id: string };
+const UNSAVED: Saving = { state: 'no', trouble: null };
+
+const creationAddress = (id: string): string => `/creations?generation=${encodeURIComponent(id)}`;
 
 /** Why no film can be made of what there is: something in it would be black, or not heard. Null where all of it is here. */
 function whatIsMissing(shots: ReadonlyArray<EditSourceState['state']>, beside: ReadonlyArray<EditSourceState['state']>): string | null {
@@ -52,13 +60,16 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
   const router = useRouter();
   const askToConfirm = useConfirmation();
   const room = useEditRoom();
-  const { id, studio, sources, media, player, siteFamily, saves } = room;
+  const { id, studio, sources, media, player, siteFamily, saves, api } = room;
   const doc = useEditDoc();
   const plan = useEditPlan();
   // As many pictures a second as the film is cut by, unless somebody says otherwise.
   const [settings, setSettings] = useState<EditExportSettings>(() => ({ ...EDIT_EXPORT_DEFAULTS, fps: doc.rate ?? EDIT_EXPORT_DEFAULTS.fps }));
   const [making, setMaking] = useState<Making>({ state: 'choose', trouble: null });
   const [posting, setPosting] = useState(false);
+  const [saving, setSaving] = useState<Saving>(UNSAVED);
+  /** This film's save, the same for every try of it: its key, and where the film is once it went up. */
+  const save = useRef<{ key: string; storagePath: string | null } | null>(null);
   const stop = useRef<AbortController | null>(null);
   const url = useRef<string | null>(null);
   useEffect(() => () => {
@@ -122,7 +133,7 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
       }
       const file = new File([made.film], editFileNameOf(whole.doc.name), { type: 'video/mp4' });
       url.current = URL.createObjectURL(file);
-      setMaking({ state: 'done', file, url: url.current, sound: made.sound, isTaken: false });
+      setMaking({ state: 'done', file, url: url.current, seconds: planVideoEdit(whole.doc).length, sound: made.sound, isTaken: false });
     } catch {
       if (!controller.signal.aborted) setMaking({ state: 'choose', trouble: words.failed });
     }
@@ -134,11 +145,44 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
   const again = () => {
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
+    save.current = null;
+    setSaving(UNSAVED);
     setMaking({ state: 'choose', trouble: null });
   };
   const taken = () => setMaking((now) => (now.state === 'done' ? { ...now, isTaken: true } : now));
   const close = async () => {
     if (!hasFilm || (await askToConfirm(VIDEO_EDIT_WORDS.leave.film))) onClose();
+  };
+  const keep = async (file: File, seconds: number) => {
+    const controller = new AbortController();
+    stop.current = controller;
+    const film = (save.current ??= { key: crypto.randomUUID(), storagePath: null });
+    setSaving({ state: 'going', part: 0 });
+    try {
+      // The creation is named as the edit is stored.
+      await saves.flush();
+      film.storagePath ??= (await uploadMediaToTemporaryStorage(file, {
+        userId,
+        signal: controller.signal,
+        onProgress: ({ fraction }) => {
+          if (!controller.signal.aborted) setSaving({ state: 'going', part: fraction });
+        },
+      })).storagePath;
+      if (controller.signal.aborted) return;
+      setSaving({ state: 'going', part: null });
+      const answer = await api.saveFilm(id, { storagePath: film.storagePath, seconds }, film.key);
+      if (controller.signal.aborted) return;
+      if (answer.ok) {
+        setSaving({ state: 'yes', id: answer.body.film.id });
+        taken();
+        return;
+      }
+      // What went up is no use to the next try: it goes up again. Else it is still there, or the film is saved and the next try finds it.
+      if (answer.code === 'EDIT_FILM_REFUSED') film.storagePath = null;
+      setSaving({ state: 'no', trouble: answer.status === 429 ? words.saveLimit : words.saveFailed });
+    } catch {
+      if (!controller.signal.aborted) setSaving({ state: 'no', trouble: words.saveFailed });
+    }
   };
   const post = async (file: File) => {
     setPosting(true);
@@ -156,6 +200,14 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
     // A film of the creator's own creations is posted as a project: the film, and what it was made of.
     leave(() => router.push(`/post/new?${shots.length > 0 ? `project=1&generationIds=${shots.join(',')}` : 'from=edit'}&film=${film}&returnTo=${back}`));
   };
+
+  const goToStudio = (event: MouseEvent<HTMLAnchorElement>, creation: string) => {
+    // A new tab is the browser's to open: the editor stays.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    leave(() => router.push(creationAddress(creation)));
+  };
+  const isTooLarge = making.state === 'done' && making.file.size > POST_VIDEO_MAX_UPLOAD_BYTES;
 
   return (
     <EditDialog name="export" title={making.state === 'done' ? words.done : words.title} closeLabel={words.close} onClose={making.state === 'making' || posting ? null : () => void close()} stays={hasFilm}>
@@ -186,13 +238,24 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
           <>
             <video src={making.url} controls playsInline aria-label={doc.name} style={{ width: '100%', maxHeight: '46dvh', borderRadius: 'var(--ui-radius-lg)', backgroundColor: '#000' }} data-edit-made />
             {making.sound === 'whole' ? null : <Text variant="bodySm">{making.sound === 'none' ? words.silent : words.opus}</Text>}
-            {making.file.size > POST_VIDEO_MAX_UPLOAD_BYTES ? <Text variant="bodySm">{words.tooLarge}</Text> : null}
+            {isTooLarge ? <Text variant="bodySm">{words.tooLarge}</Text> : null}
             <a href={making.url} download={making.file.name} className="ui-button ui-button-primary ui-focus-ring" onClick={taken}>
               <Download className="h-4 w-4" aria-hidden />
               {words.download}
             </a>
-            <Button variant="secondary" icon={Send} iconPosition="start" pending={posting} disabled={making.file.size > POST_VIDEO_MAX_UPLOAD_BYTES} onClick={() => void post(making.file)}>{posting ? words.posting : words.post}</Button>
-            <Button variant="ghost" disabled={posting} onClick={again}>{words.again}</Button>
+            {saving.state === 'yes' ? (
+              <Link href={creationAddress(saving.id)} className="ui-button ui-button-secondary ui-focus-ring" data-edit-saved-film={saving.id} onClick={(event) => goToStudio(event, saving.id)}>
+                {words.seeSaved}
+              </Link>
+            ) : (
+              <Button variant="secondary" icon={FolderPlus} iconPosition="start" pending={saving.state === 'going'} disabled={isTooLarge || posting} onClick={() => void keep(making.file, making.seconds)}>
+                {saving.state === 'going' ? words.saving(saving.part) : words.save}
+              </Button>
+            )}
+            {saving.state === 'yes' ? <div role="status"><Text variant="bodySm">{words.saved}</Text></div> : null}
+            {saving.state === 'no' && saving.trouble ? <EditTrouble>{saving.trouble}</EditTrouble> : null}
+            <Button variant="secondary" icon={Send} iconPosition="start" pending={posting} disabled={isTooLarge || saving.state === 'going'} onClick={() => void post(making.file)}>{posting ? words.posting : words.post}</Button>
+            <Button variant="ghost" disabled={posting || saving.state === 'going'} onClick={again}>{words.again}</Button>
           </>
         ) : null}
       </div>

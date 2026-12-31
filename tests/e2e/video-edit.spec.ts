@@ -1035,6 +1035,22 @@ test('makes the film in the browser, whole and in order, or says that this one c
   const saved = info.outputPath('film.mp4');
   await download.saveAs(saved);
 
+  // Saved to Studio: the same file goes up, and the creation it became is one press away. A try that
+  // failed is the same save, and what went up is not sent twice.
+  server.filmAnswers.push({ status: 500, body: { error: 'down', code: 'EDIT_STORAGE_FAILED' } });
+  const save = dialog.getByRole('button', { name: VIDEO_EDIT_WORDS.export.save });
+  await save.click();
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saveFailed)).toBeVisible();
+  await save.click();
+  const inStudio = dialog.getByRole('link', { name: VIDEO_EDIT_WORDS.export.seeSaved });
+  await expect(inStudio).toHaveAttribute('href', `/creations?generation=${editorCreationId(601)}`);
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saved)).toBeVisible();
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saveFailed)).toBeHidden();
+  expect(server.films.map(({ key }) => key)).toEqual([server.films[0]!.key, server.films[0]!.key]);
+  expect(server.uploads).toHaveLength(1);
+  expect(server.uploads[0]!.bytes.equals(readFileSync(saved))).toBe(true);
+  expect(Number(server.films[1]!.body.seconds)).toBeCloseTo(stored().shots.reduce((sum, shot) => sum + (Number(shot.out) - Number(shot.in)) / Number(shot.speed), 0), 2);
+
   // Every picture of the film, made very small: how many there are, and what is on them.
   const [width, height] = [16, 9];
   const { stdout, stderr } = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-i', saved, '-vf', `scale=${width}:${height}`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });

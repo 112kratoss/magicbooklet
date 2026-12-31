@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { POST as startSound } from '@/app/api/edits/sounds/route';
 import { requireRegisteredUser } from '@/lib/account-identity';
-import { BackendRateLimitError, VIDEO_EDIT_MUTATION_RATE_LIMIT, VIDEO_EDIT_SAVE_RATE_LIMIT } from '@/lib/backend-rate-limit';
+import { BackendRateLimitError, VIDEO_EDIT_FILM_RATE_LIMIT, VIDEO_EDIT_MUTATION_RATE_LIMIT, VIDEO_EDIT_SAVE_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
 import { VIDEO_EDIT_LIMITS } from '@/lib/video-edit-doc';
-import { createVideoEditCollectionRouteHandlers, createVideoEditRouteHandlers, createVideoEditSoundRouteHandlers, createVideoEditVersionCollectionRouteHandlers, createVideoEditVersionRouteHandlers } from '@/lib/video-edit-route-adapter-service';
+import { createVideoEditCollectionRouteHandlers, createVideoEditFilmRouteHandlers, createVideoEditRouteHandlers, createVideoEditSoundRouteHandlers, createVideoEditVersionCollectionRouteHandlers, createVideoEditVersionRouteHandlers } from '@/lib/video-edit-route-adapter-service';
 import { editSoundPrices, postEditSoundForRoute } from '@/lib/video-edit-sound-start-service';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
@@ -39,13 +39,16 @@ function setup(overrides: Record<string, unknown> = {}) {
     keepVideoEditVersion: answer({ version: { id: VERSION } }, 201),
     readVideoEditVersion: answer({ version: { id: VERSION } }),
     deleteVideoEditVersion: answer({ deleted: true }),
+    saveVideoEditFilm: answer({ film: { id: VERSION, title: null } }, 201),
+    wakeMediaPreviewRepair: vi.fn(async () => 'answered'),
+    runAfterResponse: vi.fn((task: () => Promise<void>) => void task()),
     ...overrides,
   };
   const given = { dependencies: dependencies as never };
   return {
     dependencies, all: createVideoEditCollectionRouteHandlers(given), one: createVideoEditRouteHandlers(given),
     versions: createVideoEditVersionCollectionRouteHandlers(given), version: createVideoEditVersionRouteHandlers(given),
-    sounds: createVideoEditSoundRouteHandlers(given),
+    sounds: createVideoEditSoundRouteHandlers(given), films: createVideoEditFilmRouteHandlers(given),
   };
 }
 const request = (method: string, body?: unknown, headers: Record<string, string> = {}) => new Request('https://magicbooklet.test/api/edits', {
@@ -55,7 +58,7 @@ const context = { params: Promise.resolve({ id: EDIT }) };
 
 describe('/api/edits', () => {
   it('is for registered accounts, at the proxy and again at the route', async () => {
-    for (const route of ['/api/edits', '/api/edits/sounds', '/api/edits/[id]', '/api/edits/[id]/versions', '/api/edits/[id]/versions/[versionId]']) expect(routeIdentityPolicy(route), route).toBe('registered');
+    for (const route of ['/api/edits', '/api/edits/sounds', '/api/edits/[id]', '/api/edits/[id]/films', '/api/edits/[id]/versions', '/api/edits/[id]/versions/[versionId]']) expect(routeIdentityPolicy(route), route).toBe('registered');
     const { dependencies, all } = setup();
     const response = await all.GET(request('GET'));
     expect(dependencies.authenticateRequest).toHaveBeenCalledWith(expect.any(Request), { requireIdentity: requireRegisteredUser });
@@ -119,6 +122,24 @@ describe('/api/edits', () => {
     const broken = setup({ enforceBackendRateLimit: vi.fn(async () => { throw new Error('down'); }) });
     expect((await broken.one.PATCH(request('PATCH', {}), context)).status).toBe(500);
     expect(broken.dependencies.saveVideoEdit).not.toHaveBeenCalled();
+  });
+
+  it('saves a film as the caller, counted by the day, and has its poster made once it is new', async () => {
+    const { dependencies, films } = setup();
+    const saved = await films.POST(request('POST', { storagePath: 'uploads/a/film.mp4', seconds: 12, title: 'x' }, { 'Idempotency-Key': VERSION }), context);
+    expect([saved.status, await saved.json()]).toEqual([201, { film: { id: VERSION, title: null } }]);
+    expect(dependencies.saveVideoEditFilm).toHaveBeenCalledWith({ supabase: userClient, serviceClient, userId: USER, editId: EDIT, input: { storagePath: 'uploads/a/film.mp4', seconds: 12, saveKey: VERSION } });
+    expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledWith(serviceClient, { ...VIDEO_EDIT_FILM_RATE_LIMIT, key: USER });
+    expect(dependencies.wakeMediaPreviewRepair).toHaveBeenCalledOnce();
+
+    // One it had already, and one that was not saved, need none. One that cannot be sent is the next pass's to make.
+    for (const answered of [{ ok: true, status: 200, body: {} }, { ok: false, status: 400, body: {} }]) {
+      const other = setup({ saveVideoEditFilm: vi.fn(async () => answered) });
+      expect((await other.films.POST(request('POST', {}), context)).status).toBe(answered.status);
+      expect(other.dependencies.wakeMediaPreviewRepair).not.toHaveBeenCalled();
+    }
+    const asleep = setup({ wakeMediaPreviewRepair: vi.fn(async () => { throw new Error('refused'); }) });
+    expect((await asleep.films.POST(request('POST', {}), context)).status).toBe(201);
   });
 
   it('says what sounds cost to a registered account, counting nothing, and starts one as a creator’s run', async () => {

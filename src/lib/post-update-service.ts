@@ -91,6 +91,7 @@ import {
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
 } from '@/lib/showcase-feed-cache';
+import { EDITED_FILM_RECIPE_ERROR, isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration, type PresetRunLink } from '@/lib/preset-result';
 import { isTemplateResultGeneration, type TemplateRunLink } from '@/lib/template-result';
 import { listSourceToolsCatalog } from '@/lib/source-tools-server';
@@ -313,7 +314,7 @@ export type PostUpdateDependencies = {
   removeGenerationShowcaseDerivative?: typeof removeGenerationShowcaseDerivative;
   ensureDurableGenerationMedia?: typeof ensureDurableGenerationMedia;
   loadGenerationTitleSource?: typeof loadGenerationTitleSource;
-  isTemplateLinkedGeneration?: typeof isTemplateLinkedGeneration;
+  recipeRefusalOfCreation?: typeof recipeRefusalOfCreation;
   /** Tells the creator of the post a remix credits, once the remix goes public (owner, 2026-11-05). */
   notifyPostedRemix?: typeof notifyPostedRemix;
   syncPostMediaPublicCopies?: typeof syncPostMediaPublicCopies;
@@ -398,7 +399,7 @@ function resolveDependencies(dependencies: PostUpdateDependencies | undefined): 
       dependencies?.removeGenerationShowcaseDerivative ?? removeGenerationShowcaseDerivative,
     ensureDurableGenerationMedia: dependencies?.ensureDurableGenerationMedia ?? ensureDurableGenerationMedia,
     loadGenerationTitleSource: dependencies?.loadGenerationTitleSource ?? loadGenerationTitleSource,
-    isTemplateLinkedGeneration: dependencies?.isTemplateLinkedGeneration ?? isTemplateLinkedGeneration,
+    recipeRefusalOfCreation: dependencies?.recipeRefusalOfCreation ?? recipeRefusalOfCreation,
     notifyPostedRemix: dependencies?.notifyPostedRemix ?? notifyPostedRemix,
     syncPostMediaPublicCopies: dependencies?.syncPostMediaPublicCopies ?? syncPostMediaPublicCopies,
     removeQueuedPostMediaPublicCopies:
@@ -659,17 +660,17 @@ async function loadCreationRecipeSource(
 }
 
 /**
- * Whether a post's creation came out of a template run, as its result or one of
- * its steps, or out of a one-tap template's run (a preset result). Read by the
- * post's link, as the title source is.
+ * Why a post's creation shares no recipe, in the words a save refuses one in, or null: it came out
+ * of a template run, as its result or one of its steps, or out of a one-tap template's run (a
+ * preset result), or it is a film cut in Edit. Read by the post's link, as the title source is.
  */
-async function isTemplateLinkedGeneration(
+async function recipeRefusalOfCreation(
   adminSupabase: SupabaseClient,
   generationId: string,
-): Promise<boolean> {
+): Promise<string | null> {
   const { data, error } = await adminSupabase
     .from('generations')
-    .select('template_run_id, template_run_step_id, preset_version_id')
+    .select('template_run_id, template_run_step_id, preset_version_id, model')
     .eq('id', generationId)
     .maybeSingle();
 
@@ -681,7 +682,10 @@ async function isTemplateLinkedGeneration(
   if (!data) {
     throw new Error('The post’s creation could not be found.');
   }
-  return isTemplateResultGeneration(data as TemplateRunLink) || isPresetResultGeneration(data as PresetRunLink);
+  if (isEditedFilm(data as { model?: string | null })) return EDITED_FILM_RECIPE_ERROR;
+  return isTemplateResultGeneration(data as TemplateRunLink) || isPresetResultGeneration(data as PresetRunLink)
+    ? TEMPLATE_RESULT_RECIPE_ERROR
+    : null;
 }
 
 async function loadOwnedPost(
@@ -1452,13 +1456,9 @@ export async function updateOwnerPostForRoute({
     // refuses a recipe on one, so an edit does too: any access mode but none.
     // A failed read refuses the save rather than let the recipe through.
     const requestedAccessMode = (body.resourceBundle as { accessMode?: unknown } | null | undefined)?.accessMode;
-    if (
-      post.generation_id
-      && requestedAccessMode !== undefined
-      && requestedAccessMode !== 'none'
-      && await resolvedDependencies.isTemplateLinkedGeneration(adminSupabase, post.generation_id)
-    ) {
-      return { ok: false, status: 400, body: { error: TEMPLATE_RESULT_RECIPE_ERROR } };
+    if (post.generation_id && requestedAccessMode !== undefined && requestedAccessMode !== 'none') {
+      const recipeRefusal = await resolvedDependencies.recipeRefusalOfCreation(adminSupabase, post.generation_id);
+      if (recipeRefusal) return { ok: false, status: 400, body: { error: recipeRefusal } };
     }
     // A multi-creation post's recipe is free for now: the terms a paid recipe puts on its
     // remixes are recorded by the creation's own post (`record_generation_remix_terms`), which

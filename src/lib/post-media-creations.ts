@@ -4,7 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
 import type { PostMediaSummary } from '@/lib/post-media';
-import { getPostModelDisplayName } from '@/lib/post-model-labels';
+import { getPostModelLabel } from '@/lib/post-model-labels';
+import { isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration, type PresetRunLink } from '@/lib/preset-result';
 import {
   buildPublicGenerationSetup,
@@ -102,13 +103,13 @@ export async function attachPostMediaCreations(
     for (const row of (answer.data ?? []) as unknown as CreationRow[]) {
       if (typeof row.id !== 'string' || typeof row.model !== 'string' || !row.model) continue;
       if (row.archived_at || row.moderation_removed_at) continue;
-      if (isTemplateResultGeneration(row) || isPresetResultGeneration(row)) continue;
+      if (isTemplateResultGeneration(row) || isPresetResultGeneration(row) || isEditedFilm(row)) continue;
       const model = shownGenerationModel({ ...row, model: row.model });
       const setup = catalog ? buildPublicGenerationSetup(readPublicGenerationSetupRow(row), catalog) : undefined;
       creations.set(row.id, {
         generationId: row.id,
         model,
-        modelLabel: getPostModelDisplayName(model) ?? model,
+        modelLabel: getPostModelLabel(model),
         ...(setup ? { setup } : {}),
         ...(typeof row.cost === 'number' && row.cost > 0 ? { costCredits: Math.round(row.cost) } : {}),
         // A motion run's output is a clip too: only this says which creator its Remix opens in.

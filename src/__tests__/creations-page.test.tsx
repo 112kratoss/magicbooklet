@@ -4895,6 +4895,20 @@ describe('CreationsPage', () => {
       expect(within(dialog).getByRole('link', { name: 'Open template run' })).toBeInTheDocument();
     });
 
+    it('offers none for a film cut in Edit, which took no time to make', async () => {
+      const dialog = await openDetails(
+        makeGeneration({
+          id: 'gen-film', title: 'Night chase', category: 'video', model: 'magicbooklet-edit', prompt: '',
+          created_at: '2026-12-31T10:00:00.000Z', completed_at: '2026-12-31T10:00:00.000Z',
+        }),
+        'Night chase',
+      );
+
+      expect(within(dialog).queryByRole('link', { name: 'Recreate' })).not.toBeInTheDocument();
+      expect(within(dialog).getByText('Edit')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Render time')).not.toBeInTheDocument();
+    });
+
     it('offers none for an audio creation', async () => {
       const dialog = await openDetails(
         makeGeneration({

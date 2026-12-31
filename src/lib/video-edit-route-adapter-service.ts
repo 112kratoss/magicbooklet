@@ -7,13 +7,17 @@ import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   BackendRateLimitError,
+  VIDEO_EDIT_FILM_RATE_LIMIT,
   VIDEO_EDIT_MUTATION_RATE_LIMIT,
   VIDEO_EDIT_SAVE_RATE_LIMIT,
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { runAfterResponseOrNow } from '@/lib/deferrable-notification';
+import { wakeMediaPreviewRepair } from '@/lib/media-repair-wake';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 import { VIDEO_EDIT_LIMITS, videoEditTextBytes } from '@/lib/video-edit-doc';
+import { saveVideoEditFilm } from '@/lib/video-edit-film-service';
 import { editSoundPrices } from '@/lib/video-edit-sound-start-service';
 import {
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit, type VideoEditServiceResult,
@@ -28,6 +32,7 @@ import {
 const DEFAULTS = {
   authenticateRequest, createServiceClient, enforceBackendRateLimit,
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit,
+  saveVideoEditFilm, wakeMediaPreviewRepair, runAfterResponse: runAfterResponseOrNow,
 };
 export type VideoEditRouteAdapterDependencies = Partial<typeof DEFAULTS>;
 type Resolved = typeof DEFAULTS;
@@ -141,6 +146,33 @@ export function createVideoEditRouteHandlers({ dependencies }: Options = {}) {
       return handle(request, dependencies, VIDEO_EDIT_MUTATION_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
         return toResponse(await resolved.deleteVideoEdit({ serviceClient, userId: auth.userId, editId: id }));
+      });
+    },
+  };
+}
+
+/** `/api/edits/[id]/films`: a film the edit was exported to, saved to Studio. */
+export function createVideoEditFilmRouteHandlers({ dependencies }: Options = {}) {
+  return {
+    POST(request: Request, context: EditContext) {
+      return handle(request, dependencies, VIDEO_EDIT_FILM_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
+        const { id } = await context.params;
+        const body = await readBody(request);
+        if (!body.ok) return body.response;
+        const result = await resolved.saveVideoEditFilm({
+          supabase: auth.supabase,
+          serviceClient,
+          userId: auth.userId,
+          editId: id,
+          input: { storagePath: body.value.storagePath, seconds: body.value.seconds, saveKey: request.headers.get('Idempotency-Key') ?? undefined },
+        });
+        // Its poster is made by the next pass of the media job, up to ten minutes off. Called now, within one.
+        if (result.ok && result.status === 201) {
+          resolved.runAfterResponse(async () => {
+            await resolved.wakeMediaPreviewRepair().catch((error: unknown) => logBackendError('failed_to_wake_media_repair_for_edit_film', { error }));
+          });
+        }
+        return toResponse(result);
       });
     },
   };

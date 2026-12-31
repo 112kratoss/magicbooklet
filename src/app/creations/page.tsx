@@ -86,6 +86,7 @@ import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
 import { getCreationModelName } from '@/lib/creation-model-name';
+import { isEditedFilm } from '@/lib/edited-film';
 import { pushToast, requestConfirmation } from '@/components/feedback-state';
 import { HOME_WORKSPACE_ACTIVE_STATUSES } from '@/lib/home-dashboard';
 import { reportGeneration } from '@/lib/moderation-client';
@@ -458,7 +459,7 @@ function recreateHref(generation: Generation): string {
 }
 
 /**
- * Audio and template results have no creator to reopen in. The audio half asks
+ * Audio, template results and films cut in Edit have no creator to reopen in. The audio half asks
  * the creation's kind, as the card's own Recreate does and as the app does
  * (`getGenerationKind`), not the model id list: that list is static, while
  * production reads its catalog from the database, so a newly onboarded audio
@@ -466,7 +467,7 @@ function recreateHref(generation: Generation): string {
  * the image creator, through `resolveRemixTool`'s default.
  */
 function canRecreate(generation: Generation): boolean {
-    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio';
+    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio' && !isEditedFilm(generation);
 }
 
 /**
@@ -2182,6 +2183,8 @@ export default function CreationsPage() {
     };
 
     const getCompletedInLabel = (generation: Generation): string | null => {
+        // It was saved, not rendered.
+        if (isEditedFilm(generation)) return null;
         const startedAtMs = parseTimestampMs(generation.created_at);
         const completedAtMs = parseTimestampMs(generation.completed_at);
 

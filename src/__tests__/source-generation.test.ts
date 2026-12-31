@@ -23,7 +23,7 @@ vi.mock('@/lib/backend-logger', async (importOriginal) => ({
 }));
 
 const SOURCE_ID = '0f0e0d0c-0b0a-4901-8807-060504030201';
-const GENERATION_SELECT = ['id', 'user_id', 'is_public', 'template_run_id', 'template_run_step_id', 'preset_version_id', 'remix_recipe_mode'];
+const GENERATION_SELECT = ['id', 'user_id', 'is_public', 'template_run_id', 'template_run_step_id', 'preset_version_id', 'model', 'remix_recipe_mode'];
 
 /** A caller with an account, and a guest identity (`isGuestUser`). */
 const REGISTERED = { callerIsGuest: false };
@@ -39,6 +39,7 @@ const PUBLIC_SOURCE = {
   template_run_id: null,
   template_run_step_id: null,
   preset_version_id: null,
+  model: 'kling-4.5-preview',
   remix_recipe_mode: null,
 };
 

@@ -45,7 +45,7 @@ import {
 import { createPostDeletedRefusal } from '@/lib/post-lifecycle-service';
 import { createPostMediaPreview } from '@/lib/post-media-preview';
 import { removeQueuedPostMediaPublicCopies, syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
-import { getPostModelDisplayName } from '@/lib/post-model-labels';
+import { getPostModelLabel } from '@/lib/post-model-labels';
 import {
   isProjectAsRead,
   isProjectId,
@@ -397,7 +397,7 @@ async function saveProject(context: SaveContext, request: ProjectSaveRequest, is
     }));
     const recipe = buildMultiCreationRecipe(shots.map((shot, index) => ({
       mediaKey: shot.mediaKey,
-      modelLabel: shot.model ? getPostModelDisplayName(shot.model) ?? shot.model : '',
+      modelLabel: shot.model ? getPostModelLabel(shot.model) : '',
       prompt: shot.prompt,
       shot: { index, title: shot.title },
     })));

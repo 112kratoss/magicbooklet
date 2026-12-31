@@ -45,6 +45,7 @@ const PUBLIC_GENERATION = {
   template_run_id: null,
   template_run_step_id: null,
   preset_version_id: null,
+  model: 'nano-banana-2',
   remix_recipe_mode: null,
   archived_at: null,
   moderation_removed_at: null,

@@ -9,7 +9,7 @@ import { normalizeGenerationShowcaseCategory } from '@/lib/generation-post-media
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
 import { loadCreationStandingElsewhere } from '@/lib/post-creation-items';
 import { defaultPostMediaKey } from '@/lib/post-media-key';
-import { getPostModelDisplayName } from '@/lib/post-model-labels';
+import { getPostModelLabel } from '@/lib/post-model-labels';
 import type { PostResourceBundleInput, PostResourceItem } from '@/lib/post-resource-bundles';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { MAX_SOURCE_TOOL_SELECTIONS, type SourceToolSelection } from '@/lib/source-tools';
@@ -431,7 +431,7 @@ export async function resolveCreationItemsForPost({
     template_run_id: row.template_run_id,
     template_run_step_id: row.template_run_step_id,
   }));
-  const modelLabels = shownModels.map((model) => getPostModelDisplayName(model) ?? model);
+  const modelLabels = shownModels.map(getPostModelLabel);
 
   return {
     ok: true,

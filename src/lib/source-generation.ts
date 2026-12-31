@@ -4,6 +4,7 @@ import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
 import { postHoldsCreation } from '@/lib/post-creation-items';
 import { resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
+import { isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration } from '@/lib/template-result';
 
@@ -81,7 +82,7 @@ export async function resolveSourceGenerationId(
   // a PostgREST `.or()` expression, which postgrest-js does not escape.
   const { data, error } = await adminSupabase
     .from('generations')
-    .select('id, user_id, is_public, template_run_id, template_run_step_id, preset_version_id, remix_recipe_mode')
+    .select('id, user_id, is_public, template_run_id, template_run_step_id, preset_version_id, model, remix_recipe_mode')
     .eq('id', sourceGenerationId)
     .maybeSingle();
 
@@ -133,8 +134,8 @@ export async function resolveSourceGenerationId(
   // Nobody remixes a template's result (`remix-access.ts`), but a create page
   // sends the `remix` id of its own URL with every start. The run goes ahead as
   // an ordinary one, and the result is never credited with a remix.
-  // A one-tap template's result likewise (`preset-result.ts`).
-  if (isTemplateResultGeneration(data) || isPresetResultGeneration(data)) return null;
+  // A one-tap template's result likewise (`preset-result.ts`), and a film cut in Edit (`edited-film.ts`).
+  if (isTemplateResultGeneration(data) || isPresetResultGeneration(data) || isEditedFilm(data)) return null;
 
   // The id kept here credits the post with a remix and tells its creator
   // (`record_completed_post_remix`, `notifyCompletedRemix`). So a public source,

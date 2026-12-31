@@ -246,6 +246,8 @@ const REGISTERED_ROUTES = [
   // The voices and sounds an edit has made: the one edit route that spends credits.
   '/api/edits/sounds',
   '/api/edits/[id]',
+  // A film an edit was exported to, saved to Studio as a creation.
+  '/api/edits/[id]/films',
   '/api/edits/[id]/versions',
   '/api/edits/[id]/versions/[versionId]',
   '/api/workflow-shares/[shareId]',

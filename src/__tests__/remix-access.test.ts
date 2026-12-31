@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { EDITED_FILM_MODEL } from '@/lib/edited-film';
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
 import {
   isLinkOnlyPostRemixClosed,
@@ -19,6 +20,7 @@ const GENERATION: RemixAccessGeneration = {
   template_run_id: null,
   template_run_step_id: null,
   preset_version_id: null,
+  model: 'nano-banana-2',
   remix_recipe_mode: null,
 };
 
@@ -756,6 +758,20 @@ describe('resolveRemixAccess', () => {
         resourceBundle: { viewerCanAccess: false, allowRemix: true, items: [] },
       })).toEqual({ capability: 'none', target: null });
     });
+  });
+
+  // A film cut in Edit and saved to Studio has no prompt and no settings (edited-film.ts).
+  it('gives nobody a remix of a film cut in Edit, and says nothing of a private one', async () => {
+    const { client, from } = createClient();
+    const asked = (viewerUserId: string, isPublic: boolean, purpose: 'remix' | 'reuse' = 'remix') => resolveRemixAccess({
+      adminSupabase: client, viewerUserId, purpose, dependencies: notBlocked(),
+      generation: { ...GENERATION, is_public: isPublic, model: EDITED_FILM_MODEL },
+    });
+    for (const answer of [await asked('creator-1', true), await asked('creator-1', false), await asked('viewer-1', true), await asked('viewer-1', true, 'reuse')]) {
+      expect(answer).toEqual({ allowed: false, reason: 'edited_film' });
+    }
+    expect(await asked('viewer-1', false)).toEqual({ allowed: false, reason: 'not_found' });
+    expect(from).not.toHaveBeenCalledWith('posts');
   });
 
   // A one-tap template's run keeps no prompt (generation-preset-scope.ts): the template is its remix.

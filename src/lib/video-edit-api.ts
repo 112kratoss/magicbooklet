@@ -3,7 +3,7 @@ import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 import { videoEditTextBytes, type VideoEditDoc } from './video-edit-doc';
 import type { EditSoundAsk, EditSoundPrices } from './video-edit-made-sounds';
-import type { StoredVideoEdit, VideoEditListItem, VideoEditVersion } from './video-edits';
+import type { SavedVideoEditFilm, StoredVideoEdit, VideoEditListItem, VideoEditVersion } from './video-edits';
 
 export type EditApiAnswer<Body> =
   | { ok: true; body: Body }
@@ -23,6 +23,8 @@ export interface EditApi {
   keepVersion(id: string, title: string | null): Promise<EditApiAnswer<{ version: VideoEditVersion }>>;
   readVersion(id: string, versionId: string): Promise<EditApiAnswer<{ version: VideoEditVersion & { doc: VideoEditDoc } }>>;
   removeVersion(id: string, versionId: string): Promise<EditApiAnswer<{ deleted: true }>>;
+  /** Saves a film to Studio, from where it was uploaded to. `key`: made once for this film, and sent again with every try. */
+  saveFilm(id: string, film: { storagePath: string; seconds: number }, key: string): Promise<EditApiAnswer<{ film: SavedVideoEditFilm }>>;
   soundPrices(): Promise<EditApiAnswer<{ prices: EditSoundPrices }>>;
   /** Has a voice or a sound made. It spends credits: `key` is made once for this press and sent again with every retry of it. */
   startSound(ask: EditSoundAsk, shownCredits: number, key: string): Promise<EditApiAnswer<{ generationId: string; remainingCredits: number }>>;
@@ -34,6 +36,8 @@ const KEEPALIVE_BYTES = 60_000;
 const MOST_MS = 60_000;
 /** A start takes its pictures in before it answers. */
 export const START_MOST_MS = 120_000;
+/** A film is copied to where it is kept before the answer: 250 MB of it at most. */
+const FILM_MOST_MS = 120_000;
 
 /** Does `work` within a time. Past it the work is called off, and ends as a request that never reached anybody. */
 export async function inTime<T>(most: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -83,6 +87,7 @@ export function createEditApi(send: LayoutFetch): EditApi {
     keepVersion: (id, title) => ask(`${one(id)}/versions`, json('POST', title === null ? {} : { title })),
     readVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`),
     removeVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`, { method: 'DELETE' }),
+    saveFilm: (id, film, key) => ask(`${one(id)}/films`, json('POST', film, { 'Idempotency-Key': key }), FILM_MOST_MS),
     soundPrices: () => ask('/sounds'),
     startSound: (sound, expectedCostCredits, key) => ask('/sounds', json('POST', { ...sound, expectedCostCredits }, { 'Idempotency-Key': key }), START_MOST_MS),
   };

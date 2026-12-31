@@ -11,7 +11,7 @@ import {
   readSubmittedGenerationIds,
   resolveCreationItemsForPost,
 } from '@/lib/multi-creation-post-service';
-import { getPostModelDisplayName } from '@/lib/post-model-labels';
+import { getPostModelLabel } from '@/lib/post-model-labels';
 import { loadPublicGenerationSetupCatalog } from '@/lib/public-generation-setup';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
 import {
@@ -114,7 +114,7 @@ export async function loadCreationPostDraft({
         creation: {
           generationId: item.generationId,
           model,
-          modelLabel: resolution.modelLabels[index] ?? getPostModelDisplayName(model) ?? model,
+          modelLabel: resolution.modelLabels[index] ?? getPostModelLabel(model),
           ...(generation?.generationSetup ? { setup: generation.generationSetup } : {}),
           ...(typeof row?.cost === 'number' && row.cost > 0 ? { costCredits: Math.round(row.cost) } : {}),
         },

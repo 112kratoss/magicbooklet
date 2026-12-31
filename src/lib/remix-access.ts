@@ -8,6 +8,7 @@ import { isUserRelationshipBlocked } from '@/lib/moderation-service';
 import { loadCreationStandingElsewhere, postHoldsCreation } from '@/lib/post-creation-items';
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
 import { isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
+import { EDITED_FILM_REMIX_MESSAGE, isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration } from '@/lib/template-result';
 
@@ -15,6 +16,8 @@ export const REMIX_UNLOCK_REQUIRED_CODE = 'REMIX_UNLOCK_REQUIRED';
 export const REMIX_UNLOCK_REQUIRED_MESSAGE = 'Unlock this post to remix it.';
 export const TEMPLATE_RESULT_REMIX_CODE = 'TEMPLATE_RESULT_NOT_REMIXABLE';
 export const TEMPLATE_RESULT_REMIX_MESSAGE = 'Template results cannot be remixed. Use the template again to make another.';
+export const EDITED_FILM_REMIX_CODE = 'EDITED_FILM_NOT_REMIXABLE';
+export { EDITED_FILM_REMIX_MESSAGE };
 
 export type RemixAccessGeneration = {
   id: string;
@@ -32,6 +35,8 @@ export type RemixAccessGeneration = {
    * with it. Required for the same reason: a preset's result is never remixed.
    */
   preset_version_id: string | null;
+  /** What made it. Required for the same reason: a film cut in Edit is never remixed (`edited-film.ts`). */
+  model: string | null;
   /**
    * The free or paid terms the creation carries as a remix (`remix_recipe_mode`,
    * 20261105123244). Required, so a caller cannot leave it out and have a
@@ -94,8 +99,8 @@ export type RemixAccessDecision =
     }
   | {
       allowed: false;
-      /** `template_result`: the owner's own template result, which nobody remixes. */
-      reason: 'not_found' | 'unlock_required' | 'template_result';
+      /** `template_result`: the owner's own template result, which nobody remixes. `edited_film`: nor a film cut in Edit. */
+      reason: 'not_found' | 'unlock_required' | 'template_result' | 'edited_film';
     };
 
 export type RemixAccessDependencies = {
@@ -202,6 +207,7 @@ async function loadNamedItemPost(
 
 const NOT_FOUND = { allowed: false, reason: 'not_found' } as const;
 const TEMPLATE_RESULT = { allowed: false, reason: 'template_result' } as const;
+const EDITED_FILM = { allowed: false, reason: 'edited_film' } as const;
 
 type RemixBundleRow = {
   id: string;
@@ -410,6 +416,11 @@ export async function resolveRemixAccess({
   // remix is the template itself, which the post offers. Said so to whoever may see the creation.
   if (isPresetResultGeneration(generation)) {
     return ownsGeneration || generation.is_public === true ? TEMPLATE_RESULT : NOT_FOUND;
+  }
+  // Nor a film cut in Edit: it has no prompt or settings. Its creator's own runs use its file by
+  // its address and never ask here.
+  if (isEditedFilm(generation)) {
+    return ownsGeneration || generation.is_public === true ? EDITED_FILM : NOT_FOUND;
   }
 
   if (ownsGeneration) {

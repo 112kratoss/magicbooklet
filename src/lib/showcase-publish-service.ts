@@ -85,6 +85,7 @@ import { notifyPostedRemix } from '@/lib/completed-remix-notification';
 import { sendDeferrableNotification, type RunAfterResponse } from '@/lib/deferrable-notification';
 import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
 import { refuseOwnPostOverPostsOfSeveral } from '@/lib/post-creation-items';
+import { EDITED_FILM_RECIPE_ERROR, isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import {
@@ -727,8 +728,10 @@ export async function publishGenerationToShowcaseForRoute({
 
   // A one-tap template's result is the person's own creation, but its prompt is the template's and
   // was never stored (`generation-preset-scope.ts`), and nobody remixes it: like a template run's
-  // result, it shares its media and a caption, never a recipe, free or paid.
-  const recipeLocked = isCanonicalTemplateResult || isPresetResultGeneration(generation);
+  // result, it shares its media and a caption, never a recipe, free or paid. A film cut in Edit has
+  // no prompt either (`edited-film.ts`).
+  const isFilm = isEditedFilm(generation);
+  const recipeLocked = isCanonicalTemplateResult || isPresetResultGeneration(generation) || isFilm;
   if (
     recipeLocked
     && (
@@ -741,7 +744,7 @@ export async function publishGenerationToShowcaseForRoute({
     return {
       ok: false,
       status: 400,
-      body: { error: TEMPLATE_RESULT_RECIPE_ERROR },
+      body: { error: isFilm ? EDITED_FILM_RECIPE_ERROR : TEMPLATE_RESULT_RECIPE_ERROR },
     };
   }
 

@@ -98,6 +98,7 @@ import {
 import { formatRecipeMoneyLine } from '@/lib/recipe-money-line';
 import { displaySourceToolLabel, slugifySourceTool, type SourceToolOption } from '@/lib/source-tools';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
+import { isEditedFilm } from '@/lib/edited-film';
 import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import {
   resolveSignedUploadUrl,
@@ -313,6 +314,14 @@ function snapshotMadeWith(rows: MadeWithRow[]): ComposerSnapshot['madeWith'] {
       createTool,
       createModel,
     }));
+}
+
+/**
+ * A creation with no recipe to share: a template's result, whose recipe is its author's, and a film
+ * cut in Edit, which has none. The server refuses a recipe on either (`showcase-publish-service.ts`).
+ */
+function holdsNoRecipe(generation: Pick<GenerationDraft, 'origin' | 'model'> | null | undefined): boolean {
+  return generation?.origin === 'template' || isEditedFilm(generation);
 }
 
 /**
@@ -1355,7 +1364,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
   // "From this creation", as the app offers it: only once the creation itself
   // has loaded, and never for a template result, whose recipe stays protected.
   const canOfferCreationResources = prefilledGeneration?.source === 'fetched'
-    && prefilledGeneration.origin !== 'template';
+    && !holdsNoRecipe(prefilledGeneration);
   // A creation an operator removed or its creator archived gives its recipe
   // nothing, its exact prompt included (#677's re-reviews).
   const creationSharesRecipe = prefilledGeneration?.sharesRecipe !== false;
@@ -1382,7 +1391,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
     && offeredCreationInputs.length > 0
     && !allCreationInputsInRecipe;
   // A remix's recipe keeps its original's terms (owner, 2026-11-05), which the server holds too.
-  const remixRecipeMode = prefilledGeneration?.origin === 'template'
+  const remixRecipeMode = holdsNoRecipe(prefilledGeneration)
     ? null
     : initialPost?.remixRecipeMode ?? prefilledGeneration?.remixRecipeMode ?? null;
   const recipeLock = remixRecipeLock(remixRecipeMode);
@@ -1390,7 +1399,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
   // for uploads, text posts and template results, and on an edit, which keeps a post as it is.
   const isNewCreationPost = !isEditMode
     && Boolean(generationId)
-    && prefilledGeneration?.origin !== 'template'
+    && !holdsNoRecipe(prefilledGeneration)
     // A remix of a paid recipe goes with a paid one of its own, whatever it holds. Any other with
     // nothing to share, off public view or with neither a prompt nor a saved input still in it
     // (#711's review), has No recipe.
@@ -1410,7 +1419,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
   // that offers no No recipe, so a form still offering one (its creation not read yet, or nothing
   // to share) leaves it out, and the post allows remixes.
   const offersAllowRemixes = Boolean(generationId)
-    && prefilledGeneration?.origin !== 'template'
+    && !holdsNoRecipe(prefilledGeneration)
     && (isEditMode || isNewCreationPost);
   // The exact prompt is said to be in only while a card holds it.
   const creationPromptIncluded = Boolean(creationPrompt)
@@ -1568,7 +1577,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
   const recipeEverUnlocked = isEditMode && (recipeBuyerCount > 0 || initialPost?.resourceBundleEverUnlocked === true);
   // A creation post's recipe includes its Remix (S1); a template result has
   // no recipe at all.
-  const recipeIncludesRemix = Boolean(generationId) && prefilledGeneration?.origin !== 'template';
+  const recipeIncludesRemix = Boolean(generationId) && !holdsNoRecipe(prefilledGeneration);
   // With the post's "Allow remixes" off, a recipe promises no Remix, and a paid one no resale of a
   // remix (#711's review).
   const remixesSwitchedOff = offersAllowRemixes && !allowRemixes;
@@ -1879,7 +1888,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
         // goes too. A creation with no prompt would start on an empty recipe,
         // which Publish refuses, so it starts on none unless a link chose the
         // mode or the creator picked another one while it loaded.
-        const isTemplateResult = nextGeneration.origin === 'template';
+        const isTemplateResult = holdsNoRecipe(nextGeneration);
         // Decided on the first answer for this creation only: a load again (a
         // token refresh, Retry) must not take back a mode the creator chose.
         const decidesStartingMode = startingModeDecidedForRef.current !== nextGeneration.id;
@@ -4559,11 +4568,13 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
 
                 {renderSectionError('resources')}
 
-                {prefilledGeneration?.origin === 'template' ? (
+                {holdsNoRecipe(prefilledGeneration) ? (
                   // The server refuses a recipe on a template result at publish
                   // time; say so here, as the app does, instead of after the form.
                   <div className="mt-4 rounded-2xl border border-white/8 bg-black/25 px-4 py-3 text-sm text-zinc-200">
-                    This template result shares final media only. Its private recipe remains protected.
+                    {isEditedFilm(prefilledGeneration)
+                      ? 'A film saved from Edit is posted with a caption and no recipe. To share its clips and their prompts, use Post it in the editor.'
+                      : 'This template result shares final media only. Its private recipe remains protected.'}
                   </div>
                 ) : (
                   <RecipeAccessCards
