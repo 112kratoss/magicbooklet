@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { bringFile, placeBrought, type Brought } from '@/lib/video-edit-bring';
+import { bringFile, nextPlace, placeBrought, type Brought } from '@/lib/video-edit-bring';
 import { VIDEO_EDIT_LIMITS, cardSource, createVideoEditDoc, stockSource, validateVideoEditDoc } from '@/lib/video-edit-doc';
 import { createEditFiles } from '@/lib/video-edit-files';
 import { setSound } from '@/lib/video-edit-ops';
@@ -42,6 +42,32 @@ describe('bringing something into an edit', () => {
     // What came in is chosen, and looked at.
     expect(studio.getState().selection).toEqual({ kind: 'shot', id: studio.getState().doc.shots[1].id });
     expect(seek).toHaveBeenCalledWith(5);
+  });
+
+  it('goes after the shot that is chosen, and to the end while none is', () => {
+    const { studio } = roomOf(editOf(5, 5, 5));
+    const { shots } = studio.getState().doc;
+    expect(nextPlace(studio)).toBe(3);
+    studio.select({ kind: 'shot', id: shots[0].id });
+    expect(nextPlace(studio)).toBe(1);
+    studio.select({ kind: 'own-sound', id: shots[1].id });
+    expect(nextPlace(studio)).toBe(2);
+    // Between two shots is a place of its own, named by the shot after it.
+    studio.select({ kind: 'join', id: shots[1].id });
+    expect(nextPlace(studio)).toBe(1);
+  });
+
+  it('keeps clips in the order they were brought, a few at a time', () => {
+    const { studio, player } = roomOf();
+    placeBrought({ studio, player }, { for: 'row', index: nextPlace(studio) }, [clip(1), clip(2)]);
+    // The first that came in is the one chosen. The next still go after both.
+    placeBrought({ studio, player }, { for: 'row', index: nextPlace(studio) }, [clip(3), clip(4)]);
+    const order = () => studio.getState().doc.shots.map(({ source }) => (source.kind === 'creation' ? source.id : ''));
+    expect(order()).toEqual([1, 2, 3, 4].map(creationId));
+    // One of them chosen by hand is a place somebody means.
+    studio.select({ kind: 'shot', id: studio.getState().doc.shots[1].id });
+    placeBrought({ studio, player }, { for: 'row', index: nextPlace(studio) }, [clip(5)]);
+    expect(order()).toEqual([1, 2, 5, 3, 4].map(creationId));
   });
 
   it('puts one of the editor’s own sounds where the film stands, on the shot there', () => {

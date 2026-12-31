@@ -11,7 +11,7 @@ import { createLayoutSessionFetch, type LayoutSession } from '@/lib/layout-sessi
 import { useLeaveGuard } from '@/lib/use-leave-guard';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { createEditApi } from '@/lib/video-edit-api';
-import type { BringFor } from '@/lib/video-edit-bring';
+import { nextPlace, type BringFor } from '@/lib/video-edit-bring';
 import type { VideoEditShot } from '@/lib/video-edit-doc';
 import { editCommandFor, handLed, keyIsTheFields, watchHand, type EditCommand } from '@/lib/video-edit-keys';
 import { tapBeat } from '@/lib/video-edit-moments';
@@ -41,7 +41,8 @@ import EditVersions from './EditVersions';
 import { EDIT_DROP_STYLE, EDIT_FRAME_STYLE, EDIT_STACK_STYLE, ROW_FILM_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
-const ROOMY = '(min-width: 1024px)';
+/** What the editor needs to stand whole. `.video-edit-fits` (globals.css), for the list and Studio, says the same. */
+const ROOMY = '(min-width: 1000px)';
 
 function useRoomy(): boolean {
   return useSyncExternalStore((listener) => {
@@ -265,7 +266,7 @@ function EditScreen({ room, userId, shown }: { room: OpenRoom; userId: string; s
         setDropping(false);
         // With a sheet open, what was let go beside it was not meant for the row behind it.
         if (dialog !== null) return;
-        void bringFilesIn(room, { for: 'row', index: studio.getState().doc.shots.length }, Array.from(event.dataTransfer.files));
+        void bringFilesIn(room, { for: 'row', index: nextPlace(studio) }, Array.from(event.dataTransfer.files));
       }}
     >
       <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }} />

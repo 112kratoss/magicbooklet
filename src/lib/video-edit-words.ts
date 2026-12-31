@@ -560,6 +560,7 @@ export const VIDEO_EDIT_WORDS = {
 
   picker: {
     clips: 'Add clips',
+    clipsAfter: (n: number) => `Add clips after shot ${n}`,
     over: 'Put something over the film',
     sounds: 'Add sound',
     replace: 'Replace this shot',

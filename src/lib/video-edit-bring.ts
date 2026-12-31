@@ -70,6 +70,25 @@ const visualOf = ({ media, source, seconds }: Brought & { media: VideoEditMedia 
 /** Anything this long is taken for music until somebody says otherwise. */
 const MUSIC_FROM_S = 15;
 
+/** The shots that came in together last, in each open edit. */
+const cameInLast = new WeakMap<EditRoom['studio'], readonly string[]>();
+
+/**
+ * Where clips go that are brought with no place named: after the shot that is chosen, and at the end while
+ * none is. What came in together stays together: its first shot is chosen as it comes in, and what is
+ * brought next goes after all of it, so a film put together a few clips at a time is in the order they came.
+ */
+export function nextPlace(studio: EditRoom['studio']): number {
+  const { doc: { shots }, selection } = studio.getState();
+  const at = shots.findIndex(({ id }) => id === selection?.id);
+  if (at < 0) return shots.length;
+  if (selection?.kind === 'join') return at;
+  const together = cameInLast.get(studio) ?? [];
+  if (shots[at].id !== together[0]) return at + 1;
+  const after = shots.findIndex(({ id }, index) => index > at && !together.includes(id));
+  return after < 0 ? shots.length : after;
+}
+
 /** Puts what was brought where it was asked for. False where the edit had no room or no place for it. */
 export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'player'>, where: BringFor, items: readonly Brought[]): boolean {
   if (items.length === 0) return false;
@@ -79,7 +98,7 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     return item !== undefined;
   }
   const { time } = player.getState();
-  let first: string | undefined;
+  let made: readonly string[] = [];
   const placed = studio.change((doc) => {
     const visuals = items.filter(isVisual);
     const sounds = where.for === 'sound' ? items.filter(({ seconds }) => seconds > 0) : items.filter((item) => !isVisual(item));
@@ -104,9 +123,11 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
       const role = old && source.kind !== 'stock' ? old.role : seconds >= MUSIC_FROM_S ? 'music' : 'effect';
       then((now) => (old ? replaceSound(now, old.id, { role, source, name, seconds }) : addSound(now, at, { role, source, name, seconds })));
     }
-    first = change.ok ? change.made[0] : undefined;
+    made = change.ok ? change.made : [];
     return change;
   });
+  const [first] = made;
+  if (placed && where.for === 'row') cameInLast.set(studio, made);
   // The first of what came in is what is looked at next.
   if (placed && first) {
     studio.select(selectionOf(first));

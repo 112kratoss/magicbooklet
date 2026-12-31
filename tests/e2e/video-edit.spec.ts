@@ -847,6 +847,50 @@ test('keeps an open edit, and what can be undone, while its window is narrow', a
   await expect.poll(() => stored().shots[0]!.muted).toBe(true);
 });
 
+test('adds clips after the shot that is chosen, and says so', async ({ page }) => {
+  await openWith(page, FIRST, SECOND);
+  await shots(page).first().click();
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Add clips' }).first().click();
+  const window = page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clipsAfter(1) });
+  await window.getByRole('tab', { name: 'Pictures' }).click();
+  await window.locator(`[data-edit-pick="${PICTURE}"]`).click(EDITOR_COLD_PAGE);
+  await window.getByRole('button', { name: 'Add', exact: false }).last().click();
+  await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, PICTURE, SECOND]);
+  // The place after the last shot is the end, whatever is chosen.
+  await page.locator('[data-edit-add]').click();
+  await expect(page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clips, exact: true })).toBeVisible();
+});
+
+for (const width of [1440, 1000]) {
+  test(`fits a window ${width} px wide, with nothing cut off and its notices beside its buttons`, async ({ page }) => {
+    await openWith(page, FIRST);
+    await page.setViewportSize({ width, height: 720 });
+    const inside = (name: string, box: string) => page.getByRole('button', { name, exact: true }).first().evaluate((button, holder) => {
+      const [own, around] = [button.getBoundingClientRect(), button.closest(holder)!.getBoundingClientRect()];
+      return own.width > 0 && own.left >= around.left && own.right <= around.right;
+    }, box);
+    await expect.poll(() => inside(VIDEO_EDIT_WORDS.stage.full, '[data-edit-stage]')).toBe(true);
+    await expect.poll(() => inside(VIDEO_EDIT_WORDS.bar.export, '[data-edit-bar]')).toBe(true);
+    // At its very start a shot cannot be split, which is said.
+    await page.locator('[data-edit-row]').getByRole('button', { name: 'Split', exact: true }).click();
+    const notice = page.locator('.ui-toast');
+    await expect(notice).toBeVisible();
+    // Where it has come to rest, it lies over no button but its own.
+    const covered = () => notice.evaluate(async (toast) => {
+      await Promise.all(toast.getAnimations().map((animation) => animation.finished));
+      const over = toast.getBoundingClientRect();
+      return [...document.querySelectorAll('button, a, select, input')].filter((control) => {
+        const box = control.getBoundingClientRect();
+        return !toast.contains(control) && box.width > 0 && box.left < over.right && box.right > over.left && box.top < over.bottom && box.bottom > over.top;
+      }).map((control) => control.getAttribute('aria-label') ?? control.textContent);
+    });
+    expect(await covered()).toEqual([]);
+    const [film, own] = [(await page.locator('[data-edit-stage]').boundingBox())!, (await notice.boundingBox())!];
+    expect(own.x).toBeGreaterThanOrEqual(film.x);
+    expect(own.x + own.width).toBeLessThanOrEqual(film.x + film.width);
+  });
+}
+
 test('on a phone lists the edits and asks for a larger screen to make one', async ({ page }) => {
   await openWith(page, FIRST);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -855,6 +899,11 @@ test('on a phone lists the edits and asks for a larger screen to make one', asyn
   await expect(page.locator('[data-edit-listed]')).toHaveCount(1);
   await expect(page.getByText('The editor needs a larger screen')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New edit' })).toBeHidden();
+  // From the width the editor stands whole at, one can be made.
+  await page.setViewportSize({ width: 1000, height: 720 });
+  await expect(page.getByRole('button', { name: 'New edit' })).toBeVisible();
+  await expect(page.getByText('The editor needs a larger screen')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 

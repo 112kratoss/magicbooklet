@@ -225,7 +225,7 @@ export function PostTogetherBar({
       </button>
       {canMake ? (
         <div className="flex w-full gap-2 sm:w-auto">
-          <div className="hidden lg:block">
+          <div className="video-edit-fits">
             <Link href={editHref} prefetch={false} data-testid="edit-together" className={BAR_SECONDARY}>
               Edit
             </Link>

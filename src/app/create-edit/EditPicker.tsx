@@ -105,7 +105,8 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const many = where.for === 'row';
   const kinds: PickKind[] = where.for === 'sound' ? ['voice', 'effect', 'sound', 'clip'] : where.for === 'over' || where.for === 'compare' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
   const place: SoundPlace = where.for === 'sound' ? where : { time: 0 };
-  const { old, line, sound, speaker, change, made } = useSoundDraft(place, useEditDoc().sounds);
+  const { shots, sounds } = useEditDoc();
+  const { old, line, sound, speaker, change, made } = useSoundDraft(place, sounds);
   const [kind, setKind] = useState<PickKind>(old ? (old.role === 'music' ? 'sound' : old.role) : kinds[0]);
   const { starting } = useEditMaking();
   const [wordless, setWordless] = useState(false);
@@ -134,7 +135,7 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
     if (placeBrought(room, where, [item])) onClose();
   };
   const soundTitle = old?.role === 'voice' ? VIDEO_EDIT_WORDS.sound.sayAgain : old ? words.replaceSound : words.sounds;
-  const title = where.for === 'row' ? words.clips : where.for === 'over' ? words.over : where.for === 'sound' ? soundTitle : where.for === 'compare' ? words.compare : words.replace;
+  const title = where.for === 'row' ? (where.index > 0 && where.index < shots.length ? words.clipsAfter(where.index) : words.clips) : where.for === 'over' ? words.over : where.for === 'sound' ? soundTitle : where.for === 'compare' ? words.compare : words.replace;
   return (
     <EditDialog
       name="picker"

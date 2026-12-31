@@ -165,11 +165,11 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
             </Text>
             <Text variant="bodySm" className="mt-2">{full && load.status === 'ready' ? words.full(load.limit) : words.intro}</Text>
           </div>
-          <div className="hidden lg:block">
+          <div className="video-edit-fits">
             <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(owed)}>{words.start}</Button>
           </div>
         </header>
-        <StatusCallout icon={MonitorSmartphone} title={VIDEO_EDIT_WORDS.small.title} body={words.small} className="mt-6 lg:hidden" />
+        <StatusCallout icon={MonitorSmartphone} title={VIDEO_EDIT_WORDS.small.title} body={words.small} className="mt-6 video-edit-does-not-fit" />
 
         {load.status === 'failed' ? (
           <StatusCallout
@@ -187,7 +187,7 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
           </div>
         ) : null}
         {load.status === 'ready' && edits.length === 0 ? (
-          <div className="hidden lg:block">
+          <div className="video-edit-fits">
             <StatusCallout icon={Film} title={words.empty.title} body={words.empty.body} className="mt-6" />
           </div>
         ) : null}
