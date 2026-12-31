@@ -22,9 +22,11 @@ const creation = (n: number, over: Record<string, unknown> = {}): EditCreation =
 })!;
 
 describe('what a link asks an edit to be made of', () => {
-  it('names each clip by where the link names it, once, and counts what is no clip', () => {
+  it('names each clip by where it stands in the link, once, and counts what is no clip', () => {
+    // An empty part and a repeat say nothing, but they stand in the link: what comes after them is counted from where it stands.
     const asked = readVideoEditClipsAsked(link(` ${creationId(1).toUpperCase()},,not-a-clip,${creationId(2)},${creationId(1)},${creationId(3).slice(0, 20)}`));
-    expect(asked).toEqual({ clips: [{ id: creationId(1), place: 1 }, { id: creationId(2), place: 3 }], notClips: [2, 4], pastRoom: 0 });
+    expect(asked).toEqual({ clips: [{ id: creationId(1), place: 1 }, { id: creationId(2), place: 4 }], notClips: [3, 6], pastRoom: 0 });
+    expect(readVideoEditClipsAsked(link(`${creationId(1)},${creationId(1)},not-a-clip`)).notClips).toEqual([3]);
     // The address still opens what it opened before.
     expect(readVideoEditAddress(link(`${creationId(1)},not-a-clip,${creationId(2)}`))).toEqual({ clips: [creationId(1), creationId(2)] });
     expect(readVideoEditAddress(link('not-a-clip'))).toEqual({ list: true });

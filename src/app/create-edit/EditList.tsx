@@ -100,6 +100,8 @@ export default function EditList({ asked }: { asked: VideoEditClipsAsked }) {
         if (here.current) setNotOpened(clipsNotOpened(asked, { added: 0, unanswered: true }));
         return;
       }
+      // It has answered now: what was said of it no longer holds, whatever comes of the clips and of the edit.
+      setNotOpened((now) => (now?.unanswered ? null : now));
       const placeOf = new Map(asked.clips.map(({ id, place }) => [id, place]));
       const { usable, leftOut } = sortClipsFound(from.map((id, index) => ({ id, place: placeOf.get(id) ?? index + 1 })), found);
       const read = await Promise.all(usable.map(async ({ place, creation }) => ({
@@ -203,7 +205,7 @@ export default function EditList({ asked }: { asked: VideoEditClipsAsked }) {
               title={words.notOpened.title(notOpened.asked)}
               body={words.notOpened.why(notOpened).join(' ')}
               action={notOpened.unanswered ? (
-                <Button variant="secondary" icon={RefreshCw} iconPosition="start" pending={making} onClick={() => void start(owed)}>{words.notOpened.retry}</Button>
+                <Button variant="secondary" icon={RefreshCw} iconPosition="start" pending={making} disabled={full} onClick={() => void start(owed)}>{words.notOpened.retry}</Button>
               ) : undefined}
             />
           </div>

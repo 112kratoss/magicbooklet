@@ -17,13 +17,19 @@ export interface VideoEditClipsAsked {
   pastRoom: number;
 }
 
-/** Every part of `?clips=`, each once, and what is made of it: a place is counted among them, so it is where the link names it. */
+/**
+ * Every part of `?clips=`, each once, and what is made of it. A place is where the part stands in the link,
+ * counted over all of it: an empty part and a repeat say nothing, but they are counted.
+ */
 export function readVideoEditClipsAsked(params: AddressParams): VideoEditClipsAsked {
-  const parts = [...new Set((params.get('clips') ?? '').toLowerCase().split(',').map((part) => part.trim()).filter(Boolean))];
   const clips: Array<{ id: string; place: number }> = [];
   const notClips: number[] = [];
   let pastRoom = 0;
-  parts.forEach((part, index) => {
+  const seen = new Set<string>();
+  (params.get('clips') ?? '').toLowerCase().split(',').forEach((raw, index) => {
+    const part = raw.trim();
+    if (!part || seen.has(part)) return;
+    seen.add(part);
     if (!isVideoEditRowId(part)) notClips.push(index + 1);
     else if (clips.length < VIDEO_EDIT_LIMITS.shots) clips.push({ id: part, place: index + 1 });
     else pastRoom += 1;

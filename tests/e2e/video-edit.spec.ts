@@ -121,19 +121,46 @@ test('says which clips of a link it could not open and why, and makes the edit o
   await expect(page).toHaveURL(/\/create-edit\?id=/);
   await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
   expect(server.edits).toHaveLength(1);
+});
 
+/** The library's read of the clips a link names. */
+const clipsRead = (url: URL) => url.pathname === '/api/generations' && url.searchParams.has('ids');
+const unanswered = (route: Route) => route.abort();
+
+test('says the library did not answer until it does, then what came of the clips', async ({ page }) => {
+  const notice = page.locator('[data-edit-not-opened]');
   // A library that did not answer has not said the clips are not there: the list says so and asks again.
-  const unread = (url: URL) => url.pathname === '/api/generations' && url.searchParams.has('ids');
-  const lost = (route: Route) => route.abort();
-  await page.route(unread, lost);
+  await page.route(clipsRead, unanswered);
   await page.goto(`/create-edit?clips=${SECOND}`);
   await expect(page.locator('[data-edit-not-opened="unanswered"]')).toContainText('Your library did not answer', EDITOR_COLD_PAGE);
-  expect(server.edits).toHaveLength(1);
-  await page.unroute(unread, lost);
-  await notice.getByRole('button', { name: said.retry }).click();
+  expect(server.edits).toHaveLength(0);
+
+  // Asked again, it answers and the edit is what is not made: nothing is said of the library any more.
+  await page.unroute(clipsRead, unanswered);
+  const create = (url: URL) => url.pathname === '/api/edits';
+  const notMade = (route: Route) => (route.request().method() === 'POST' ? route.fulfill({ status: 503, json: { error: 'Not made.', code: 'EDIT_NOT_MADE' } }) : route.fallback());
+  await page.route(create, notMade);
+  await notice.getByRole('button', { name: VIDEO_EDIT_WORDS.list.notOpened.retry }).click();
+  await expect(page.locator('.ui-toast-viewport')).toContainText(VIDEO_EDIT_WORDS.list.notMade);
+  await expect(notice).toHaveCount(0);
+
+  // New edit asks for the same clips, as it does after any start that failed.
+  await page.unroute(create, notMade);
+  await page.getByRole('button', { name: VIDEO_EDIT_WORDS.list.start }).click();
   await expect(page).toHaveURL(/\/create-edit\?id=/);
   await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
-  expect(server.edits).toHaveLength(2);
+  expect(server.edits).toHaveLength(1);
+});
+
+test('offers no Try again on a list that holds as many edits as it can, as it offers no New edit', async ({ page }) => {
+  const kept = { id: editorCreationId(60), title: 'Kept', docVersion: 1, summary: { shots: 0, seconds: 0, aspect: '16:9', cover: null }, createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z' };
+  await page.route((url) => url.pathname === '/api/edits', (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { edits: [kept], limit: 1 } }) : route.fallback()));
+  await page.route(clipsRead, unanswered);
+  await page.goto(`/create-edit?clips=${SECOND}`);
+  await expect(page.locator('[data-edit-not-opened="unanswered"]')).toBeVisible(EDITOR_COLD_PAGE);
+  await expect(page.locator('[data-edit-list="ready"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: VIDEO_EDIT_WORDS.list.start })).toBeDisabled();
+  await expect(page.locator('[data-edit-not-opened]').getByRole('button', { name: VIDEO_EDIT_WORDS.list.notOpened.retry })).toBeDisabled();
 });
 
 test('changes nothing by opening an edit, and steps through it one picture at a time', async ({ page }) => {
