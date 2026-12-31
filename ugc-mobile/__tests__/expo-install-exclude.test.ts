@@ -46,13 +46,13 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * repinning HELD and android-config.test.ts's range to the new versions in
  * the same commit.
  *
- * HELD keeps 0.2.4 and 0.2.5 on 0.2.3's Expo versions. The 0.2.4 release bump
+ * HELD keeps 0.2.4 to 0.2.6 on 0.2.3's Expo versions. The 0.2.4 release bump
  * (#1202) took Expo's patches of the day, and @expo/metro-config 58.0.29 among
  * them made Android build 89 crash on every launch (release-bundle-load-order.test.ts
  * has the cause and fails on that version). The builds that replaced it were cut
- * with the versions below. 58.0.29 was still Expo's newest at the 0.2.5 bump
- * (2026-12-27), so 0.2.5 keeps them too, and all four versions share one runtime
- * fingerprint per platform. SKIPPED is that second hold's other half: the live
+ * with the versions below. 58.0.29 was still Expo's newest at the 0.2.5 and 0.2.6
+ * bumps (2026-12-27 and 2026-12-31), so those keep them too, and all five versions
+ * share one runtime fingerprint per platform. SKIPPED is the hold's other half: the live
  * list's gate runs on the bump, so `expo.install.exclude` names the patches
  * passed over, each as the range Expo recommended that day. The next release
  * bump must move past each held version and drop those entries: it can, once
@@ -65,7 +65,7 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.2.5';
+const HELD_FOR = '0.2.6';
 const HELD: Record<string, string> = {
   expo: '58.1.4',
   '@expo/metro-config': '58.0.28',
