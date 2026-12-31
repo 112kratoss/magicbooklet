@@ -10,7 +10,20 @@ const COLD_PAGE = { timeout: 45_000 };
 
 test.describe.configure({ timeout: 180_000 });
 
+const APPS = ['Claude', 'ChatGPT', 'Claude Code', 'Codex', 'Cursor'];
+
+/** As wide as the font GitHub's Linux runner falls back to, on a Mac and on the runner alike. */
+const WIDE_FONT = 'Verdana, "DejaVu Sans", sans-serif';
+
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
+
+/** Presses a tab until its setup shows: a press has to reach the page's script, not the server's HTML. */
+async function firstPress(page: Page, name: string, setup: string) {
+  await expect(async () => {
+    await tab(page, name).click();
+    await expect(page.locator(setup)).toBeVisible({ timeout: 1_000 });
+  }).toPass(COLD_PAGE);
+}
 
 test('the first address opens the new one, on the app its hash names and from the top', async ({ page, request }) => {
   await page.goto('/developers/mcp?from=plugin#codex', COLD_PAGE);
@@ -33,11 +46,7 @@ test('on a desktop the tabs stay under the top bar, and changing app there chang
   await page.goto('/mcp', COLD_PAGE);
   const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Make an ad' }) });
   await expect(card.getByRole('link', { name: /^Try in Claude/ })).toBeVisible(COLD_PAGE);
-  // The click has to reach the page's script, not the server's HTML.
-  await expect(async () => {
-    await tab(page, 'Cursor').click();
-    await expect(page.locator('#setup-cursor')).toBeVisible({ timeout: 1_000 });
-  }).toPass(COLD_PAGE);
+  await firstPress(page, 'Cursor', '#setup-cursor');
   await tab(page, 'Claude').click();
 
   await card.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -50,6 +59,29 @@ test('on a desktop the tabs stay under the top bar, and changing app there chang
   await expect(card.getByRole('link', { name: /^Try in ChatGPT/ })).toHaveAttribute('href', /^https:\/\/chatgpt\.com\/\?q=Plan/);
   await expect(page).toHaveURL(/#chatgpt$/);
   await expect.poll(async () => Math.abs((await card.boundingBox())!.y - before), { message: 'the card moved by' }).toBeLessThanOrEqual(2);
+});
+
+// The buttons of a card differ from app to app. Where they went onto a second row for one app and
+// not for another, each row of cards grew and pushed the next one down under the reader.
+test('the prompt cards keep their height from app to app, in a wide font too', async ({ page }) => {
+  await page.goto('/mcp', COLD_PAGE);
+  await firstPress(page, 'Cursor', '#setup-cursor');
+  const cards = page.getByRole('list').filter({ has: page.getByRole('heading', { name: 'Make an ad' }) });
+
+  for (const font of ['its own font', 'a wide font']) {
+    if (font === 'a wide font') await page.addStyleTag({ content: `* { font-family: ${WIDE_FONT} !important; }` });
+    for (const width of [320, 390, 768, 1024, 1100, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const heights: Record<string, number> = {};
+      for (const name of APPS) {
+        await tab(page, name).click();
+        await expect(tab(page, name)).toHaveAttribute('aria-selected', 'true');
+        heights[name] = Math.round((await cards.boundingBox())!.height);
+      }
+      const all = Object.values(heights);
+      expect.soft(Math.max(...all) - Math.min(...all), `${width}px in ${font}: ${JSON.stringify(heights)}`).toBeLessThanOrEqual(1);
+    }
+  }
 });
 
 test('on a phone each picture is there by the time it is scrolled to', async ({ page }) => {

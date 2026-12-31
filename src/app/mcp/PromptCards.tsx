@@ -71,7 +71,7 @@ export default function PromptCards() {
               decoding="async"
               className="aspect-[4/3] w-full object-cover"
             />
-            <div className="flex flex-1 flex-col gap-4 p-5">
+            <div className="flex flex-1 flex-col gap-4 p-4">
               <div className="space-y-2">
                 <Text as="h3" variant="cardTitle">{title}</Text>
                 <Text variant="bodySm">{prompt}</Text>

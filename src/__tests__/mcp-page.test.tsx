@@ -352,6 +352,21 @@ describe('/mcp', () => {
     expect(screen.getByText(`Copied the prompt “${title}” to your clipboard.`)).toBeInTheDocument();
   });
 
+  it('copies from the icon beside the link too, under the name the button has in words', async () => {
+    const writeText = vi.fn(async () => {});
+    stubClipboard(writeText);
+    render(<McpGuide clientIds={ALL_REGISTERED} />);
+    const { title, prompt } = PROMPTS[0];
+
+    const copy = screen.getByRole('button', { name: `Copy prompt: ${title}` });
+    expect(copy).toHaveTextContent('');
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+    expect(writeText).toHaveBeenCalledWith(prompt);
+    expect(screen.getByRole('button', { name: `Copied: ${title}` })).toBe(copy);
+  });
+
   it('names every copy button and code scroller apart, and lets the keyboard reach each scroller', () => {
     render(<McpGuide clientIds={ALL_REGISTERED} />);
 
