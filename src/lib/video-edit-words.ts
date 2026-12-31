@@ -8,10 +8,47 @@ import type {
 import type { EditVoiceName } from './video-edit-made-sounds';
 import type { VideoEditRefusal } from './video-edit-ops';
 import type { EditSaveState } from './video-edit-saves';
+import type { ClipLeftOut, ClipLeftOutReason, ClipsNotOpened } from './video-edit-clips-asked';
 
 /** How long a film may be, as it is said. */
 const MINUTES = Math.round(VIDEO_EDIT_LIMITS.lengthS / 60);
 const credits = (cost: number) => `${cost} ${cost === 1 ? 'credit' : 'credits'}`;
+
+/** "a", "a and b", "a, b and c". */
+const listed = (parts: readonly string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
+/** How many of a link's parts are named one by one before the rest are counted. */
+const NAMED_AT_MOST = 5;
+/** The first five numbers of a list, then how many more: "1, 2, 3, 4, 5 and 7 more". */
+const places = (numbers: readonly number[]): string => listed([
+  ...numbers.slice(0, NAMED_AT_MOST).map(String),
+  ...(numbers.length > NAMED_AT_MOST ? [`${numbers.length - NAMED_AT_MOST} more`] : []),
+]);
+
+/**
+ * A link's clips as the subject of a sentence: by name where the library has one, else by where the link
+ * names them ("Clip 2", "Clips 1, 3 and 4", "“Rooftop” and clip 3"), and "It" or "They" where they are
+ * all the link named.
+ */
+function clipsSaid(items: readonly ClipLeftOut[], everyOne: boolean): string {
+  if (everyOne) return items.length === 1 ? 'It' : 'They';
+  const shown = items.slice(0, NAMED_AT_MOST);
+  const more = items.length > shown.length ? [`${items.length - shown.length} more`] : [];
+  const said = shown.every(({ name }) => !name)
+    ? `${items.length === 1 ? 'clip' : 'clips'} ${places(items.map(({ place }) => place))}`
+    : listed([...shown.map(({ name, place }) => (name ? `“${name}”` : `clip ${place}`)), ...more]);
+  return `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
+}
+
+/** Why the clips of one reason were left out, said of them. */
+const LEFT_OUT_SAID: Record<ClipLeftOutReason, (who: string, many: boolean) => string> = {
+  elsewhere: (who, many) => `${who} ${many ? 'are' : 'is'} not in this account. A clip opens only in the account that made it: sign in with that account, then open the link again.`,
+  filming: (who, many) => `${who} ${many ? 'are' : 'is'} still being made.`,
+  failed: (who, many) => `${who} did not finish, and ${many ? 'their' : 'its'} credits came back.`,
+  gone: (who, many) => `${who} ${many ? 'have' : 'has'} no file any more.`,
+  sound: (who, many) => `${who} ${many ? 'are sounds' : 'is a sound'}, and a shot is a clip or a picture.`,
+  unread: (who) => `${who} did not load. Check your connection, then try again.`,
+};
+const LEFT_OUT_ORDER: readonly ClipLeftOutReason[] = ['elsewhere', 'filming', 'failed', 'gone', 'sound', 'unread'];
 /** "14 s", and "9:58.9" from a minute on. */
 const seconds = (value: number): string => {
   const tenths = Math.round(value * 10);
@@ -44,7 +81,29 @@ export const VIDEO_EDIT_WORDS = {
     removed: (title: string) => `“${title}” was deleted.`,
     notRemoved: 'The edit was not deleted. Try again.',
     untitled: 'Untitled edit',
-    notAdded: (count: number) => `${count} of them could not be added.`,
+    /** A link's clips (`?clips=`) that no edit got, and why: over the list while none of them could be opened, in a notice where an edit was made of the rest. */
+    notOpened: {
+      title: (asked: number) => (asked === 1 ? 'This clip could not be opened' : 'These clips could not be opened'),
+      someLeftOut: ({ asked, leftOut, notClips, pastRoom }: ClipsNotOpened) => {
+        const left = leftOut.length + notClips.length + pastRoom;
+        return `${left} of the ${asked} clips ${left === 1 ? 'was' : 'were'} not added.`;
+      },
+      /** One sentence for each reason, those of the clips themselves first. */
+      why: ({ asked, leftOut, notClips, pastRoom, unanswered }: ClipsNotOpened): string[] => [
+        ...(unanswered ? ['Your library did not answer, so the clips were not read. Check your connection, then try again.'] : []),
+        ...LEFT_OUT_ORDER.flatMap((reason) => {
+          const items = leftOut.filter((item) => item.reason === reason);
+          return items.length === 0 ? [] : [LEFT_OUT_SAID[reason](clipsSaid(items, items.length === asked), items.length > 1)];
+        }),
+        ...(notClips.length === 0 ? [] : [
+          notClips.length === asked
+            ? 'The link names no clip. Check that the whole link was copied.'
+            : `${notClips.length === 1 ? 'Part' : 'Parts'} ${places(notClips)} of the link ${notClips.length === 1 ? 'is not a clip' : 'are not clips'}. Check that the whole link was copied.`,
+        ]),
+        ...(pastRoom === 0 ? [] : [`An edit holds ${VIDEO_EDIT_LIMITS.shots} shots, so the last ${pastRoom === 1 ? 'clip was' : `${pastRoom} were`} left out.`]),
+      ],
+      retry: 'Try again',
+    },
   },
 
   open: {

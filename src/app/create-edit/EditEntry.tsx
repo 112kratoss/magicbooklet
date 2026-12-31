@@ -6,7 +6,7 @@ import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { PageCodeBoundary } from '@/components/PageCodeBoundary';
-import { readVideoEditAddress } from '@/lib/video-edit-address';
+import { readVideoEditAddress, readVideoEditClipsAsked } from '@/lib/video-edit-address';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
 import EditList from './EditList';
@@ -35,7 +35,8 @@ function LoadFailed() {
 
 /** The list of the creator's edits, or the edit its address names. Each edit is an editor of its own. */
 export default function EditEntry() {
-  const open = readVideoEditAddress(useSearchParams());
+  const params = useSearchParams();
+  const open = readVideoEditAddress(params);
   if ('id' in open) {
     return (
       <PageCodeBoundary what="The video editor" fallback={<LoadFailed />}>
@@ -43,5 +44,6 @@ export default function EditEntry() {
       </PageCodeBoundary>
     );
   }
-  return <EditList key={'clips' in open ? open.clips.join() : 'list'} clips={'clips' in open ? open.clips : null} />;
+  // One list for each link: what one asked for, and what it said of it, is not another's.
+  return <EditList key={params.get('clips') ?? ''} asked={readVideoEditClipsAsked(params)} />;
 }
