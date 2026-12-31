@@ -1,0 +1,72 @@
+name: TEMP launch check proof
+
+# Temporary, on this branch only: removed before the pull request.
+on:
+  push:
+    branches: [feat/store-auto-promote]
+    paths: ['.github/workflows/tmp-launch-check-proof.yml', 'ugc-mobile/scripts/store-launch-check.mjs']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    name: ${{ matrix.build.name }} on API ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['34', '36']
+        build:
+          - { name: bad-89, run: '51825846145', sha: 919fbd20c80dae2367aad9f62c79caee62c829b5 }
+          - { name: good-95, run: '52180362581', sha: 3c4957f8c03bd17d7b0fb62f04f1b8ffb2967035 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Get the bundle and bundletool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download ${{ matrix.build.run }} -n eas-android-${{ matrix.build.sha }} -D "$RUNNER_TEMP/eas"
+          url="$(node -p "require('$RUNNER_TEMP/eas/eas-build-view-android.json').artifacts.buildUrl")"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/app.aab" "$url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c
+      - name: Start the emulator
+        env:
+          IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          (yes || true) | "$tools/sdkmanager" --install "$IMAGE" emulator platform-tools > /dev/null
+          echo no | "$tools/avdmanager" create avd --force --name launch-check --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd launch-check -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for _ in $(seq 1 90); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            sleep 4
+          done
+          tail -50 "$RUNNER_TEMP/emulator.log"; exit 1
+      - name: Three cold starts
+        run: node ugc-mobile/scripts/store-launch-check.mjs --aab "$RUNNER_TEMP/app.aab" --bundletool "$RUNNER_TEMP/bundletool.jar" --out "$RUNNER_TEMP/launch-check"
+      - name: Keep what it saw
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-check-${{ matrix.build.name }}-api${{ matrix.api }}
+          path: |
+            ${{ runner.temp }}/launch-check
+            ${{ runner.temp }}/emulator.log
+          retention-days: 3
