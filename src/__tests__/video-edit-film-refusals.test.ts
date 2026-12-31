@@ -40,10 +40,10 @@ describe('what of a film only its creator\'s computer can make', () => {
   });
 
   it('is a film too long for its size, which a smaller size makes room for', () => {
-    expect(filmRefusals(film(10, 7), HD)).toEqual([]);
-    expect(filmRefusals(film(10, 9), HD)).toEqual(['too_long']);
-    expect(filmRefusals(film(10, 9), { side: 720, fps: 30 })).toEqual([]);
-    expect(filmRefusals(film(10, 9), { side: 1080, fps: 24 })).toEqual([]);
+    expect(filmRefusals(film(100, 3), HD)).toEqual([]);
+    expect(filmRefusals(film(100, 4), HD)).toEqual(['too_long']);
+    expect(filmRefusals(film(100, 4), { side: 720, fps: 30 })).toEqual([]);
+    expect(filmRefusals(film(120, 3), { side: 1080, fps: 24 })).toEqual([]);
   });
 
   it('is said in words for each', () => {

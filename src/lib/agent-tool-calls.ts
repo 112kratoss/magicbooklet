@@ -191,6 +191,9 @@ export async function hasOtherAgentChangedLayoutsSince(
  */
 export const agentEditChangedCode = (editId: string, docVersion: number): string => `EDIT_CHANGED:${editId.toLowerCase()}:${docVersion}`;
 
+/** What a `make_film` records: whether it asked for a film, or a request made before was answered again. */
+export const AGENT_FILM_RECORD_CODES = { REQUESTED: 'FILM_REQUESTED', ALREADY_REQUESTED: 'FILM_ALREADY_REQUESTED' } as const;
+
 /**
  * Whether it was an agent that left an edit at this version. Every save has a version of its own, so one
  * the creator made between an agent's save and that save's row, which is written behind its answer, is not

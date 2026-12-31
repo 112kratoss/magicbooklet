@@ -13,12 +13,12 @@ export const FILM_REFUSALS = ['nothing', 'words', 'captions', 'colour', 'voice_e
 export type FilmRefusal = (typeof FILM_REFUSALS)[number];
 
 /**
- * The most a film can be here, in pictures times their size: 2,250 pictures of 1920x1080, which is 75
- * seconds at 30 a second and 93 at 24, and more than twice that at 720p. A picture of that size took 36 ms
- * on the computer this was written on (2026-12-31); a server's is taken to be two and a half times slower,
- * and the route that makes a film has five minutes, of which the last is for storing it.
+ * The most a film can be here, in pictures times their size: 9,000 pictures of 1920x1080, which is five
+ * minutes at 30 a second and over six at 24. At 720p and 30 a second an edit's own limit comes first. One
+ * run after another makes it, so this bounds what a film may cost and not whether there is time for it: a
+ * 1080p picture took 60 ms of one processor on the computer this was written on (2026-12-31).
  */
-export const FILM_MOST_POINTS = 2_250 * 1920 * 1080;
+export const FILM_MOST_POINTS = 9_000 * 1920 * 1080;
 
 /** Everything that keeps this film from being made here, each once. None: it can be. */
 export function filmRefusals(doc: VideoEditDoc, settings: EditExportSettings): FilmRefusal[] {

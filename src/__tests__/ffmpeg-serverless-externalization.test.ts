@@ -51,6 +51,13 @@ describe('ffmpeg serverless configuration', () => {
     expect(sharpKeys).toContain('/api/webhooks/kie');
   });
 
+  it('ships the canvas and its engine to the route that draws films, and keeps it out of the bundle', () => {
+    expect(nextConfig).toMatch(/serverExternalPackages:\s*\[[^\]]*["']@napi-rs\/canvas["']/);
+    expect(nextConfig).toContain('const CANVAS_TRACE = ["./node_modules/@napi-rs/canvas/**", "./node_modules/@napi-rs/canvas-*/**"];');
+    expect(nextConfig).toContain('"/api/cron/video-edit-film": [...FFMPEG_TRACE, ...SHARP_TRACE, ...CANVAS_TRACE]');
+    expect(nextConfig.match(/\.\.\.CANVAS_TRACE/g)).toHaveLength(1);
+  });
+
   it('still ships the binary to the routes that transcode', () => {
     for (const route of [
       '/api/cron/backend-jobs',

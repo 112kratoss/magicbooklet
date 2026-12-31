@@ -67,15 +67,15 @@ export interface FilmReads {
   picture: boolean;
 }
 
-/** Everything a film reads, by the shot or the thing on top that it is read for: known before any file is opened, so each is read once, in order. */
-export function filmReads(plan: VideoEditPlan, { frames, fps }: Pick<EditExportPlan, 'frames' | 'fps'>): Map<string, FilmReads> {
+/** Everything a film reads from one of its pictures on, by the shot or the thing on top that it is read for: known before any file is opened, so each is read once, in order. */
+export function filmReads(plan: VideoEditPlan, { frames, fps }: Pick<EditExportPlan, 'frames' | 'fps'>, from = 0): Map<string, FilmReads> {
   const reads = new Map<string, FilmReads>();
   const note = (id: string, source: VideoEditSource, picture: boolean, at: number) => {
     const read = reads.get(id) ?? { source, times: [], picture };
     read.times.push(at);
     reads.set(id, read);
   };
-  for (let frame = 0; frame < frames; frame++) {
+  for (let frame = from; frame < frames; frame++) {
     const time = frame / fps;
     for (const { placed, at } of screenAt(plan, time).shots) note(placed.shot.id, placed.shot.source, placed.shot.media === 'picture' && placed.shot.of === undefined, at);
     for (const { item, start } of itemsAt(plan.layers, time)) note(item.id, item.source, item.media === 'picture', item.in + (time - start));

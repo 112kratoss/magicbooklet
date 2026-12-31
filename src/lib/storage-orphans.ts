@@ -191,6 +191,7 @@ const SUPPORT_UPDATE_BROADCASTS = 'an announced update\'s alert words and how fa
 const QUEUED_PROVIDER_REQUEST = 'a queued start: signed links to inputs that are recorded elsewhere, kept only while the start waits';
 const LAYOUT_DOCUMENT = 'a 3D layout document held to a validator with no path or link field (layout-doc-validator.ts), megabytes each: too large to read whole';
 const VIDEO_EDIT_DOCUMENT = 'a video edit held to a check with no path or link field (video-edit-doc.ts): it names creations by id, whose files generations names';
+const VIDEO_EDIT_FILM_REQUEST = 'a film an agent asked for: the edit, which names creations by id, and the pieces it is made of, stored only while it is made; what a run that died left of them is an orphan';
 const LAYOUT_EXPORT_REQUEST = 'a clip an agent asked for: ids, a shot and scene id and a reason word; the clip itself is named by layout_exports, which is read';
 const UPLOAD_BOOKKEEPING = 'upload bookkeeping: read for the exclusions, never a reference';
 const RECIPE_SWEEP = "the recipe-copy sweep's own bookkeeping: its folders are excluded";
@@ -309,6 +310,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   user_interest_refresh_state: NO_TEXT,
   user_interest_weights: TELEMETRY,
   // The video editor: an edit names creations by id. Its exported film is a file or a post, never kept here.
+  video_edit_film_requests: VIDEO_EDIT_FILM_REQUEST,
   video_edits: VIDEO_EDIT_DOCUMENT,
   video_edit_versions: VIDEO_EDIT_DOCUMENT,
 };

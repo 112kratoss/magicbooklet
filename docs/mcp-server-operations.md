@@ -12,7 +12,8 @@ with prompts, guides or links attached as a resource, free or at a price the per
 made elsewhere" and "Text posts, resources and prices", below; and since 2026-12-22 five tools for
 Layout Studio's 3D layouts, `list_layout_assets`, `list_layouts`, `create_layout`, `get_layout`,
 `edit_layout`, `request_layout_export` and `get_layout_export`: "Layouts", below; and since 1.5.0 four for
-the video editor, `list_edits`, `create_edit`, `get_edit` and `change_edit`: "Video edits", below). The plan, the decisions behind it
+the video editor, `list_edits`, `create_edit`, `get_edit` and `change_edit`, and since 1.6.0 `make_film` and
+`get_film`: "Video edits", below). The plan, the decisions behind it
 and the later phases are `docs/plans/agent-mcp-server-plan-2026-11-09.md`; this runbook is what
 an operator does.
 
@@ -1293,8 +1294,8 @@ order by created_at desc;
 
 ### Video edits
 
-An agent can join a creator's clips into one film (the video editor, `/create-edit`). Four tools, on
-`/api/mcp` only (`src/lib/mcp-edit-tools.ts`); the posting server has none of them. None films, spends a
+An agent can join a creator's clips into one film (the video editor, `/create-edit`). Six tools, on
+`/api/mcp` only (`src/lib/mcp-edit-tools.ts`); the posting server has none of them. None spends a
 credit, publishes or deletes an edit.
 
 | Tool | What it does |
@@ -1303,6 +1304,8 @@ credit, publishes or deletes an edit.
 | `create_edit` | A new private edit, empty or put together by a first batch. Each call makes one, unless it carries an `idempotency_key` an edit was already made with, which is then the answer as it stands now. |
 | `get_edit` | The whole film: every shot in order with its `shot_id`, the creation it is, the part that is used, when it is on, how it comes in and where its sound runs, and every sound and line of words with its id. What is as it is on any shot is left out; what was set in the editor that no operation speaks of is named in `also_set`. |
 | `change_edit` | A batch of at most 100 operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the whole film, or which operation was refused and what is possible. |
+| `make_film` | Has this server make the film of the edit as it stands, at 480, 720 or 1080 on its shorter side, as Export in the editor would, and keep it as a creation. Refused by name where only the creator's own computer can make it. |
+| `get_film` | Waits for it (45 seconds at most a call): how much is made, then the `generation_id`, or why there is none and what to do. |
 
 - **They are the editor's own operations and services.** `video-edit-agent-ops.ts` reads a batch strictly
   and applies it with `video-edit-ops.ts`, and `video-edit-agent-service.ts` stores the result through
@@ -1340,11 +1343,30 @@ credit, publishes or deletes an edit.
   which of the two to keep if its creator changes something first, as it does for a second window. The
   tool's description has the agent tell them to reload.
 - **Not there yet:** what lies over the film, effects, colour swaps, volume along a clip and beats are read
-  and not set; the film is exported in the editor.
+  and not set.
+- **The film is made on this server as the page makes it.** `video-edit-film-make.ts` draws every picture
+  with the page's own painter (`video-edit-paint.ts`) on `@napi-rs/canvas`, whose engine is Chrome's, and
+  mixes by the page's own rules (`video-edit-mix.ts`); ffmpeg reads the clips and writes the file. The same
+  edits exported from Chrome and made here were compared on 2026-12-31: the same number of pictures, the
+  sound in step to the sample. What cannot be the same is refused before anything is asked for
+  (`FILM_NOT_MADE_HERE` with `reasons`; `video-edit-film-refusals.ts`): words and captions, which are drawn
+  in the fonts of the person's own computer; colour looks; voice effects; anything played backwards; a file
+  that never left that computer; and a film of more than 9,000 pictures of 1080p, five minutes at 30 a second.
+- **It is made in runs.** `make_film` writes one row of `video_edit_film_requests`, with a copy of the edit as
+  it was asked for, and wakes `/api/cron/video-edit-film?request=<id>` behind its answer (the cron's bearer;
+  five minutes; no scheduled job). A run claims the request, says so again every 45 seconds, and makes
+  pictures for 190 seconds. What is not whole by then it stores as a piece
+  (`generated_videos/<user>/film_piece_…`), hands the request on and wakes the next run. The last one lays
+  the pieces end to end, adds the sound, and keeps the film by the page's own "Save to Studio" service under
+  the request's id, so a run that was never heard is followed by one that finds the film it made. A run not
+  heard of for two minutes is taken to be gone and the next goes on from the last piece, three times over;
+  a request no run takes in ten minutes ends `not_begun`. `get_film` wakes a run again where none came.
+  Nothing runs on a clock: what has lapsed is settled by whichever function looks next.
 - **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
   `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
   further ten, and every look into the library counts as the creator's own do
-  (`OWNER_GENERATIONS_READ_RATE_LIMIT`).
+  (`OWNER_GENERATIONS_READ_RATE_LIMIT`). Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
+  a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost.
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
   from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 
@@ -1357,7 +1379,7 @@ successful `publish_post`, which answer it was: `PUBLISHED_PUBLIC`, `PUBLISHED_P
 `MADE_PRIVATE` or `ALREADY_PUBLISHED`; for a successful `request_layout_export`, whether it
 asked for a clip or repeated a request: `EXPORT_REQUESTED` or `EXPORT_ALREADY_REQUESTED`, the
 first being what the day's limit counts; for a `create_edit` or `change_edit` that wrote one, which
-edit and the version it left: `EDIT_CHANGED:<edit id>:<doc_version>`), `generation_id` and `post_id` where the call was about
+edit and the version it left: `EDIT_CHANGED:<edit id>:<doc_version>`; for a `make_film`, `FILM_REQUESTED` or `FILM_ALREADY_REQUESTED`), `generation_id` and `post_id` where the call was about
 one (an unchanged republish of a creation names no post; a publish of uploads or of a text post
 names no creation, and names its post on a repeat too: "Media made elsewhere"), `cost_credits`
 where the answer
@@ -1464,6 +1486,11 @@ misbehaves; revoke the client (below) when the problem is one client.
 this server ("Layouts", above): `request_layout_export` goes on answering, and every clip waits for the
 creator's own open studio, as before the server drew any. A drawing under way is finished. Use it when
 `layout_clip_drawing` lines show failures or times that grow, or to stop their cost.
+
+`EDIT_SERVER_FILMS_DISABLED=1`, set the same way, switches off only the films of video edits ("Video edits",
+above): `make_film` answers that this server makes none at present and points at the editor's own Export, and
+no run is begun. One under way is finished, and one that waits ends `not_begun`. Use it when
+`video_edit_film_run` lines show failures or times that grow, or to stop their cost.
 
 ## Reading the logs
 
@@ -2070,6 +2097,9 @@ plugin repository public under that id: the registry answers 1.2.1 `status: acti
 primary checkout was behind `main` that day, with 1.2.0 still in its `server.json`, so the entry
 of `bfec35fd9`, then both `main`'s tip and the live build, was published from a scratch folder as
 step 4 describes.
+
+1.6.0 (2026-12-31) adds `make_film` and `get_film` ("Video edits"). The description is unchanged and still
+true. It is published after the build that carries it is live, on the owner's word.
 
 1.5.0 (2026-12-31) adds the four tools for video edits ("Video edits"). The description is unchanged and
 still true. It is published after the build that carries it is live, on the owner's word.

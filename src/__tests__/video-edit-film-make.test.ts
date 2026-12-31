@@ -8,8 +8,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { cardSource, createVideoEditDoc, type VideoEditDoc, type VideoEditSource } from '@/lib/video-edit-doc';
-import { pictureOnAt } from '@/lib/video-edit-film-files';
-import { FilmStopped, makeFilm } from '@/lib/video-edit-film-make';
+import { fileSeconds, pictureOnAt } from '@/lib/video-edit-film-files';
+import { FilmStopped, joinFilm, makeFilmPiece, type FilmAsked, type FilmFiles } from '@/lib/video-edit-film-make';
 import { addLayer, addShots, addSound, setJoin, setSound, trimShot, type NewVisual, type VideoEditChange } from '@/lib/video-edit-ops';
 import { getFfmpegPath } from '@/lib/video-poster';
 
@@ -55,9 +55,46 @@ const of = (change: VideoEditChange): VideoEditDoc => {
   return change.doc;
 };
 const clip = (from: string, seconds = 1): NewVisual => ({ media: 'clip', source: { kind: 'creation', id: from }, seconds });
-const fileOf = (source: VideoEditSource) => (files[source.id] ? { path: files[source.id], leaseFd: lease } : null);
-const go = async () => 'yes' as const;
-const make = (doc: VideoEditDoc, more: Partial<Parameters<typeof makeFilm>[0]> = {}) => makeFilm({ doc, settings: { side: 90, fps: 24 }, fileOf, mayGoOn: go, ...more });
+/** How many files are held now. Every one that is taken is let go of, whatever becomes of the film. */
+let held = 0;
+/** How often a film said that it needs none of its files any more. */
+let cleared = 0;
+const holdPath = (kept: string | undefined) => {
+  if (!kept) throw new Error('That file is not here.');
+  held += 1;
+  return { path: kept, leaseFd: lease, letGo: () => { held -= 1; } };
+};
+const filmFiles: FilmFiles = {
+  hold: async (source: VideoEditSource) => holdPath(files[source.id]),
+  secondsOf: async (source) => {
+    const file = holdPath(files[source.id]);
+    return fileSeconds(file).finally(file.letGo);
+  },
+  clear: async () => { cleared += 1; expect(held).toBe(0); },
+};
+let pieceCount = 0;
+/** A film as the server makes it: pieces of so many pictures, or one of them all, and then the join. */
+async function make(doc: VideoEditDoc, { every = Infinity, ...more }: Partial<FilmAsked> & { every?: number } = {}) {
+  const asked: FilmAsked = { doc, settings: { side: 90, fps: 24 }, files: filmFiles, mayGoOn: () => 'yes', ...more };
+  const pieces: string[] = [];
+  let next = 0;
+  for (let frames = 1; next < frames;) {
+    let turns = 0;
+    const made = await makeFilmPiece({ ...asked, from: next, isTimeUp: () => (turns += 1) >= every });
+    [next, frames] = [made.next, made.size.frames];
+    const kept = path.join(directory, `piece-${pieceCount += 1}.mp4`);
+    await writeFile(kept, made.piece);
+    pieces.push(kept);
+  }
+  const { size, film } = await joinFilm({ ...asked, pieces: pieces.map((kept) => async () => holdPath(kept)) });
+  return { size, film, pieces: pieces.length };
+}
+/** A film's file, decoded: every picture whole, or every sample. */
+async function decoded(film: Buffer, args: string[]): Promise<Buffer> {
+  const kept = path.join(directory, `decoded-${pieceCount += 1}.mp4`);
+  await writeFile(kept, film);
+  return run(['-i', kept, ...args, '-']);
+}
 
 /** The colour in the middle of every picture of a film, or at another place of it. */
 async function coloursOf(film: Buffer, x = 80, y = 45): Promise<number[][]> {
@@ -132,24 +169,51 @@ describe('a film made on the server', () => {
     expect(stderr).not.toMatch(/Audio:/);
   }, 30_000);
 
+  it('is the same film made in many runs as in one: every picture, and the sound across the joins', async () => {
+    let doc = of(addShots(createVideoEditDoc('Runs', '16:9'), [clip(RED), clip(BLUE), clip(RED)], 0));
+    doc = of(setJoin(doc, doc.shots[1].id, { kind: 'fade', seconds: 0.5 }));
+    doc = { ...doc, finish: { grain: 40, edges: 20, faded: 0, bars: false } };
+    const before = cleared;
+    const [whole, runs] = [await make(doc), await make(doc, { every: 7 })];
+    // Its files are let go of before the whole is written: the two together may be more than the disk holds.
+    expect(cleared - before).toBe(2);
+    expect(whole.pieces).toBe(1);
+    expect(runs.pieces).toBeGreaterThan(8);
+    expect(runs.size).toEqual(whole.size);
+    const RAW = ['-an', '-vf', 'format=rgb24', '-fps_mode', 'passthrough', '-f', 'rawvideo'];
+    const [one, other] = [await decoded(whole.film, RAW), await decoded(runs.film, RAW)];
+    expect(one.length).toBe(whole.size.frames * 160 * 90 * 3);
+    expect(other.length).toBe(one.length);
+    let far = 0;
+    for (let at = 0; at < one.length; at++) far += Math.abs(one[at] - other[at]);
+    // Grain moves with every picture: one lost or shown twice would put it out of step from there on.
+    expect(far / one.length).toBeLessThan(3);
+    const SOUND = ['-vn', '-f', 's16le'];
+    expect((await decoded(runs.film, SOUND)).equals(await decoded(whole.film, SOUND))).toBe(true);
+    expect(held).toBe(0);
+  }, 30_000);
+
   it('is whole or not there: it stops when it is told to, and leaves nothing behind', async () => {
     const doc = of(addShots(createVideoEditDoc('Late', '16:9'), [clip(RED), clip(BLUE)], 0));
     let asked = 0;
-    await expect(make(doc, { mayGoOn: async () => ((asked += 1) > 10 ? 'out_of_time' : 'yes') })).rejects.toMatchObject({ why: 'out_of_time' });
+    await expect(make(doc, { mayGoOn: () => ((asked += 1) > 10 ? 'out_of_time' : 'yes') })).rejects.toMatchObject({ why: 'out_of_time' });
     expect(asked).toBe(11);
-    await expect(make(doc, { mayGoOn: async () => 'lost' })).rejects.toBeInstanceOf(FilmStopped);
+    await expect(make(doc, { mayGoOn: () => 'lost' })).rejects.toBeInstanceOf(FilmStopped);
+    expect(held).toBe(0);
     // The next film finds room and makes its own: no reader or encoder of the stopped ones holds anything.
     expect((await make(doc)).size.frames).toBe(48);
   }, 30_000);
 
   it('never follows a playlist that was stored as a clip', async () => {
-    const before = await readdir(directory);
+    const before = (await readdir(directory)).filter((name) => !name.startsWith('piece'));
     await expect(make(of(addShots(createVideoEditDoc('Trap', '16:9'), [clip(TRAP)], 0)))).rejects.toThrow();
-    expect(await readdir(directory)).toEqual(before);
+    expect((await readdir(directory)).filter((name) => !name.startsWith('piece'))).toEqual(before);
+    expect(held).toBe(0);
   }, 30_000);
 
   it('says so where a file is missing, and makes nothing', async () => {
     await expect(make(of(addShots(createVideoEditDoc('Gone', '16:9'), [clip(id(99))], 0)))).rejects.toThrow('not here');
+    expect(held).toBe(0);
   });
 });
 

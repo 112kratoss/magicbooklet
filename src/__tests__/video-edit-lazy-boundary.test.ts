@@ -111,6 +111,17 @@ describe("the video editor's lazy boundary", () => {
     expect(importsOf(path.join(SRC, MEDIA)).runtime).toContain('mediabunny');
   });
 
+  it('has its films made on the server by files no page can hold, and only the film’s own route loads the canvas', () => {
+    const makers = sourcesUnder(SRC).filter((file) => /^lib\/video-edit-film-(files|make|pieces|storage|request-service|run-service|route-adapter-service)\.ts$/u.test(relative(file)));
+    expect(makers).toHaveLength(7);
+    for (const file of makers) expect(importsOf(file).runtime, relative(file)).toContain('server-only');
+    const CANVAS = '@napi-rs/canvas';
+    expect(closureOf([path.join(SRC, 'app/api/cron/video-edit-film/route.ts')]).packages).toContain(CANVAS);
+    // Some 30 MB, and slow to load: the agents' server asks for films and draws none.
+    for (const root of ['app/api/mcp/route.ts', 'app/api/mcp/posts/route.ts']) expect(closureOf([path.join(SRC, root)]).packages, root).not.toContain(CANVAS);
+    expect(closureOf([path.join(SRC, 'app/api/mcp/route.ts')]).files).toContain('lib/video-edit-film-request-service.ts');
+  });
+
   it('lets no other page pull the editor into its bundle', () => {
     // The agents' tools run on the server alone, and change an edit by the editor's own operations.
     const SERVER = /^(app\/api\/|lib\/(video-edits|video-edit-service|video-edit-route-adapter-service|mcp-edit-tools|mcp-server-service)\.ts$)/u;
