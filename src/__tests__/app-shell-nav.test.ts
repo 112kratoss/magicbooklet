@@ -31,7 +31,7 @@ describe('app shell navigation', () => {
   });
 
   it('keeps the agents\' setup pages in the AI agents section', () => {
-    expect(getActiveAppNavItem('/developers/mcp')?.id).toBe('agents');
+    expect(getActiveAppNavItem('/mcp')?.id).toBe('agents');
     expect(getActiveAppNavItem('/developers/mcp/posting')?.id).toBe('agents');
   });
 
@@ -72,7 +72,8 @@ describe('app shell navigation', () => {
       '/profile/edit',
       '/post/new',
       '/post/post-1/edit',
-      '/developers/mcp',
+      '/mcp',
+      '/developers/mcp/posting',
     ]) {
       expect(getAppShellTitle(pathname), pathname).toBeNull();
     }

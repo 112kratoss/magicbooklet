@@ -1618,7 +1618,7 @@ When a surface's client is registered ("Registering a client", above, with the r
    placeholder would otherwise never sign in. `mcp-distribution-manifests.test.ts` fails until
    the id and the version agree with the directory.
 3. Run the distribution tests and validate the plugin:
-   `npx vitest run src/__tests__/developers-mcp-page.test.tsx src/__tests__/mcp-client-directory.test.ts src/__tests__/mcp-distribution-manifests.test.ts`,
+   `npx vitest run src/__tests__/mcp-page.test.tsx src/__tests__/mcp-client-directory.test.ts src/__tests__/mcp-distribution-manifests.test.ts`,
    then `claude plugin validate --strict .` from the repository root.
 4. After the deploy, connect once from that client against production ("Production switch-on
    checks").
@@ -1680,33 +1680,53 @@ section 9) has the sources.
 
 ### The setup page
 
-`/developers/mcp` (`src/app/developers/mcp/`): what a connected agent can do, that every charge
-is quoted first, how the account stays in control (consent, Connected apps, the one-hour
-sign-in), and one block per client with a copy button on each command. It is public and
-indexable (`createMetadata`, in the sitemap), drawn with `globals.css` alone, and static. The
-protected-resource metadata names it as `resource_documentation`. `developers-mcp-page.test.tsx`
-draws both states of every block.
+`/mcp` (`src/app/mcp/`; owner, 2026-12-31, after Higgsfield's page): a tab for each app, and under
+it the app's setup in three steps beside an example of asking, then six prompts to copy or open in
+the app, how the account and its credits stay in the creator's hands, the questions, and the
+server's facts. It is public and indexable (`createMetadata`, in the sitemap), drawn with
+`globals.css` alone, and static: every app's panel is in the page, and the chosen tab is the
+address's hash (`/mcp#codex`, `use-chosen-client.ts`), so a link can open one. The
+protected-resource metadata names the page as `resource_documentation`. `mcp-page.test.tsx` draws
+both states of every tab.
 
-A block may carry a second part under its steps (`more`). Claude Code's steps are the plugin
-(marketplace, install, `/mcp`), since it is the one install that brings the skills, and its
-second part is the server alone by `claude mcp add` (owner, 2026-12-10, after a look at how
-Pika, Higgsfield, HeyGen and Krea ship theirs). Codex's steps are the server and its second
-part the plugin. A part of one step carries no number.
+Its first address was `/developers/mcp`, which `next.config.ts` redirects for good (a 308 that
+keeps the hash): the published plugin's files and `server.json` print it until their next release
+(`MCP_FORMER_PAGE_PATH`; the manifest tests hold them to it), and an installed plugin keeps it after
+that. Change them to `MCP_PAGE_URL` in the plugin's next version, and leave the redirect. The
+posting connector's page stays at `/developers/mcp/posting`, which Claude's directory listing
+links to.
 
-Measured on Claude Code 2.1.302 in a scratch home (2026-12-11), which the Claude Code block's
+What each tab says is `client-setups.tsx`:
+
+- **Claude**: the client ID, then a button that opens Claude's own Add custom connector window with
+  the name and the URL filled in
+  (`https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=…&connectorUrl=…`,
+  documented at claude.com/docs/connectors/building/directory-vs-custom). The link has no field for
+  a client ID, so that is the one thing left to paste. The way by hand is folded under it.
+- **ChatGPT**: a button that opens Plugins, then the URL, the client ID and the two settings.
+- **Claude Code** and **Codex**: the plugin (marketplace, install, sign in), since it is the one
+  install that brings the skills (owner, 2026-12-10, for Claude Code; Codex's follows it since
+  2026-12-31, on the measurement under "The Codex package"). The server alone is folded under it.
+- **Cursor**: `mcp.json`, signing in, and the skills by themselves.
+
+The example runs are real ones at their real price on 2026-12-31 (`ExampleChat.tsx`), and every
+picture on the page was made on Magic Booklet: the brand's own public posts, and the sample layout
+of Layout Studio. Prompts and pictures are `PromptCards.tsx`; a prompt that spends credits asks for
+the price first, one that posts has the agent check with the person first, and none leans on a file
+dropped into the chat, which only ChatGPT hands to a server.
+
+Measured on Claude Code 2.1.302 in a scratch home (2026-12-11), which the Claude Code tab's
 words follow:
 
 - After the plugin's install, `claude mcp list` names the server `plugin:magicbooklet:magicbooklet`
   (`MCP_PLUGIN_SERVER_LABEL`), so step 3 gives that label, not the bare key.
 - With the plugin installed and `claude mcp add` run as well, in either order, the list holds one
-  server, the command's `magicbooklet`: the plugin's copy of the same URL is dropped. Step 3 says
-  so for a person who had added the server by command before the plugin. So the page no longer
-  says that each adds a server and a second sign-in, which it said until this change; it says to
-  skip the command after the plugin. Not measured: whether the skills' pre-approved reads, named
-  for the plugin's server, still apply to the command's. Codex's block keeps its "not both"
-  sentence, which was not measured.
+  server, the command's `magicbooklet`: the plugin's copy of the same URL is dropped. "Add the
+  server alone" says so, and to skip it after the plugin. Not measured: whether the skills'
+  pre-approved reads, named for the plugin's server, still apply to the command's. Codex's tab
+  keeps its "not both" sentence, which was not measured.
 
-Cursor has no plugin, so its second part adds the skills by themselves:
+Cursor has no plugin, so its third step adds the skills by themselves:
 `npx skills add 112kratoss/magicbooklet-claude-plugin -a cursor -y` (`MCP_CURSOR_SKILLS_ADD_COMMAND`),
 the `skills` CLI of npm reading `plugins/magicbooklet/skills/` from the public repository. `-y`
 adds them all with no picker, because `create-ugc-ad` (and since 1.3.0 `stage-a-shot`) ends by following `publish-creation` and a
@@ -1902,14 +1922,14 @@ on Claude Code 2.1.302 says what earlier installs do:
   get no later version until they move over as above.
 
 So the order is: the public repository holds the plugin and an install from it is proven, then
-the release that names it on `/developers/mcp` is live, and only later does this repository go
+the release that names it on the setup page is live, and only later does this repository go
 private. Nothing about the plugin has to change on that day.
 
 ### MCP registry
 
 `server.json` at the repository root is the official MCP registry entry,
 `com.magicbooklet/mcp`: the remote `streamable-http` server at `https://magicbooklet.com/api/mcp`,
-its website `/developers/mcp` and the plugin's public repository (`repository`, the one public
+its website (the setup page's first address, `/developers/mcp`, which redirects) and the plugin's public repository (`repository`, the one public
 place a reader of the entry can open), in the registry's 2025-12-11 schema. The
 namespace is proven by the domain: `/.well-known/mcp-registry-auth` serves
 `v=MCPv1; k=ed25519; p=<public key>` as plain text (`src/lib/mcp-registry-auth.ts` holds the
@@ -2123,7 +2143,7 @@ the owner can send to mcp-review@anthropic.com:
 > - Access tokens last an hour, every tool call is logged, and we can switch the whole server
 >   off at once.
 >
-> Setup and documentation: https://magicbooklet.com/developers/mcp. Registry entry:
+> Setup and documentation: https://magicbooklet.com/mcp. Registry entry:
 > com.magicbooklet/mcp. We are glad to provide a reviewer account with credits.
 >
 > Thank you,

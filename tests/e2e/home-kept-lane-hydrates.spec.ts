@@ -139,7 +139,7 @@ test('Home loaded again by its address hydrates, then brings back the lane the r
   await expect.poll(() => keptPostCount(page), SLOW_PAGE).toBe(TITLES.length);
 
   // A full load of another page, then Home's address: a new document, not Back inside the app.
-  await page.goto('/developers/mcp');
+  await page.goto('/mcp');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible(SLOW_PAGE);
   const askedBefore = asked.count;
   errors.length = 0;

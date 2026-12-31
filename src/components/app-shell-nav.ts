@@ -162,15 +162,15 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
       isExactOrChild(pathname, '/workflow-canvases'),
   },
   {
-    // The agents' setup page (`/developers/mcp`, its posting-only page under it): before
+    // The agents' setup page, and the posting-only connector's (`/developers/mcp/posting`): before
     // this entry only the signed-out home's footer and Connected apps linked it.
     id: 'agents',
     label: 'AI agents',
     shortLabel: 'Agents',
-    href: '/developers/mcp',
+    href: '/mcp',
     description: 'Create and post from Claude, ChatGPT, Codex and Cursor',
     icon: Bot,
-    match: (pathname) => isExactOrChild(pathname, '/developers'),
+    match: (pathname) => isExactOrChild(pathname, '/mcp') || isExactOrChild(pathname, '/developers'),
   },
   {
     id: 'alerts',
@@ -251,7 +251,7 @@ const OWN_HEADING_PATHS = new Set([
   '/templates',
   '/support',
 ]);
-const OWN_HEADING_SECTIONS = ['/profile', '/models', '/marketplace/sell', '/post', '/developers'];
+const OWN_HEADING_SECTIONS = ['/profile', '/models', '/marketplace/sell', '/post', '/mcp', '/developers'];
 
 function pageHasOwnHeading(pathname: string) {
   return OWN_HEADING_PATHS.has(pathname)

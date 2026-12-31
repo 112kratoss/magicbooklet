@@ -1,14 +1,11 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useRef, useState, type FocusEvent } from 'react';
+import type { FocusEvent } from 'react';
 
 import { IconButton, Text } from '@/components/DesignSystem';
 
-type CopyState = 'idle' | 'copied' | 'failed';
-
-/** How long the button shows that the copy worked, as the prompt copy in media details does. */
-const COPIED_RESET_MS = 2000;
+import { useCopy } from './use-copy';
 
 /**
  * A command, URL or config file the setup page asks a creator to paste somewhere, with a copy
@@ -19,34 +16,12 @@ const COPIED_RESET_MS = 2000;
  * confirmation and the scroller all say it, so no two of them read the same.
  */
 export default function CopyableCode({ code, label }: { code: string; label: string }) {
-  const [state, setState] = useState<CopyState>('idle');
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (resetTimer.current) clearTimeout(resetTimer.current);
-  }, []);
-
-  async function copy() {
-    if (resetTimer.current) clearTimeout(resetTimer.current);
-    let next: CopyState = 'failed';
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-        next = 'copied';
-      }
-    } catch {
-      next = 'failed';
-    }
-    setState(next);
-    // Only the confirmation goes by itself. The failure tells the person what to do instead, so it
-    // stays until the next press, or until the focus leaves this block (below).
-    if (next === 'copied') resetTimer.current = setTimeout(() => setState('idle'), COPIED_RESET_MS);
-  }
+  const { state, copy, clear } = useCopy(code);
 
   // Selecting the text by hand moves the focus to the scroller, inside the block, which keeps the
   // message; moving on to anything else clears it.
   function clearFailureOnLeave(event: FocusEvent<HTMLDivElement>) {
-    if (state === 'failed' && !event.currentTarget.contains(event.relatedTarget as Node | null)) setState('idle');
+    if (state === 'failed' && !event.currentTarget.contains(event.relatedTarget as Node | null)) clear();
   }
 
   return (

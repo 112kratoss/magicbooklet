@@ -6,7 +6,7 @@ import {
   AGENT_OAUTH_SCOPE,
   AGENT_OAUTH_TOKEN_PATH,
 } from '@/lib/agent-oauth-request';
-import { MCP_DEVELOPERS_PAGE_PATH } from '@/lib/mcp-client-directory';
+import { MCP_PAGE_PATH } from '@/lib/mcp-client-directory';
 import { protectedResourceCorsHeaders, resolveMcpSiteOrigin } from '@/lib/oauth-protected-resource-metadata';
 
 /**
@@ -57,7 +57,7 @@ export function buildOAuthAuthorizationServerMetadata(
     token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
     revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
     scopes_supported: [AGENT_OAUTH_SCOPE],
-    service_documentation: `${issuer}${MCP_DEVELOPERS_PAGE_PATH}`,
+    service_documentation: `${issuer}${MCP_PAGE_PATH}`,
   };
 }
 

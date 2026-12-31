@@ -24,6 +24,7 @@
 @source "./delete-account";
 @source "./developers";
 @source "./login";
+@source "./mcp";
 @source "./models";
 /* Alerts, the shell's tab on every page, draws its sign-in card here; its
    signed-in half links the supplement itself, loaded once a reader is known. */
@@ -607,6 +608,15 @@ button:disabled,
 
 .ui-enter {
   animation: ui-rise var(--ui-duration-reveal) var(--ui-ease-standard) both;
+}
+
+/*
+ * `ui-enter` for lines that answer one another (the example on /mcp): each waits
+ * for the one before it, by its place in `--turn`. The reduced-motion rule below
+ * cuts an animation short but not its delay, so only full motion waits.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .ui-enter-in-turn { animation-delay: calc(var(--turn, 0) * 140ms); }
 }
 
 /*

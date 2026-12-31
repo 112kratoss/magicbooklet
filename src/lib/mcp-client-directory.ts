@@ -4,7 +4,7 @@ import { MCP_POSTS_ROUTE_PATH, MCP_ROUTE_PATH } from '@/lib/agent-token';
  * The agents a creator can connect to the MCP server, and the OAuth client each one signs in
  * with (`docs/mcp-server-operations.md`, "Registering a client" and "Distribution").
  *
- * One constant per fact, read by everything that states it: the setup page (`/developers/mcp`)
+ * One constant per fact, read by everything that states it: the setup page (`/mcp`)
  * and the protected-resource metadata's documentation link import it, and since a JSON file
  * cannot import anything, tests hold the plugin (`plugins/magicbooklet/`, with a manifest for
  * Claude Code and one for Codex), its two marketplaces (`.claude-plugin/marketplace.json`,
@@ -37,8 +37,16 @@ export const MCP_POSTS_SERVER_URL = `${MCP_SERVER_ORIGIN}${MCP_POSTS_ROUTE_PATH}
 export const MCP_SERVER_KEY = 'magicbooklet';
 
 /** The public setup page, which the protected-resource metadata names as its documentation. */
-export const MCP_DEVELOPERS_PAGE_PATH = '/developers/mcp';
-export const MCP_DEVELOPERS_PAGE_URL = `${MCP_SERVER_ORIGIN}${MCP_DEVELOPERS_PAGE_PATH}`;
+export const MCP_PAGE_PATH = '/mcp';
+export const MCP_PAGE_URL = `${MCP_SERVER_ORIGIN}${MCP_PAGE_PATH}`;
+
+/**
+ * The setup page's address until 2026-12-31. `next.config.ts` redirects it to `MCP_PAGE_PATH`, and
+ * has to go on doing so: the published plugin's files and the MCP registry entry (`server.json`)
+ * print it until their next release, and an installed copy of the plugin keeps it after that.
+ */
+export const MCP_FORMER_PAGE_PATH = '/developers/mcp';
+export const MCP_FORMER_PAGE_URL = `${MCP_SERVER_ORIGIN}${MCP_FORMER_PAGE_PATH}`;
 
 /** The posting-only server's own page: the documentation its directory listing links to. */
 export const MCP_POSTS_PAGE_PATH = '/developers/mcp/posting';

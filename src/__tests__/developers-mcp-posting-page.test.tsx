@@ -45,7 +45,7 @@ describe('the posting connector page', () => {
     expect(words.replaceAll('/api/mcp/posts', '')).not.toContain('/api/mcp');
     const links = [...container.querySelectorAll('a')].map((link) => link.getAttribute('href'));
     expect(links).toEqual(expect.arrayContaining(['/privacy', '/terms', '/contact', '/profile/edit']));
-    expect(links).not.toContain('/developers/mcp');
+    expect(links).not.toContain('/mcp');
     // What a person decides is said in words: a public post, a price, the daily limit.
     expect(words).toContain('unless you ask for a private one');
     expect(words).toContain('Claude never chooses one');

@@ -379,7 +379,7 @@ test.describe('on a phone', () => {
 test.describe('in a short laptop window', () => {
   test.use({ viewport: { width: 1280, height: 650 } });
 
-  const OTHER_PAGE = '/developers/mcp';
+  const OTHER_PAGE = '/mcp';
 
   /**
    * The cards mounted above the window, further than the browser draws from (one and a half

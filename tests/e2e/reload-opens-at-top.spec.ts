@@ -141,7 +141,7 @@ test('after a reload of Home, Back to Home inside the app still lands where it w
 
   await scrollTo(page, 1800);
   await sidebarLink(page, 'AI agents').click();
-  await expect(page).toHaveURL(/\/developers\/mcp$/, SLOW_PAGE);
+  await expect(page).toHaveURL(/\/mcp$/, SLOW_PAGE);
   await hydrated(page);
   expect(await settledScrollY(page)).toBe(0);
 
@@ -159,7 +159,7 @@ test('Back to Home from another document still lands where it was left', async (
 
   await scrollTo(page, 1800);
   // A full load of another page: Home's document goes, and comes back as a new one.
-  await page.goto('/developers/mcp');
+  await page.goto('/mcp');
   await hydrated(page);
   await page.goBack({ waitUntil: 'load' });
   await homeDrawn(page);
@@ -171,7 +171,7 @@ test('Back to Home from another document still lands where it was left', async (
 test('a reload of another page keeps its place', async ({ page }) => {
   test.slow();
   await tallFromFirstLayout(page);
-  await page.goto('/developers/mcp');
+  await page.goto('/mcp');
   await hydrated(page);
 
   await scrollTo(page, 1800);
