@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bringFile, placeBrought, type Brought } from '@/lib/video-edit-bring';
 import { VIDEO_EDIT_LIMITS, cardSource, createVideoEditDoc, stockSource, validateVideoEditDoc } from '@/lib/video-edit-doc';
 import { createEditFiles } from '@/lib/video-edit-files';
-import { setSound } from '@/lib/video-edit-ops';
+import { addFilmedShot, moveShot, setSound, splitShotAt, trimShot } from '@/lib/video-edit-ops';
 import type { EditPlayer } from '@/lib/video-edit-player';
+import { nextPlace, placeAfter, placeIndex, takeOutShot } from '@/lib/video-edit-row-place';
 import * as sources from '@/lib/video-edit-sources';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
@@ -23,13 +24,13 @@ const roomOf = (doc = createVideoEditDoc('New'), time = 0) => {
 describe('bringing something into an edit', () => {
   it('gives a new film the shape of its first clip, and never that of a plain colour', () => {
     const tall = roomOf();
-    placeBrought(tall, { for: 'row', index: 0 }, [clip(1), clip(2, 1280, 720)]);
+    placeBrought(tall, { for: 'row', place: 'end' }, [clip(1), clip(2, 1280, 720)]);
     expect(tall.studio.getState().doc).toMatchObject({ aspect: '9:16', shots: [{ long: 5 }, { long: 5 }] });
     const blank = roomOf();
-    placeBrought(blank, { for: 'row', index: 0 }, [card]);
+    placeBrought(blank, { for: 'row', place: 'end' }, [card]);
     expect(blank.studio.getState().doc.aspect).toBe(createVideoEditDoc('New').aspect);
     const titled = roomOf();
-    placeBrought(titled, { for: 'row', index: 0 }, [card, clip(1)]);
+    placeBrought(titled, { for: 'row', place: 'end' }, [card, clip(1)]);
     expect(titled.studio.getState().doc.aspect).toBe('9:16');
     expect(validateVideoEditDoc(titled.studio.getState().doc)).toEqual([]);
   });
@@ -37,11 +38,120 @@ describe('bringing something into an edit', () => {
   it('keeps the shape of a film that has one', () => {
     const { studio, player, seek } = roomOf(editOf(5));
     const { aspect } = studio.getState().doc;
-    expect(placeBrought({ studio, player }, { for: 'row', index: 1 }, [clip(2)])).toBe(true);
+    expect(placeBrought({ studio, player }, { for: 'row', place: 'end' }, [clip(2)])).toBe(true);
     expect(studio.getState().doc.aspect).toBe(aspect);
     // What came in is chosen, and looked at.
     expect(studio.getState().selection).toEqual({ kind: 'shot', id: studio.getState().doc.shots[1].id });
     expect(seek).toHaveBeenCalledWith(5);
+  });
+
+  describe('in the row', () => {
+    /** Where the next clips would go now, as the number of shots before them. */
+    const next = (studio: ReturnType<typeof roomOf>['studio']) => placeIndex(studio.getState().doc.shots, nextPlace(studio));
+    const orderIn = ({ getState }: ReturnType<typeof roomOf>['studio']) => getState().doc.shots.map(({ source }) => (source.kind === 'creation' ? Number(source.id.slice(-4)) : 0));
+    const bring = (room: ReturnType<typeof roomOf>, ...items: Brought[]) => placeBrought(room, { for: 'row', place: nextPlace(room.studio) }, items);
+    const choose = ({ studio }: ReturnType<typeof roomOf>, at: number, kind: 'shot' | 'own-sound' | 'join' = 'shot') => studio.select({ kind, id: studio.getState().doc.shots[at].id });
+
+    it('goes after the shot that is chosen, and to the end while none is', () => {
+      const room = roomOf(editOf(5, 5, 5));
+      expect(next(room.studio)).toBe(3);
+      choose(room, 0);
+      expect(next(room.studio)).toBe(1);
+      choose(room, 1, 'own-sound');
+      expect(next(room.studio)).toBe(2);
+      // Between two shots is a place of its own, named by the shot after it.
+      choose(room, 1, 'join');
+      expect(next(room.studio)).toBe(1);
+    });
+
+    it('keeps clips in the order they were brought, a few at a time', () => {
+      const room = roomOf();
+      bring(room, clip(1), clip(2));
+      // The first that came in is the one chosen. The next still go after both.
+      bring(room, clip(3), clip(4));
+      expect(orderIn(room.studio)).toEqual([1, 2, 3, 4]);
+      // One of them chosen by hand is a place somebody means.
+      choose(room, 1);
+      bring(room, clip(5));
+      expect(orderIn(room.studio)).toEqual([1, 2, 5, 3, 4]);
+    });
+
+    it('takes the first of what came in for itself once it is chosen by hand', () => {
+      const room = roomOf();
+      bring(room, clip(1), clip(2), clip(3));
+      expect(next(room.studio)).toBe(3);
+      // Its length is looked at, and the clips still stand as they came in.
+      room.studio.change((doc) => trimShot(doc, doc.shots[0].id, { out: 4 }));
+      expect(next(room.studio)).toBe(3);
+      choose(room, 0, 'own-sound');
+      expect(next(room.studio)).toBe(1);
+      choose(room, 2);
+      choose(room, 0);
+      expect(next(room.studio)).toBe(1);
+    });
+
+    it('takes it for itself once the row is another one', () => {
+      const moved = roomOf();
+      bring(moved, clip(1), clip(2), clip(3), clip(4));
+      moved.studio.change((doc) => moveShot(doc, doc.shots[0].id, 1));
+      expect(orderIn(moved.studio)).toEqual([2, 1, 3, 4]);
+      expect(next(moved.studio)).toBe(2);
+      const cut = roomOf();
+      bring(cut, clip(1), clip(2));
+      cut.studio.change((doc) => splitShotAt(doc, 2));
+      choose(cut, 0);
+      expect(next(cut.studio)).toBe(1);
+    });
+
+    it('goes into the gap a shot was taken out of, until something else is chosen', () => {
+      const room = roomOf();
+      bring(room, clip(1), clip(2), clip(3), clip(4));
+      takeOutShot(room.studio, room.studio.getState().doc.shots[1].id);
+      // The shot after it is chosen, as it always was. The place that is meant is the gap.
+      expect(room.studio.getState().selection).toEqual({ kind: 'shot', id: room.studio.getState().doc.shots[1].id });
+      bring(room, clip(5));
+      expect(orderIn(room.studio)).toEqual([1, 5, 3, 4]);
+
+      const first = roomOf();
+      bring(first, clip(1), clip(2), clip(3));
+      takeOutShot(first.studio, first.studio.getState().doc.shots[0].id);
+      bring(first, clip(5));
+      expect(orderIn(first.studio)).toEqual([5, 2, 3]);
+
+      const last = roomOf(editOf(5, 5));
+      takeOutShot(last.studio, last.studio.getState().doc.shots[1].id);
+      expect(next(last.studio)).toBe(1);
+
+      const elsewhere = roomOf();
+      bring(elsewhere, clip(1), clip(2), clip(3));
+      takeOutShot(elsewhere.studio, elsewhere.studio.getState().doc.shots[0].id);
+      choose(elsewhere, 1);
+      expect(next(elsewhere.studio)).toBe(2);
+    });
+
+    it('is the place beside its shot whatever comes into the row or leaves it meanwhile', () => {
+      const room = roomOf(editOf(5, 5, 5));
+      const { shots } = room.studio.getState().doc;
+      const after = placeAfter(shots, shots[1].id);
+      // The shot that was being filmed after the first arrives while the picker is open.
+      room.studio.change((doc) => addFilmedShot(doc, shots[0].id, creationId(8), 5), { select: null });
+      expect(placeIndex(room.studio.getState().doc.shots, after)).toBe(3);
+      placeBrought(room, { for: 'row', place: after }, [clip(9)]);
+      expect(room.studio.getState().doc.shots.map(({ id }) => id).indexOf(shots[1].id)).toBe(2);
+      expect(orderIn(room.studio)[3]).toBe(9);
+      expect(placeIndex(shots, 'start')).toBe(0);
+      expect(placeIndex(shots, 'end')).toBe(3);
+      // Its shot is gone: where it stood is as near as there is.
+      expect(placeIndex([shots[0], shots[2]], after)).toBe(1);
+      expect(placeIndex([], after)).toBe(0);
+    });
+
+    it('is after the clips that came in with a sound, and not after the whole row', () => {
+      const room = roomOf(editOf(5, 5));
+      choose(room, 0);
+      bring(room, clip(8), clip(9), whoosh);
+      expect(next(room.studio)).toBe(3);
+    });
   });
 
   it('puts one of the editor’s own sounds where the film stands, on the shot there', () => {
@@ -89,9 +199,9 @@ describe('bringing something into an edit', () => {
 
   it('is one step, or none at all where not everything fits', () => {
     const { studio, player } = roomOf(editOf(VIDEO_EDIT_LIMITS.lengthS - 8));
-    expect(placeBrought({ studio, player }, { for: 'row', index: 1 }, [clip(2), clip(3)])).toBe(false);
+    expect(placeBrought({ studio, player }, { for: 'row', place: 'end' }, [clip(2), clip(3)])).toBe(false);
     expect(studio.getState()).toMatchObject({ canUndo: false, refused: { why: 'too_long' } });
-    placeBrought({ studio, player }, { for: 'row', index: 1 }, [clip(2)]);
+    placeBrought({ studio, player }, { for: 'row', place: 'end' }, [clip(2)]);
     studio.undo();
     expect(studio.getState().doc.shots).toHaveLength(1);
   });

@@ -699,6 +699,36 @@ button:disabled,
   transform: translateX(-50%);
 }
 
+/* The video editor has a bar of its own under the top bar, and a toast's close
+ * button lay over its Undo: a press as the toast went took a change back. There
+ * it stands under that bar too, over the film alone: between the shell's
+ * sidebar and the editor's 340px panel (EDIT_FRAME_STYLE), whose buttons it
+ * would lie over next. A dialog of the editor covers both, and a toast over it
+ * stands where every page's does. */
+.video-edit-fits {
+  display: none;
+}
+
+@media (min-width: 1000px) {
+  /* What is offered only where the editor itself can stand (ROOMY, EditEditor.tsx), and what is said where it cannot. */
+  .video-edit-fits {
+    display: block;
+  }
+  .video-edit-does-not-fit {
+    display: none;
+  }
+
+  :root:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
+    top: calc(var(--app-shell-topbar-height) + 5rem);
+    left: calc((100% - 340px + 13.5rem) / 2);
+    width: min(calc(100% - 340px - 17.25rem), 28rem);
+  }
+
+  :root[data-sidebar='hidden']:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
+    left: calc((100% - 340px) / 2);
+  }
+}
+
 /* Toasts drawn inside a dialog that hosts them (the reel): below its 3.5rem
  * header, clear of its close and ⋯ buttons, and under the header's layer
  * (z 20), so the ⋯ menu hanging from it is drawn over a toast rather than a

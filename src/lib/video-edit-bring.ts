@@ -7,13 +7,13 @@ import { editFileType, type EditFiles } from './video-edit-files';
 import { nearestAspect } from './video-edit-frame';
 import type { EditCreation } from './video-edit-library';
 import { addLayer, addShots, addSound, replaceShot, replaceSound, type NewVisual, type VideoEditChange } from './video-edit-ops';
+import { leaveOpen, placeAfter, placeIndex, type RowPlace } from './video-edit-row-place';
 import { readMediaFacts } from './video-edit-sources';
 import { selectionOf } from './video-edit-studio';
 import { editPlanOf, type EditRoom } from './use-video-edit';
 
 export type BringFor =
-  /** Into the row, before the shot that is `index`th now. */
-  | { for: 'row'; index: number }
+  | { for: 'row'; place: RowPlace }
   | { for: 'replace'; shotId: string }
   /** On top of the film, or under it as sound, at this moment. A sound may take the place of one that is there. */
   | { for: 'over'; time: number }
@@ -79,7 +79,7 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     return item !== undefined;
   }
   const { time } = player.getState();
-  let first: string | undefined;
+  let made: readonly string[] = [];
   const placed = studio.change((doc) => {
     const visuals = items.filter(isVisual);
     const sounds = where.for === 'sound' ? items.filter(({ seconds }) => seconds > 0) : items.filter((item) => !isVisual(item));
@@ -95,7 +95,7 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     if (where.for === 'row' && visuals.length > 0) {
       // The first clip gives the film its shape. A plain colour has none to give.
       const shaped = visuals.find(({ source }) => source.kind !== 'card');
-      then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), where.index));
+      then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), placeIndex(now.shots, where.place)));
     }
     const at = where.for === 'sound' || where.for === 'over' ? where.time : time;
     const old = where.for === 'sound' ? doc.sounds.find(({ id }) => id === where.insteadOf) : undefined;
@@ -104,14 +104,19 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
       const role = old && source.kind !== 'stock' ? old.role : seconds >= MUSIC_FROM_S ? 'music' : 'effect';
       then((now) => (old ? replaceSound(now, old.id, { role, source, name, seconds }) : addSound(now, at, { role, source, name, seconds })));
     }
-    first = change.ok ? change.made[0] : undefined;
+    made = change.ok ? change.made : [];
     return change;
   });
+  const [first] = made;
   // The first of what came in is what is looked at next.
   if (placed && first) {
     studio.select(selectionOf(first));
     const shot = editPlanOf(studio.getState().doc).shots.find((candidate) => candidate.shot.id === first);
     if (shot) player.seek(shot.start);
+    // The next go after all of what came in together, not after the first of it.
+    const { shots } = studio.getState().doc;
+    const last = shots.filter(({ id }) => made.includes(id)).pop();
+    if (where.for === 'row' && last) leaveOpen(studio, placeAfter(shots, last.id));
   }
   return placed;
 }

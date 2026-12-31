@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { ArrowRightToLine, Captions, Image as ImageIcon, Layers, Music, Plus, Rewind, Scissors, Snowflake, Type, VolumeX } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
+import { nextPlace, type RowPlace } from '@/lib/video-edit-row-place';
 import type { VideoEditLayer, VideoEditSound, VideoEditText } from '@/lib/video-edit-doc';
 import { handLed } from '@/lib/video-edit-keys';
 import { rulerMarks, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
@@ -292,7 +293,7 @@ function SourcedName({ item, name }: { item: VideoEditLayer | VideoEditSound; na
 type Hung = PlacedItem<VideoEditText> | PlacedItem<VideoEditLayer> | PlacedItem<VideoEditSound>;
 
 export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: {
-  onAdd: (index: number) => void;
+  onAdd: (place: RowPlace) => void;
   onAddOver: () => void;
   onAddSound: () => void;
   /** The tile that films what comes after the last shot, where that is offered. */
@@ -553,7 +554,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
   return (
     <section style={ROW_AREA_STYLE} aria-label={words.label} data-edit-row>
       <div style={ROW_TOOLS_STYLE}>
-        <Button variant="ghost" className={ROW_TOOL} icon={tight ? undefined : Plus} iconPosition="start" onClick={() => onAdd(plan.shots.length)}>{words.addClips}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={tight ? undefined : Plus} iconPosition="start" onClick={() => onAdd(nextPlace(studio))}>{words.addClips}</Button>
         <Button variant="ghost" className={ROW_TOOL} icon={tight ? undefined : Type} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_TITLE, VIDEO_EDIT_WORDS.text.first)}>{words.words}</Button>
         <Button variant="ghost" className={ROW_TOOL} icon={tight ? undefined : Captions} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_CAPTION, VIDEO_EDIT_WORDS.text.caption)}>{words.caption}</Button>
         <Button variant="ghost" className={ROW_TOOL} icon={tight ? undefined : Music} iconPosition="start" onClick={onAddSound}>{words.sound}</Button>
@@ -681,7 +682,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                   type="button"
                   className="ui-focus-ring"
                   style={{ ...ROW_END_TILE_STYLE, left: ROW_PAD + row.width + 8 + (continueTile ? 124 : 0) }}
-                  onClick={() => onAdd(plan.shots.length)}
+                  onClick={() => onAdd('end')}
                   data-edit-add
                 >
                   <Plus className="h-4 w-4" aria-hidden />

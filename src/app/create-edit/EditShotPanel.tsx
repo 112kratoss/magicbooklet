@@ -13,8 +13,9 @@ import { airInk, airIsLines } from '@/lib/video-edit-air';
 import { VIDEO_EDIT_LOOKS, lookIsPlain } from '@/lib/video-edit-frame';
 import { placeAt, splitAtMoments } from '@/lib/video-edit-moments';
 import {
-  chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, removeShots, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
+  chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
 } from '@/lib/video-edit-ops';
+import { takeOutShot } from '@/lib/video-edit-row-place';
 import { asSeen } from '@/lib/video-edit-sources';
 import { stillTrims } from '@/lib/video-edit-still';
 import { framePlaceAt, type PlacedShot } from '@/lib/video-edit-time';
@@ -171,7 +172,7 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
           variant="secondary"
           icon={Trash2}
           iconPosition="start"
-          onClick={() => void studio.change((doc) => removeShots(doc, [shot.id]), { select: next ? { kind: 'shot', id: next.shot.id } : null })}
+          onClick={() => void takeOutShot(studio, shot.id)}
         >
           {words.shot.remove}
         </Button>

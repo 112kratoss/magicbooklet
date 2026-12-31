@@ -14,6 +14,7 @@ import {
   duplicateItem, joinForAll, joinShortensFilm, moveHung, removeItems, setJoin, setLayer, setSound, setText, splitSoundAt, textStyleForAll, trimItem, turnSound,
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
+import type { RowPlace } from '@/lib/video-edit-row-place';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditStudio } from '@/lib/use-video-edit';
@@ -32,9 +33,9 @@ const L = VIDEO_EDIT_LIMITS;
 
 /* --------------------------------------------- between two shots --------------------------------------------- */
 
-function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: PlacedShot; onAdd: (index: number) => void }) {
+function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: PlacedShot; onAdd: (place: RowPlace) => void }) {
   const { studio, player } = useEditRoom();
-  const { shot, index } = placed;
+  const { shot } = placed;
   const { join } = shot;
   const show = () => {
     // Played from just before it to just after, so the choice is seen at once.
@@ -64,7 +65,7 @@ function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: Plac
         ) : null}
         <Button variant="secondary" onClick={() => void studio.change((doc) => joinForAll(doc, join), { select: { kind: 'join', id: shot.id } })}>{words.join.everywhere}</Button>
       </EditSection>
-      <Button variant="secondary" icon={Plus} iconPosition="start" onClick={() => onAdd(index)}>{words.join.addHere}</Button>
+      <Button variant="secondary" icon={Plus} iconPosition="start" onClick={() => onAdd({ after: before.shot.id, index: before.index })}>{words.join.addHere}</Button>
     </div>
   );
 }
@@ -278,7 +279,7 @@ function SoundPanel({ placed, onReplace }: { placed: PlacedItem<VideoEditSound>;
 }
 
 /** Everything about what is chosen, or about the film while nothing is. */
-export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd: (index: number) => void; onReplace: (shotId: string) => void; onReplaceSound: (soundId: string) => void }) {
+export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd: (place: RowPlace) => void; onReplace: (shotId: string) => void; onReplaceSound: (soundId: string) => void }) {
   const plan = useEditPlan();
   const selection = useEditStudio((state) => state.selection);
   const id = selection?.id;

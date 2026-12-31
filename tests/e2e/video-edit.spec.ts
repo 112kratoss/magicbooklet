@@ -911,6 +911,86 @@ test('keeps an open edit, and what can be undone, while its window is narrow', a
   await expect.poll(() => stored().shots[0]!.muted).toBe(true);
 });
 
+test('adds clips after the shot that is chosen, and says so', async ({ page }) => {
+  await openWith(page, FIRST, SECOND);
+  await shots(page).first().click();
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Add clips' }).first().click();
+  const window = page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clipsAfter(1) });
+  await window.getByRole('tab', { name: 'Pictures' }).click();
+  await window.locator(`[data-edit-pick="${PICTURE}"]`).click(EDITOR_COLD_PAGE);
+  await window.getByRole('button', { name: 'Add', exact: false }).last().click();
+  await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, PICTURE, SECOND]);
+  // The place after the last shot is the end, whatever is chosen.
+  await page.locator('[data-edit-add]').click();
+  const atTheEnd = page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clips, exact: true });
+  await expect(atTheEnd).toBeVisible();
+  await atTheEnd.getByRole('button', { name: VIDEO_EDIT_WORDS.picker.close, exact: true }).click();
+  // A shot that is taken out leaves its place to the next one, though the shot after it is chosen.
+  await shots(page).nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(shots(page)).toHaveCount(2);
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Add clips' }).first().click();
+  await expect(page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clipsAfter(1) })).toBeVisible();
+});
+
+test('puts files let go one after another in the order they were let go', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.evaluate(async () => {
+    const picture = async (name: string, size: number) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+      canvas.getContext('2d')!.fillRect(0, 0, size, size);
+      return new File([await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!), 'image/png'))], name, { type: 'image/png' });
+    };
+    // The first two take longer to read than the third, which is let go before they are in.
+    const [one, two, three] = [await picture('one.png', 3000), await picture('two.png', 3000), await picture('three.png', 8)];
+    const letGo = (...files: File[]) => {
+      const dataTransfer = new DataTransfer();
+      for (const file of files) dataTransfer.items.add(file);
+      document.querySelector('[data-edit="open"]')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    };
+    letGo(one, two);
+    letGo(three);
+  });
+  await expect.poll(() => stored().shots.slice(1).map((shot) => (shot.source as { name: string }).name)).toEqual(['one.png', 'two.png', 'three.png']);
+});
+
+for (const width of [1440, 1000]) {
+  test(`fits a window ${width} px wide, with nothing cut off and its notices beside its buttons`, async ({ page }) => {
+    await openWith(page, FIRST);
+    await page.setViewportSize({ width, height: 720 });
+    const inside = (name: string, box: string) => page.getByRole('button', { name, exact: true }).first().evaluate((button, holder) => {
+      const [own, around] = [button.getBoundingClientRect(), button.closest(holder)!.getBoundingClientRect()];
+      return own.width > 0 && own.left >= around.left && own.right <= around.right;
+    }, box);
+    await expect.poll(() => inside(VIDEO_EDIT_WORDS.stage.full, '[data-edit-stage]')).toBe(true);
+    await expect.poll(() => inside(VIDEO_EDIT_WORDS.bar.export, '[data-edit-bar]')).toBe(true);
+    // At its very start a shot cannot be split, which is said.
+    await page.locator('[data-edit-row]').getByRole('button', { name: 'Split', exact: true }).click();
+    const notice = page.locator('.ui-toast');
+    await expect(notice).toBeVisible();
+    // Where it has come to rest, it lies over no button but its own.
+    const covered = () => notice.evaluate(async (toast) => {
+      await Promise.all(toast.getAnimations().map((animation) => animation.finished));
+      const over = toast.getBoundingClientRect();
+      return [...document.querySelectorAll('button, a, select, input')].filter((control) => {
+        const box = control.getBoundingClientRect();
+        return !toast.contains(control) && box.width > 0 && box.left < over.right && box.right > over.left && box.top < over.bottom && box.bottom > over.top;
+      }).map((control) => control.getAttribute('aria-label') ?? control.textContent);
+    });
+    expect(await covered()).toEqual([]);
+    const [film, own] = [(await page.locator('[data-edit-stage]').boundingBox())!, (await notice.boundingBox())!];
+    expect(own.x).toBeGreaterThanOrEqual(film.x);
+    expect(own.x + own.width).toBeLessThanOrEqual(film.x + film.width);
+    // With the side menu put away the film is further left, and so is what is said over it.
+    const middleOff = () => page.evaluate(() => {
+      const middle = (selector: string) => { const box = document.querySelector(selector)!.getBoundingClientRect(); return box.left + box.width / 2; };
+      return Math.abs(middle('.ui-toast-viewport') - middle('[data-edit-stage]'));
+    });
+    await page.evaluate(() => { document.documentElement.dataset.sidebar = 'hidden'; });
+    await expect.poll(middleOff).toBeLessThan(12);
+  });
+}
+
 test('on a phone lists the edits and asks for a larger screen to make one', async ({ page }) => {
   await openWith(page, FIRST);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -919,6 +999,11 @@ test('on a phone lists the edits and asks for a larger screen to make one', asyn
   await expect(page.locator('[data-edit-listed]')).toHaveCount(1);
   await expect(page.getByText('The editor needs a larger screen')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New edit' })).toBeHidden();
+  // From the width the editor stands whole at, one can be made.
+  await page.setViewportSize({ width: 1000, height: 720 });
+  await expect(page.getByRole('button', { name: 'New edit' })).toBeVisible();
+  await expect(page.getByText('The editor needs a larger screen')).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
