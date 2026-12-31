@@ -838,7 +838,7 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       muted: patch.muted ?? layer.muted,
       x: within(patch.x, -0.5, 1.5, layer.x),
       y: within(patch.y, -0.5, 1.5, layer.y),
-      width: within(patch.width, 0.02, 2, layer.width),
+      width: within(patch.width, L.layerWidthMin, L.layerWidthMax, layer.width),
       turn: within(patch.turn, -180, 180, layer.turn),
       opacity: within(patch.opacity, 0, 1, layer.opacity),
       round: within(patch.round, 0, 1, layer.round),
@@ -848,6 +848,12 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       blend: setting(patch.blend, layer.blend),
     })),
   }, id);
+}
+
+/** Shows another part of a clip on top. It comes when it came, and goes when that part has been seen. */
+export function trimLayer(doc: VideoEditDoc, id: string, edge: { in?: number; out?: number }): VideoEditChange {
+  const layer = doc.layers.find((candidate) => candidate.id === id);
+  return layer ? yes({ ...doc, layers: swap(doc.layers, { ...layer, ...partWithin(layer, edge, L.shortestS) }) }, id) : no('gone');
 }
 
 /** Moves words, or something on top, to a moment of the film: it then hangs from the shot that is there. */

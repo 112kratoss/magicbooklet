@@ -25,6 +25,9 @@ export const VIDEO_EDIT_LIMITS = {
   texts: 300,
   sounds: 300,
   takes: 20,
+  /** How wide a thing on top may be, in widths of the film: a very wide clip that covers a tall film is over four, and more with its sides cut. */
+  layerWidthMin: 0.02,
+  layerWidthMax: 6,
   /** Places along one thing that moves. */
   points: 60,
   /** Volumes along one sound: a clip in which a hundred lines were made louder holds this many. */
@@ -608,7 +611,7 @@ const DOC = shape({
     muted: flag,
     x: number(-0.5, 1.5),
     y: number(-0.5, 1.5),
-    width: number(0.02, 2),
+    width: number(L.layerWidthMin, L.layerWidthMax),
     turn: number(-180, 180),
     opacity: number(0, 1),
     round: number(0, 1),
@@ -616,7 +619,7 @@ const DOC = shape({
     fadeOut: maybe(number(0, L.fadeMaxS)),
     crop: maybe(shape({ left: number(0, 0.95), top: number(0, 0.95), right: number(0, 0.95), bottom: number(0, 0.95) })),
     blend: maybe(oneOf(VIDEO_EDIT_BLENDS)),
-    places: maybe(list(shape({ at: moment, x: number(-0.5, 1.5), y: number(-0.5, 1.5), width: number(0.02, 2), turn: number(-180, 180), opacity: number(0, 1) }), L.points)),
+    places: maybe(list(shape({ at: moment, x: number(-0.5, 1.5), y: number(-0.5, 1.5), width: number(L.layerWidthMin, L.layerWidthMax), turn: number(-180, 180), opacity: number(0, 1) }), L.points)),
   }), L.layers),
   texts: list(shape({
     ...onAShot,

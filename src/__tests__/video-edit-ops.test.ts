@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, sourceKey, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, sourceKey, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
 import {
   addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, drawnForAll, dropTake, duplicateItem, duplicateShot, fitForAll, holdAt, joinForAll, lookForAll, moveHung, moveShot,
   reachSound, refilmShot, removeItems, removeShots, renameEdit, replaceShot, runSoundUnder, setAspect, setFinish, setJoin, setLayer, setRate, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, stopsUnder, textStyleForAll,
-  trimItem, trimShot, turnShot, turnSound,
+  trimItem, trimLayer, trimShot, turnShot, turnSound,
   type VideoEditChange,
 } from '@/lib/video-edit-ops';
 import { addCaptions, cutOnBeats, dropLevel, dropPlace, levelPart, moveLevel, placeAt, putLevel, putPlace, raiseLines, setBeats, splitAtMoments, tapBeat } from '@/lib/video-edit-moments';
-import { lookAt } from '@/lib/video-edit-frame';
+import { fillFrame, lookAt, placeLayer, placeSeen } from '@/lib/video-edit-frame';
 import { framePlaceAt, layerPlaceAt, planVideoEdit, shotAt, shotVolumeAt, soundTime, sourceTime } from '@/lib/video-edit-time';
 
 import { clip, creationId, editOf, made, picture } from './video-edit-test-support';
@@ -734,6 +734,41 @@ describe('words, things on top and sounds', () => {
     const still = made(addLayer(editOf(10), 2, picture(9)));
     expect(made(trimItem(still, still.layers[0].id, { end: 9 })).layers[0].out).toBe(7);
     expect(made(setLayer(doc, id, { opacity: 4, width: 0 })).layers[0]).toMatchObject({ opacity: 1, width: 0.02 });
+  });
+
+  it('shows a part from the middle of a clip on top, from the moment it came', () => {
+    let doc = made(addLayer(editOf(10), 2, clip(9, 6)));
+    const { id } = doc.layers[0];
+    doc = made(trimLayer(doc, id, { in: 3 }));
+    doc = made(trimLayer(doc, id, { out: 5 }));
+    expect(doc.layers[0]).toMatchObject({ at: 2, in: 3, out: 5 });
+    expect(planVideoEdit(doc).layers[0]).toMatchObject({ start: 2, end: 4 });
+    // Inside its own length, and never less than a picture of it.
+    expect(made(trimLayer(doc, id, { out: 90 })).layers[0].out).toBe(6);
+    expect(made(trimLayer(doc, id, { in: -4 })).layers[0].in).toBe(0);
+    expect(made(trimLayer(doc, id, { in: 90 })).layers[0]).toMatchObject({ in: expect.closeTo(4.97), out: 5 });
+    expect(trimLayer(doc, 'gone', { in: 1 })).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('covers a film of any shape with a clip of any shape, and is stored so', () => {
+    const sizes = [[1920, 1080], [1080, 1920], [1080, 1080], [2560, 1080], [854, 480]];
+    const crops = [undefined, { left: 0, top: 0.125, right: 0, bottom: 0.125 }, { left: 0.4, top: 0, right: 0, bottom: 0.2 }];
+    for (const [name, shape] of Object.entries(VIDEO_EDIT_ASPECTS)) for (const [width, height] of sizes) for (const crop of crops) {
+      let doc = made(addLayer(editOf(10), 2, clip(9, 6)));
+      const { id } = doc.layers[0];
+      if (crop) doc = made(setLayer(doc, id, { crop }));
+      doc = made(placeAt(doc, id, 3, { layer: { ...fillFrame({ width, height }, crop, shape), round: 0 } }));
+      const stage = { width: shape * 720, height: 720 };
+      const seen = placeSeen(placeLayer(doc.layers[0], { width, height }, stage), { width, height }, doc.layers[0].crop);
+      const said = `${width}x${height} on ${name}, cut ${JSON.stringify(crop)}`;
+      expect(seen.x - seen.width / 2, said).toBeLessThan(0.01);
+      expect(seen.x + seen.width / 2, said).toBeGreaterThan(stage.width - 0.01);
+      expect(seen.y - seen.height / 2, said).toBeLessThan(0.01);
+      expect(seen.y + seen.height / 2, said).toBeGreaterThan(stage.height - 0.01);
+      // No larger than it must be: it ends at the film's edge one way.
+      expect(Math.min(seen.width / stage.width, seen.height / stage.height), said).toBeLessThan(1.003);
+      expect(validateVideoEditDoc(doc), said).toEqual([]);
+    }
   });
 
   it('stops music with the film, splits it, and trims it', () => {

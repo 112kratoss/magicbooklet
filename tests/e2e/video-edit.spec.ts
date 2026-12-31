@@ -796,6 +796,49 @@ test('leaves one part of a shot its own colour, and shows a picture beside the f
   await expect(beside).toHaveCount(0);
 });
 
+test('covers a part of a shot with a part of another clip, the sound of the shot under it', async ({ page }, info) => {
+  await openWith(page, FIRST);
+  const corners = async () => [await seenStill(page, 0.01, 0.02), await seenStill(page, 0.99, 0.98)];
+  await page.keyboard.press('Home');
+  const [plain] = [await corners()];
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Over the film', exact: true }).click();
+  const dialog = page.locator('[data-edit-dialog="picker"]');
+  await dialog.locator('[data-edit-pick]').filter({ hasText: 'Street' }).click();
+  await dialog.getByRole('button', { name: 'Add 1' }).click();
+  await expect.poll(() => stored().layers.length).toBe(1);
+
+  // Two seconds from the middle of it, from the moment it came.
+  const panel = page.locator('[data-edit-panel="layer"]');
+  const type = async (name: string, value: string) => {
+    await panel.getByRole('textbox', { name, exact: true }).fill(value);
+    await panel.getByRole('textbox', { name, exact: true }).press('Enter');
+  };
+  await type('Start', '6');
+  await type('End', '8');
+  await expect.poll(() => stored().layers.map(({ at, in: from, out }) => ({ at, from, out }))).toEqual([{ at: 0, from: 6, out: 8 }]);
+  await expect(panel.getByRole('textbox', { name: 'Stays for' })).toHaveValue('2');
+
+  // Small and in a corner as it comes: the film is seen round it. Then it covers the film to its edges.
+  expect(await corners()).toEqual(plain);
+  await panel.getByRole('button', { name: 'Fill the frame' }).click();
+  await expect.poll(() => stored().layers.map(({ x, y, width, round }) => [x, y, width, round])).toEqual([[0.5, 0.5, 1, 0]]);
+  const covered = await corners();
+  expect(covered[0]).not.toEqual(plain[0]);
+  expect(covered[1]).not.toEqual(plain[1]);
+  await info.attach('covered', { body: await page.screenshot(), contentType: 'image/png' });
+
+  // It is the clip's seventh second that is seen, and not its first.
+  await type('Start', '0');
+  await expect.poll(async () => (await corners()).join()).not.toBe(covered.join());
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await corners()).join()).toBe(covered.join());
+
+  // Past its end the shot is seen again, and it was never cut.
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await corners())[0]!.map((colour, at) => Math.abs(colour - plain[0]![at]!) < 40).every(Boolean)).toBe(true);
+  await expect(shots(page)).toHaveCount(1);
+});
+
 test('keeps a version by name, opens it again, and takes that back', async ({ page }) => {
   await openWith(page, FIRST, PICTURE);
   const open = page.getByRole('button', { name: 'Earlier versions' });

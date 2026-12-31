@@ -1,23 +1,24 @@
 'use client';
 
 import { useState } from 'react';
-import { Copy, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Maximize, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import {
-  VIDEO_EDIT_ALIGNS, VIDEO_EDIT_ARRIVALS, VIDEO_EDIT_BACKS, VIDEO_EDIT_BLENDS, VIDEO_EDIT_FACES, VIDEO_EDIT_JOINS, VIDEO_EDIT_JOIN_LONG, VIDEO_EDIT_LIMITS, VIDEO_EDIT_NO_CROP, VIDEO_EDIT_SOUND_ROLES,
+  VIDEO_EDIT_ALIGNS, VIDEO_EDIT_ARRIVALS, VIDEO_EDIT_ASPECTS, VIDEO_EDIT_BACKS, VIDEO_EDIT_BLENDS, VIDEO_EDIT_FACES, VIDEO_EDIT_JOINS, VIDEO_EDIT_JOIN_LONG, VIDEO_EDIT_LIMITS, VIDEO_EDIT_NO_CROP, VIDEO_EDIT_SOUND_ROLES,
   type VideoEditBlend, type VideoEditCrop, type VideoEditJoinKind, type VideoEditLayer, type VideoEditSound, type VideoEditSoundRole, type VideoEditText,
 } from '@/lib/video-edit-doc';
+import { fillFrame } from '@/lib/video-edit-frame';
 import { cutOnBeats, dropPlace, placeAt, setBeats, tapBeat } from '@/lib/video-edit-moments';
 import {
-  duplicateItem, joinForAll, joinShortensFilm, moveHung, removeItems, setJoin, setLayer, setSound, setText, splitSoundAt, textStyleForAll, trimItem, turnSound,
+  duplicateItem, joinForAll, joinShortensFilm, moveHung, removeItems, setJoin, setLayer, setSound, setText, splitSoundAt, textStyleForAll, trimItem, trimLayer, turnSound,
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
 import type { RowPlace } from '@/lib/video-edit-row-place';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditStudio } from '@/lib/use-video-edit';
+import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
 import { filmFormOf, filmPlace, FilmForm, Unanswered, useFilmDesk } from './EditFilm';
@@ -168,6 +169,10 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
   const { item, start } = placed;
   const time = useTimeIn(placed, item.places !== undefined);
   const stands = layerPlaceAt(placed, time);
+  const source = useEditSource(item.source);
+  const { aspect } = useEditDoc();
+  // Known once its file is here: how large it is to cover the film.
+  const filling = source.state === 'ready' ? fillFrame(source, item.crop, VIDEO_EDIT_ASPECTS[aspect]) : null;
   const set = (patch: LayerPatch, gesture?: string) => void studio.change((doc) => setLayer(doc, item.id, patch), gesture ? { gesture: `${gesture}-${item.id}` } : {});
   const place = (patch: LayerPatch, gesture: string) => void studio.change((doc) => placeAt(doc, item.id, player.getState().time, { layer: patch }), { gesture: `${gesture}-${item.id}` });
   const done = () => studio.settle();
@@ -175,7 +180,17 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
     <div style={EDIT_STACK_STYLE} data-edit-panel="layer">
       <PanelTitle title={words.layer.title} about={words.seconds(item.out - item.in)} />
       <EditSourceNote source={item.source} said={words.stage.states} style={FILM_CARD_STYLE} seen />
-      <EditSlider label={words.layer.width} value={stands.width} min={0.05} max={1.5} step={0.01} show={percent} onChange={(width) => place({ width }, 'width')} onDone={done} />
+      {item.media === 'clip' ? (
+        <div style={EDIT_TIGHT_STACK_STYLE}>
+          <Text as="h3" variant="label">{words.shot.trim}</Text>
+          <div style={EDIT_PAIR_STYLE}>
+            <EditSeconds label={words.shot.start} value={item.in} onCommit={(value) => void studio.change((doc) => trimLayer(doc, item.id, { in: value }))} />
+            <EditSeconds label={words.shot.end} value={item.out} onCommit={(value) => void studio.change((doc) => trimLayer(doc, item.id, { out: value }))} />
+          </div>
+        </div>
+      ) : null}
+      <Button variant="secondary" icon={Maximize} iconPosition="start" disabled={!filling} onClick={() => { if (filling) place({ ...filling, round: 0 }, 'fill'); done(); }}>{words.layer.fill}</Button>
+      <EditSlider label={words.layer.width} value={stands.width} min={0.05} max={Math.max(1.5, filling?.width ?? 0)} step={0.01} show={percent} onChange={(width) => place({ width }, 'width')} onDone={done} />
       <EditSlider label={words.layer.across} value={stands.x} min={0} max={1} step={0.005} show={percent} onChange={(x) => place({ x }, 'x')} onDone={done} />
       <EditSlider label={words.layer.down} value={stands.y} min={0} max={1} step={0.005} show={percent} onChange={(y) => place({ y }, 'y')} onDone={done} />
       <EditSlider label={words.layer.turn} value={stands.turn} min={-180} max={180} step={1} show={(value) => `${Math.round(value)}°`} onChange={(turn) => place({ turn }, 'turn')} onDone={done} />

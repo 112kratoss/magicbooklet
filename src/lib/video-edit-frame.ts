@@ -72,6 +72,19 @@ export function placeLayer(layer: Pick<VideoEditLayer, 'x' | 'y' | 'width' | 'tu
   };
 }
 
+/** Where a thing on top stands to cover a film of this shape (its width over its height): what is left of it in the middle, and as large as it must be. */
+export function fillFrame(natural: Size, crop: VideoEditCrop | undefined, shape: number): Pick<VideoEditLayer, 'x' | 'y' | 'width' | 'turn'> {
+  const seen = cropped(crop, natural);
+  // Its middle is kept to a thousandth of the film, so one that is not the film's own is made larger by what that may leave out.
+  const scale = Math.max(shape / seen.width, 1 / seen.height) * (crop ? 1.0015 : 1);
+  return {
+    x: 0.5 + ((natural.width / 2 - seen.x - seen.width / 2) * scale) / shape,
+    y: 0.5 + (natural.height / 2 - seen.y - seen.height / 2) * scale,
+    width: Math.ceil(((natural.width * scale) / shape) * 1000 - 1e-6) / 1000,
+    turn: 0,
+  };
+}
+
 /** What is left of a picture whose sides are cut: the part of it that is read, and how that part lies in the whole. */
 export function cropped(crop: VideoEditCrop | undefined, natural: Size): Size & { x: number; y: number } {
   if (!crop) return { x: 0, y: 0, ...natural };
