@@ -708,10 +708,14 @@ button:disabled,
     display: none;
   }
 
-  :root:has([data-edit='open']):not(:has([data-edit-dialog])) .ui-toast-viewport {
+  :root:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
     top: calc(var(--app-shell-topbar-height) + 5rem);
     left: calc((100% - 340px + 13.5rem) / 2);
     width: min(calc(100% - 340px - 17.25rem), 28rem);
+  }
+
+  :root[data-sidebar='hidden']:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
+    left: calc((100% - 340px) / 2);
   }
 }
 

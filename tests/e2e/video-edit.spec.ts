@@ -858,7 +858,36 @@ test('adds clips after the shot that is chosen, and says so', async ({ page }) =
   await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, PICTURE, SECOND]);
   // The place after the last shot is the end, whatever is chosen.
   await page.locator('[data-edit-add]').click();
-  await expect(page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clips, exact: true })).toBeVisible();
+  const atTheEnd = page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clips, exact: true });
+  await expect(atTheEnd).toBeVisible();
+  await atTheEnd.getByRole('button', { name: VIDEO_EDIT_WORDS.picker.close, exact: true }).click();
+  // A shot that is taken out leaves its place to the next one, though the shot after it is chosen.
+  await shots(page).nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(shots(page)).toHaveCount(2);
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Add clips' }).first().click();
+  await expect(page.getByRole('dialog', { name: VIDEO_EDIT_WORDS.picker.clipsAfter(1) })).toBeVisible();
+});
+
+test('puts files let go one after another in the order they were let go', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.evaluate(async () => {
+    const picture = async (name: string, size: number) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+      canvas.getContext('2d')!.fillRect(0, 0, size, size);
+      return new File([await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!), 'image/png'))], name, { type: 'image/png' });
+    };
+    // The first two take longer to read than the third, which is let go before they are in.
+    const [one, two, three] = [await picture('one.png', 3000), await picture('two.png', 3000), await picture('three.png', 8)];
+    const letGo = (...files: File[]) => {
+      const dataTransfer = new DataTransfer();
+      for (const file of files) dataTransfer.items.add(file);
+      document.querySelector('[data-edit="open"]')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    };
+    letGo(one, two);
+    letGo(three);
+  });
+  await expect.poll(() => stored().shots.slice(1).map((shot) => (shot.source as { name: string }).name)).toEqual(['one.png', 'two.png', 'three.png']);
 });
 
 for (const width of [1440, 1000]) {
@@ -888,6 +917,13 @@ for (const width of [1440, 1000]) {
     const [film, own] = [(await page.locator('[data-edit-stage]').boundingBox())!, (await notice.boundingBox())!];
     expect(own.x).toBeGreaterThanOrEqual(film.x);
     expect(own.x + own.width).toBeLessThanOrEqual(film.x + film.width);
+    // With the side menu put away the film is further left, and so is what is said over it.
+    const middleOff = () => page.evaluate(() => {
+      const middle = (selector: string) => { const box = document.querySelector(selector)!.getBoundingClientRect(); return box.left + box.width / 2; };
+      return Math.abs(middle('.ui-toast-viewport') - middle('[data-edit-stage]'));
+    });
+    await page.evaluate(() => { document.documentElement.dataset.sidebar = 'hidden'; });
+    await expect.poll(middleOff).toBeLessThan(12);
   });
 }
 

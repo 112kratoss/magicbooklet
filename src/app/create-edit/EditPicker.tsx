@@ -9,6 +9,7 @@ import { bringCreation, bringFile, placeBrought, type BringFailure, type BringFo
 import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_STOCK, cardSource, stockSource, type VideoEditSound, type VideoEditStock } from '@/lib/video-edit-doc';
 import type { EditCreation, EditCreationKind } from '@/lib/video-edit-library';
 import { EDIT_VOICES } from '@/lib/video-edit-made-sounds';
+import { placeIndex } from '@/lib/video-edit-row-place';
 import type { SoundDraft, SoundPlace } from '@/lib/video-edit-sound-run';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditListed, useEditMaking, useEditRoom, type EditRoom } from '@/lib/use-video-edit';
@@ -135,7 +136,9 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
     if (placeBrought(room, where, [item])) onClose();
   };
   const soundTitle = old?.role === 'voice' ? VIDEO_EDIT_WORDS.sound.sayAgain : old ? words.replaceSound : words.sounds;
-  const title = where.for === 'row' ? (where.index > 0 && where.index < shots.length ? words.clipsAfter(where.index) : words.clips) : where.for === 'over' ? words.over : where.for === 'sound' ? soundTitle : where.for === 'compare' ? words.compare : words.replace;
+  const index = where.for === 'row' ? placeIndex(shots, where.place) : 0;
+  const rowTitle = index === shots.length ? words.clips : index === 0 ? words.clipsFirst : words.clipsAfter(index);
+  const title = where.for === 'row' ? rowTitle : where.for === 'over' ? words.over : where.for === 'sound' ? soundTitle : where.for === 'compare' ? words.compare : words.replace;
   return (
     <EditDialog
       name="picker"

@@ -7,13 +7,13 @@ import { editFileType, type EditFiles } from './video-edit-files';
 import { nearestAspect } from './video-edit-frame';
 import type { EditCreation } from './video-edit-library';
 import { addLayer, addShots, addSound, replaceShot, replaceSound, type NewVisual, type VideoEditChange } from './video-edit-ops';
+import { leaveOpen, placeAfter, placeIndex, type RowPlace } from './video-edit-row-place';
 import { readMediaFacts } from './video-edit-sources';
 import { selectionOf } from './video-edit-studio';
 import { editPlanOf, type EditRoom } from './use-video-edit';
 
 export type BringFor =
-  /** Into the row, before the shot that is `index`th now. */
-  | { for: 'row'; index: number }
+  | { for: 'row'; place: RowPlace }
   | { for: 'replace'; shotId: string }
   /** On top of the film, or under it as sound, at this moment. A sound may take the place of one that is there. */
   | { for: 'over'; time: number }
@@ -70,25 +70,6 @@ const visualOf = ({ media, source, seconds }: Brought & { media: VideoEditMedia 
 /** Anything this long is taken for music until somebody says otherwise. */
 const MUSIC_FROM_S = 15;
 
-/** The shots that came in together last, in each open edit. */
-const cameInLast = new WeakMap<EditRoom['studio'], readonly string[]>();
-
-/**
- * Where clips go that are brought with no place named: after the shot that is chosen, and at the end while
- * none is. What came in together stays together: its first shot is chosen as it comes in, and what is
- * brought next goes after all of it, so a film put together a few clips at a time is in the order they came.
- */
-export function nextPlace(studio: EditRoom['studio']): number {
-  const { doc: { shots }, selection } = studio.getState();
-  const at = shots.findIndex(({ id }) => id === selection?.id);
-  if (at < 0) return shots.length;
-  if (selection?.kind === 'join') return at;
-  const together = cameInLast.get(studio) ?? [];
-  if (shots[at].id !== together[0]) return at + 1;
-  const after = shots.findIndex(({ id }, index) => index > at && !together.includes(id));
-  return after < 0 ? shots.length : after;
-}
-
 /** Puts what was brought where it was asked for. False where the edit had no room or no place for it. */
 export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'player'>, where: BringFor, items: readonly Brought[]): boolean {
   if (items.length === 0) return false;
@@ -114,7 +95,7 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     if (where.for === 'row' && visuals.length > 0) {
       // The first clip gives the film its shape. A plain colour has none to give.
       const shaped = visuals.find(({ source }) => source.kind !== 'card');
-      then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), where.index));
+      then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), placeIndex(now.shots, where.place)));
     }
     const at = where.for === 'sound' || where.for === 'over' ? where.time : time;
     const old = where.for === 'sound' ? doc.sounds.find(({ id }) => id === where.insteadOf) : undefined;
@@ -127,12 +108,15 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     return change;
   });
   const [first] = made;
-  if (placed && where.for === 'row') cameInLast.set(studio, made);
   // The first of what came in is what is looked at next.
   if (placed && first) {
     studio.select(selectionOf(first));
     const shot = editPlanOf(studio.getState().doc).shots.find((candidate) => candidate.shot.id === first);
     if (shot) player.seek(shot.start);
+    // The next go after all of what came in together, not after the first of it.
+    const { shots } = studio.getState().doc;
+    const last = shots.filter(({ id }) => made.includes(id)).pop();
+    if (where.for === 'row' && last) leaveOpen(studio, placeAfter(shots, last.id));
   }
   return placed;
 }

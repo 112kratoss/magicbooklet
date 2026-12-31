@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
 import { FilePlus2, MonitorSmartphone, Sparkles, TriangleAlert } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -11,13 +11,14 @@ import { createLayoutSessionFetch, type LayoutSession } from '@/lib/layout-sessi
 import { useLeaveGuard } from '@/lib/use-leave-guard';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { createEditApi } from '@/lib/video-edit-api';
-import { nextPlace, type BringFor } from '@/lib/video-edit-bring';
+import type { BringFor } from '@/lib/video-edit-bring';
 import type { VideoEditShot } from '@/lib/video-edit-doc';
 import { editCommandFor, handLed, keyIsTheFields, watchHand, type EditCommand } from '@/lib/video-edit-keys';
 import { tapBeat } from '@/lib/video-edit-moments';
-import { addText, duplicateItem, duplicateShot, holdAt, removeItems, removeShots, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
+import { addText, duplicateItem, duplicateShot, holdAt, removeItems, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
 import { editLeaves, editsAreStored } from '@/lib/video-edit-leaving';
 import { openEditRoom, type OpenRoom } from '@/lib/video-edit-room';
+import { nextPlace, takeOutShot, type RowPlace } from '@/lib/video-edit-row-place';
 import { editIsHeldBack } from '@/lib/video-edit-saves';
 import { asSeen } from '@/lib/video-edit-sources';
 import { filmPicture } from '@/lib/video-edit-time';
@@ -225,6 +226,7 @@ function EditScreen({ room, userId, shown }: { room: OpenRoom; userId: string; s
   const leave = useEditLeaving(room, hasFilm);
   const [dropping, setDropping] = useState(false);
   const [reference, setReference] = useState<EditCompared | null>(null);
+  const dropped = useRef<Promise<unknown>>(Promise.resolve());
   const save = useEditSaveState();
   const { studio, player } = room;
   const close = useCallback(() => setDialog(null), []);
@@ -245,7 +247,7 @@ function EditScreen({ room, userId, shown }: { room: OpenRoom; userId: string; s
     player.pause();
     setDialog({ is: 'picker', where: where(player.getState().time) });
   }, [player]);
-  const add = useCallback((index: number) => choose(() => ({ for: 'row', index })), [choose]);
+  const add = useCallback((place: RowPlace) => choose(() => ({ for: 'row', place })), [choose]);
   const holdsFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
   return (
     <div
@@ -266,12 +268,15 @@ function EditScreen({ room, userId, shown }: { room: OpenRoom; userId: string; s
         setDropping(false);
         // With a sheet open, what was let go beside it was not meant for the row behind it.
         if (dialog !== null) return;
-        void bringFilesIn(room, { for: 'row', index: nextPlace(studio) }, Array.from(event.dataTransfer.files));
+        const files = Array.from(event.dataTransfer.files);
+        // One drop after another: what was let go first is first in the row, however long it takes to read.
+        const bring = () => bringFilesIn(room, { for: 'row', place: nextPlace(studio) }, files);
+        dropped.current = dropped.current.then(bring, bring);
       }}
     >
       <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }} />
       <EditStage
-        onAdd={() => add(0)}
+        onAdd={() => add('end')}
         onPictures={() => { player.pause(); setDialog({ is: 'pictures' }); }}
         reference={reference}
         onCompare={() => (reference ? setReference(null) : choose(() => ({ for: 'compare', show: setReference })))}
@@ -388,9 +393,7 @@ function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
       // The sound is what is taken out, and the shot stays.
       if (selection.kind === 'own-sound') return void studio.change((now) => setShot(now, selection.id, { muted: true }));
       if (selection.kind !== 'shot') return void studio.change((now) => removeItems(now, [selection.id]), { select: null });
-      const index = doc.shots.findIndex(({ id }) => id === selection.id);
-      const next = doc.shots[index + 1] ?? doc.shots[index - 1];
-      return void studio.change((now) => removeShots(now, [selection.id]), { select: next ? { kind: 'shot', id: next.id } : null });
+      return void takeOutShot(studio, selection.id);
     }
     case 'copy': {
       if (!selection || selection.kind === 'join' || selection.kind === 'own-sound') return;
