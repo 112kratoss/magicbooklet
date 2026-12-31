@@ -61,6 +61,8 @@ export interface StandInCreation {
   file: StandInFile | null;
   /** The picture the library shows for it, null where nothing is at its address; a picture shows itself. */
   poster?: StandInFile | null;
+  /** The pictures it was filmed with, each a name and the creation whose file stands in for it, and its settings. */
+  filmedWith?: { pictures: Array<{ name: string; of: string }>; settings: Json };
 }
 type Json = Record<string, unknown>;
 export interface StoredVersion {
@@ -231,6 +233,16 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     const ids = new URL(request.url()).searchParams.get('ids')?.split(',');
     const rows = server.creations.filter((creation) => !ids || ids.includes(creation.id)).map(rowOf);
     return json(route, 200, { generations: rows, pagination: { nextCursor: null } });
+  });
+  // How a creation was filmed, as Recreate and the editor read it.
+  await page.route(/\/api\/remix-source\?/, (route) => {
+    const creation = server.creations.find(({ id }) => id === new URL(route.request().url()).searchParams.get('id'));
+    if (!creation) return json(route, 404, { error: 'This creation was not found.' });
+    const elements = (creation.filmedWith?.pictures ?? []).map(({ name, of }) => ({ id: `el-${name}`, displayName: name, handle: `@${name}`, url: `${MEDIA_HOST}/${of}.png`, storagePath: `generation_inputs/workflow-user/${name}.png` }));
+    return json(route, 200, {
+      generation: { id: creation.id, title: creation.title, prompt: creation.prompt ?? '', category: 'video', model: creation.model ?? 'kling-4.5-preview' }, result: null,
+      inputs: { video: { referenceMode: elements.length > 0 ? 'elements' : 'frames', startFrame: null, endFrame: null, elements } }, workflowSettings: creation.filmedWith?.settings ?? {}, restoreIssues: [],
+    });
   });
   await page.route(`${MEDIA_HOST}/**`, async (route) => {
     const { pathname } = new URL(route.request().url());

@@ -52,6 +52,8 @@ const FETCHES_THE_ROUTE = 'src/lib/remix-source-client.ts';
 const READS_ONCE_PER_FORM = 'src/lib/use-remix-source-read.ts';
 /** Reads a remix again for the links its answer signs, and puts nothing of it on the form. */
 const RENEWS_LINKS = 'src/lib/use-remix-link-renewal.ts';
+/** Reads how a clip of the open edit was filmed, to film it again: the account's own creation, and no form of a creator's. */
+const READS_FOR_THE_EDITOR = 'src/lib/use-video-edit-kept.ts';
 /** Names the route among those it admits, and fetches nothing. */
 const ADMISSION_POLICY = 'src/lib/route-identity-policy.ts';
 
@@ -113,7 +115,7 @@ describe('who reads /api/remix-source', () => {
   it('finds what it guards: the fetch of the route, the read through it, and both of its readers', () => {
     expect(usesOf('path').map((use) => use.file)).toContain(FETCHES_THE_ROUTE);
     expect(usesOf('fetch').map((use) => use.file)).toContain(READS_ONCE_PER_FORM);
-    expect(new Set(usesOf('read').map((use) => use.file))).toEqual(new Set([READS_ONCE_PER_FORM, RENEWS_LINKS]));
+    expect(new Set(usesOf('read').map((use) => use.file))).toEqual(new Set([READS_ONCE_PER_FORM, RENEWS_LINKS, READS_FOR_THE_EDITOR]));
   });
 
   it('names the route only where it is fetched, and in the admission policy', () => {
@@ -124,8 +126,8 @@ describe('who reads /api/remix-source', () => {
     expect(elsewhere(usesOf('fetch'), FETCHES_THE_ROUTE, READS_ONCE_PER_FORM)).toEqual([]);
   });
 
-  it('reads it only in the form’s one read and the renewal of its links', () => {
-    expect(elsewhere(usesOf('read'), READS_ONCE_PER_FORM, RENEWS_LINKS)).toEqual([]);
+  it('reads it only in the form’s one read, the renewal of its links and the video editor’s', () => {
+    expect(elsewhere(usesOf('read'), READS_ONCE_PER_FORM, RENEWS_LINKS, READS_FOR_THE_EDITOR)).toEqual([]);
   });
 
   it('is read through the hook by each of the three creators', () => {

@@ -10,6 +10,7 @@ import type { GenerationModelDescriptor } from './generation-model-catalog';
 import { lean } from './video-edit-change';
 import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_CUT, forwards, type VideoEditAspect, type VideoEditDoc, type VideoEditShot } from './video-edit-doc';
 import { nearestAspect } from './video-edit-frame';
+import { FILM_BEGINS_ON, FILM_LAST_PICTURE, filmReferenceRoom, filmReferencesSent, type FilmReference, type FilmReferenceRoom } from './video-edit-film-references';
 import { makeShot, type FilmSkip } from './video-edit-ops';
 
 /** `take`: a shot again, from its first picture. `next`: what comes after one, from its last. `gap`: from one shot's last to the next one's first. */
@@ -25,6 +26,8 @@ export interface FilmModel {
   takesEnd: boolean;
   /** It films from words alone as well. */
   needsNoPicture: boolean;
+  /** What it does with pictures to go by. Null where it takes none. */
+  references: FilmReferenceRoom | null;
   descriptor: GenerationModelDescriptor;
 }
 
@@ -60,6 +63,7 @@ export function filmModels(models: readonly GenerationModelDescriptor[], kind: F
       quality: quality?.type === 'choice' && qualities.some(({ value }) => value === quality.defaultValue) ? String(quality.defaultValue) : qualities[0]?.value ?? '',
       takesEnd: Boolean(descriptor.inputs.endFrame),
       needsNoPicture: !(descriptor.inputModes ?? []).some((mode) => mode.slots.some((slot) => slot.role === 'startFrame' && slot.min > 0)),
+      references: filmReferenceRoom(descriptor),
       descriptor,
     }];
   });
@@ -83,6 +87,22 @@ export function takeNote({ in: from, out, long }: Pick<VideoEditShot, 'in' | 'ou
   if (out - takeSeconds > SAME_LENGTH_S) return 'shorter';
   return long - (out - from) > TRIMMED_S && long - takeSeconds <= SAME_LENGTH_S ? 'whole' : null;
 }
+
+/** A choice by its name, however it is spelled: one model's 1080p is another's 1080P. */
+const choiceOf = <T extends { value: unknown }>(choices: readonly T[], value: unknown): T | undefined => (
+  choices.find((choice) => choice.value === value) ?? choices.find((choice) => String(choice.value).toLowerCase() === String(value).toLowerCase())
+);
+
+/** A setting a clip was filmed with, as its model takes it now, or null where it takes that no more. */
+function settingNow(control: Control | undefined, value: string | number | boolean | undefined): string | number | boolean | null {
+  if (!control || value === undefined) return null;
+  if (control.type === 'choice') return choiceOf(control.options, value)?.value ?? null;
+  if (control.type === 'boolean') return typeof value === 'boolean' ? value : null;
+  return control.type === 'integer' && typeof value === 'number' && Number.isInteger(value) && value >= control.min && value <= control.max ? value : null;
+}
+
+/** The quality a clip has, where the model still films it. */
+export const qualityKept = (model: FilmModel, settings: FilmAsk['settings']): string => choiceOf(model.qualities, settings?.resolution ?? settings?.mode)?.value ?? model.quality;
 
 /** The shape a model films in that is nearest to the film's. */
 function shapeOf(descriptor: GenerationModelDescriptor, aspect: VideoEditAspect): string | null {
@@ -108,8 +128,12 @@ export interface FilmAsk {
   seconds: number;
   quality: string;
   aspect: VideoEditAspect;
-  /** False for a take filmed from its words alone. */
+  /** False for a take filmed from its words alone, or from what the clip was filmed with. */
   fromPicture: boolean;
+  /** The pictures the clip was filmed with, where they go along. Never for a gap, which goes from one picture to another. */
+  references?: readonly FilmReference[];
+  /** How the clip was filmed, for a take by the same model: what the form does not ask is as it was. */
+  settings?: Readonly<Record<string, string | number | boolean>>;
 }
 
 /** An uploaded picture. Before it is uploaded a run is priced with none of this: a price counts inputs by their kind. */
@@ -118,28 +142,52 @@ export interface FilmPicture {
   storagePath: string;
 }
 
+/** The pictures of it that go along with an ask: none for a gap, or by a model that takes none. */
+export const filmReferencesOf = ({ kind, model, references = [] }: Pick<FilmAsk, 'kind' | 'model' | 'references'>): FilmReference[] => (
+  kind === 'gap' || !model.references ? [] : filmReferencesSent(model.references, kind, references)
+);
+
+/** Whether the shot's last picture goes as one of the references, since the model takes no first picture beside them. */
+export const filmNamesLast = (ask: Pick<FilmAsk, 'kind' | 'model' | 'references'>): boolean => (
+  ask.kind === 'next' && filmReferencesOf(ask).length > 0 && !ask.model.references?.keepsStart
+);
+
 export function filmRun(ask: FilmAsk, start: FilmPicture | null, end: FilmPicture | null): CatalogGenerationRequestPayload {
   const { descriptor } = ask.model;
   const settings: Record<string, string | number | boolean> = Object.fromEntries(descriptor.controls.map((control) => [control.key, control.defaultValue]));
   const put = (key: string, value: string | number | boolean | null) => {
     if (value !== null && value !== '' && controlOf(descriptor, key)) settings[key] = value;
   };
+  for (const [key, value] of Object.entries(ask.settings ?? {})) put(key, settingNow(controlOf(descriptor, key), value));
   const length = controlOf(descriptor, 'duration');
   put('duration', length?.type === 'choice' ? String(nearestLength(ask.model, ask.seconds)) : nearestLength(ask.model, ask.seconds));
-  put('aspectRatio', shapeOf(descriptor, ask.aspect));
+  // A clip's own shape is what it was filmed in, where that is known.
+  if (settingNow(controlOf(descriptor, 'aspectRatio'), ask.settings?.aspectRatio) === null) put('aspectRatio', shapeOf(descriptor, ask.aspect));
   put(controlOf(descriptor, 'resolution') ? 'resolution' : 'mode', ask.quality);
-  put('referenceMode', 'frames');
   put('isMultiShot', false);
   const picture = (slot: 'startFrame' | 'endFrame', label: string, given: FilmPicture | null) => (
     { slot, kind: 'image' as const, label, ...(given ? { url: given.url, storagePath: given.storagePath } : {}) }
   );
+  const base = { kind: 'video' as const, modelId: ask.model.id, catalogRevision: ask.revision, shots: [], settings };
+  const words = ask.words.trim();
+  const references = filmReferencesOf(ask);
+  if (references.length > 0) {
+    put('referenceMode', 'elements');
+    const namesLast = filmNamesLast(ask);
+    return {
+      ...base,
+      prompt: namesLast && words ? `${FILM_BEGINS_ON}\n\n${words}` : words,
+      inputs: [
+        ...(namesLast ? [{ ...picture('startFrame', 'Last picture', start), slot: 'imageReferences', handle: FILM_LAST_PICTURE }] : []),
+        ...(ask.kind === 'next' && !namesLast ? [picture('startFrame', 'Start frame', start)] : []),
+        ...references.map(({ id, name, handle, url, storagePath, sourceGenerationId }) => ({ slot: 'imageReferences', kind: 'image' as const, label: name, handle, elementId: id, url, storagePath, sourceGenerationId })),
+      ],
+    };
+  }
+  put('referenceMode', 'frames');
   return {
-    kind: 'video',
-    modelId: ask.model.id,
-    catalogRevision: ask.revision,
-    prompt: ask.words.trim(),
-    shots: [],
-    settings,
+    ...base,
+    prompt: words,
     inputs: [...(ask.fromPicture ? [picture('startFrame', 'Start frame', start)] : []), ...(ask.kind === 'gap' ? [picture('endFrame', 'End frame', end)] : [])],
   };
 }

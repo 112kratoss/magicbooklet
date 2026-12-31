@@ -254,6 +254,47 @@ test('films the part missing between two shots from the pictures at its edges, a
   await expect(page.getByTestId('generation-notifications')).toHaveCount(0);
 });
 
+test('films a shot again from the pictures it was filmed with, and goes on from it with them', async ({ page }, info) => {
+  Object.assign(server.creations.find(({ id }) => id === FIRST)!, {
+    model: 'happywan', prompt: '@hero runs along the roof.',
+    filmedWith: { pictures: [{ name: 'hero', of: PICTURE }, { name: 'roof', of: PICTURE }], settings: { resolution: '720p', aspectRatio: '9:16', sound: true } },
+  });
+  await openWith(page, FIRST);
+  await shots(page).first().click();
+  await page.locator('[data-edit-panel="shot"]').getByRole('button', { name: /^New take/u }).click();
+  const take = page.locator('[data-edit-film="take"]');
+  await expect(take.getByLabel('Film it from')).toHaveValue('own', EDITOR_COLD_PAGE);
+  await expect(take.locator('[data-edit-along="2"] img')).toHaveCount(2);
+  await expect.poll(() => take.locator('[data-edit-along] img').evaluateAll((images: HTMLImageElement[]) => images.every(({ complete, naturalWidth }) => complete && naturalWidth > 0))).toBe(true);
+  await info.attach('take', { body: await page.screenshot(), contentType: 'image/png' });
+  await take.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  expect(server.runs[0]!.body).toMatchObject({
+    modelId: 'happywan', prompt: '@hero runs along the roof.', expectedCostCredits: 12,
+    settings: { referenceMode: 'elements', resolution: '720P', aspectRatio: '9:16', sound: true, duration: 8 },
+    inputs: [
+      { slot: 'imageReferences', handle: '@hero', storagePath: 'generation_inputs/workflow-user/hero.png' },
+      { slot: 'imageReferences', handle: '@roof', storagePath: 'generation_inputs/workflow-user/roof.png' },
+    ],
+  });
+  // No picture was taken from the clip for it.
+  expect(server.uploads).toHaveLength(0);
+
+  await page.locator('[data-edit-panel="shot"]').getByRole('button', { name: /^Continue Films what comes next/u }).click();
+  const next = page.locator('[data-edit-film="next"]');
+  await next.getByRole('textbox').fill('@hero lands and turns.');
+  await next.getByRole('switch', { name: 'Keep its people and places' }).click();
+  await expect(next.getByText(/is told to begin on the last picture, but not made to/u)).toBeInViewport({ ratio: 1 });
+  await info.attach('next', { body: await page.screenshot(), contentType: 'image/png' });
+  await next.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length, { timeout: 30_000 }).toBe(2);
+  const { prompt, inputs, modelId } = server.runs[1]!.body as { prompt: string; modelId: string; inputs: Array<{ slot: string; handle: string }> };
+  expect(modelId).toBe('happywan');
+  expect(prompt).toMatch(/^The clip begins exactly on @last_picture:.+\n\n@hero lands and turns\.$/u);
+  expect(inputs.map(({ slot, handle }) => [slot, handle])).toEqual([['imageReferences', '@last_picture'], ['imageReferences', '@hero'], ['imageReferences', '@roof']]);
+  expect(server.uploads.map(({ name }) => name)).toEqual(['start.png']);
+});
+
 test('takes a clip from this computer, films on from it, and finds it again', async ({ page }) => {
   await openWith(page, FIRST);
   await page.getByRole('button', { name: 'Add clips' }).first().click();
