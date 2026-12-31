@@ -7,7 +7,8 @@ export type McpClientTab = {
   anchor: string;
   name: string;
   /**
-   * A new chat there with the prompt typed in and not sent. Only the two apps that open in a
+   * A new chat there with the prompt typed in. Whether it is also sent at once is the app's own
+   * choice, so no prompt spends or posts without asking first. Only the two apps that open in a
    * browser have one; the others run on the person's computer, where the prompt is pasted.
    */
   promptUrl?: (prompt: string) => string;

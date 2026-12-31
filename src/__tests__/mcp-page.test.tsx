@@ -305,7 +305,7 @@ describe('/mcp', () => {
     }
   });
 
-  it('gives six prompts that ask before anything is spent or posted, and none that leans on a file in the chat', () => {
+  it('gives six prompts that ask before anything is spent or posted, and none that leans on what is not in a new chat', () => {
     render(<McpGuide clientIds={ALL_REGISTERED} />);
 
     expect(PROMPTS).toHaveLength(6);
@@ -316,6 +316,8 @@ describe('/mcp', () => {
       expect(prompt, title).toContain('Magic Booklet');
       // Not every app can hand a server a file dropped into the conversation.
       expect(prompt, title).not.toMatch(/attach(?:ed)? (?:photo|picture|image|file)|this (?:photo|picture|image)/iu);
+      // Nor has anything been said yet: its button opens an empty chat.
+      expect(prompt, title).not.toMatch(/\b(?:we|just|above|earlier|again|this chat)\b/iu);
       if (/\b(?:make|plan)\b/iu.test(title)) expect(prompt, title).toMatch(/Tell me the price (?:first|before you make anything)\.$/u);
       if (/\b(?:post|share)\b/iu.test(title)) expect(prompt, title).toMatch(/before you post\.$/u);
     }

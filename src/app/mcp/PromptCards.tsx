@@ -12,7 +12,8 @@ import { pictureProps } from './picture';
 /**
  * Prompts to send as they are, one for each thing an agent can do here. A prompt that spends
  * credits asks for the price first, one that posts has the agent check with the person first, and
- * none leans on a file dropped into the chat, which not every app can hand to a server.
+ * none leans on a file dropped into the chat, which not every app can hand to a server, or on
+ * anything said before: a card's button opens an empty chat.
  */
 export const PROMPTS = [
   {
@@ -47,7 +48,7 @@ export const PROMPTS = [
   },
   {
     title: 'Share a prompt or a skill',
-    prompt: 'Share the prompt we just used as a text post on Magic Booklet, with the prompt attached as a card. Show me the words before you post.',
+    prompt: 'Share one of my prompts as a text post on Magic Booklet, with the prompt attached as a card. Ask me for it first, and show me the words before you post.',
     picture: bookshop,
     alt: 'A small bookshop glowing on a rainy night',
   },
