@@ -8,7 +8,7 @@
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import type { GenerationModelDescriptor } from './generation-model-catalog';
 import { lean } from './video-edit-change';
-import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_CUT, forwards, type VideoEditAspect, type VideoEditDoc } from './video-edit-doc';
+import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_CUT, forwards, type VideoEditAspect, type VideoEditDoc, type VideoEditShot } from './video-edit-doc';
 import { nearestAspect } from './video-edit-frame';
 import { makeShot, type FilmSkip } from './video-edit-ops';
 
@@ -30,7 +30,6 @@ export interface FilmModel {
 
 /** What an edit starts on: the model the drawings of it were approved with. */
 export const FILM_MODEL_FIRST = 'kling-4.5-preview';
-const MOST_SECONDS = 15;
 
 type Control = GenerationModelDescriptor['controls'][number];
 const controlOf = (descriptor: GenerationModelDescriptor, key: string): Control | undefined => descriptor.controls.find((control) => control.key === key);
@@ -40,7 +39,7 @@ function lengthsOf(control: Control | undefined): number[] {
   if (control.type === 'choice') return control.options.map(({ value }) => Number(value)).filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
   if (control.type !== 'integer') return [];
   const lengths: number[] = [];
-  for (let at = control.min; at <= Math.min(control.max, MOST_SECONDS); at += Math.max(1, control.step)) lengths.push(at);
+  for (let at = control.min; at <= control.max; at += Math.max(1, control.step)) lengths.push(at);
   return lengths;
 }
 
@@ -69,6 +68,21 @@ export function filmModels(models: readonly GenerationModelDescriptor[], kind: F
 export const nearestLength = (model: FilmModel, seconds: number): number => (
   model.lengths.reduce((best, length) => (Math.abs(length - seconds) < Math.abs(best - seconds) ? length : best))
 );
+
+/** A take is a whole number of seconds and a clip is not: this much less is the same length. */
+const SAME_LENGTH_S = 0.5;
+/** A clip with no more than this trimmed off it is as good as used whole. */
+const TRIMMED_S = 1;
+
+/**
+ * What has to be said of a take of this length beside its price. `shorter`: it ends before the part of the
+ * clip that the shot uses does, and that part is what `chooseTake` keeps. `whole`: all of the clip is filmed
+ * again, since its words and its first picture are the clip's, where the shot uses only some of it.
+ */
+export function takeNote({ in: from, out, long }: Pick<VideoEditShot, 'in' | 'out' | 'long'>, takeSeconds: number): 'shorter' | 'whole' | null {
+  if (out - takeSeconds > SAME_LENGTH_S) return 'shorter';
+  return long - (out - from) > TRIMMED_S && long - takeSeconds <= SAME_LENGTH_S ? 'whole' : null;
+}
 
 /** The shape a model films in that is nearest to the film's. */
 function shapeOf(descriptor: GenerationModelDescriptor, aspect: VideoEditAspect): string | null {

@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
-import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
+import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, takeNote, type FilmAsk } from '@/lib/video-edit-filming';
 import { createEditFilming, type FilmingDeps } from '@/lib/video-edit-filming-run';
 import { VIDEO_EDIT_LIMITS, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
-import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot, turnShot } from '@/lib/video-edit-ops';
+import { addFilmedShot, addText, chooseTake, removeShots, setJoin, setShot, settleSource, trimShot, turnShot } from '@/lib/video-edit-ops';
 import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
 import type { StartAnswer } from '@/lib/video-edit-starts';
 import { createEditStudio } from '@/lib/video-edit-studio';
@@ -37,6 +37,57 @@ describe('the models that can film a missing shot', () => {
       expect(model.qualities.map(({ value }) => value)).not.toContain('preview');
       expect(model.lengths).toContain(nearestLength(model, 5));
     }
+  });
+});
+
+describe('a long shot, filmed again', () => {
+  const takenOf = (part: { in: number; out: number; long: number }): VideoEditDoc => {
+    const doc = editOf(part.long);
+    return { ...doc, shots: [{ ...doc.shots[0], ...part, id: 'cut', takes: [...doc.shots[0].takes, creationId(9)] }] };
+  };
+  const happywan = filmModels(catalog.models, 'take').find(({ id }) => id === 'happywan')!;
+  const costOf = (seconds: number) => {
+    const run = filmRun(ask({ kind: 'take', model: happywan, seconds, quality: happywan.quality }), null, null);
+    return (quoteGenerationModel(catalogRunQuoteInput({ ...run, inputs: run.inputs ?? [] }) as never, catalog as never) as { costCredits: number }).costCredits;
+  };
+
+  it('is as long as it was, at the price of all of it', () => {
+    expect(nearestLength(happywan, 28.04)).toBe(28);
+    expect(filmRun(ask({ kind: 'take', model: happywan, seconds: 28.04 }), null, null).settings).toMatchObject({ duration: 28 });
+    expect(costOf(28.04)).toBe(costOf(1) / nearestLength(happywan, 1) * 28);
+  });
+
+  it('may be as long as its model films, whatever the model', () => {
+    for (const model of filmModels(catalog.models, 'take')) {
+      const control = model.descriptor.controls.find(({ key }) => key === 'duration');
+      if (control?.type === 'integer') expect(model.lengths[model.lengths.length - 1], model.id).toBe(control.max);
+    }
+  });
+
+  it('says so where it will be shorter than the shot, and only there', () => {
+    const whole = (long: number) => ({ in: 0, out: long, long });
+    expect(takeNote(whole(28.04), 15)).toBe('shorter');
+    expect(takeNote(whole(28.04), 28)).toBeNull();
+    expect(takeNote(whole(5.5), 5)).toBeNull();
+    expect(takeNote(whole(5), 10)).toBeNull();
+    // The first picture is left out of a clip that was filmed on from another: it is used whole all the same.
+    expect(takeNote({ in: 0.042, out: 4.958, long: 5.04 }, 5)).toBeNull();
+  });
+
+  it('is held against what the shot uses of its clip, which is what a take must reach', () => {
+    const cut = { in: 0, out: 5, long: 36 };
+    expect(takeNote(cut, 15)).toBeNull();
+    expect(takeNote({ in: 20, out: 25, long: 36 }, 15)).toBe('shorter');
+    expect(made(chooseTake(takenOf(cut), 'cut', creationId(9), 15)).shots[0]).toMatchObject({ in: 0, out: 5 });
+  });
+
+  it('says that all of a clip is filmed, and paid for, where the shot uses only some of it', () => {
+    expect(takeNote({ in: 0, out: 5, long: 28.04 }, 28)).toBe('whole');
+    expect(takeNote({ in: 10, out: 28.04, long: 28.04 }, 28)).toBe('whole');
+    // Told a shorter length that still reaches it: not all of the clip then.
+    expect(takeNote({ in: 0, out: 5, long: 28.04 }, 10)).toBeNull();
+    // The still beginning trimmed off a clip is not worth a word.
+    expect(takeNote({ in: 0.8, out: 5, long: 5 }, 5)).toBeNull();
   });
 });
 
