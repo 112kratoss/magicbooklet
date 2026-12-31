@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EditFilmDesk, FilmForm, TakeRow } from '@/app/create-edit/EditFilm';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
+import { trimShot } from '@/lib/video-edit-ops';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
-import { editOf } from './video-edit-test-support';
+import { editOf, made } from './video-edit-test-support';
 
 const site = vi.hoisted(() => ({ madeBy: '', long: 0 }));
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
@@ -27,10 +28,11 @@ vi.mock('@/lib/use-video-edit', () => ({
 }));
 
 const words = VIDEO_EDIT_WORDS.ai;
-/** The row in the shot's panel and the form it opens, of a shot this long that this model made. */
-function draw(madeBy: string, long: number) {
+/** The row in the shot's panel and the form it opens, of a shot that this model made this long, all of it used or a part. */
+function draw(madeBy: string, long: number, part?: { in: number; out: number }) {
   Object.assign(site, { madeBy, long });
-  const [shot] = editOf(long).shots;
+  const film = editOf(long);
+  const [shot] = (part ? made(trimShot(film, film.shots[0].id, part)) : film).shots;
   render(
     <EditFilmDesk>
       <TakeRow shot={shot} onOpen={() => undefined} />
@@ -54,6 +56,21 @@ describe('how long a new take will be', () => {
     draw('happyhorse-1.1', 28.04);
     expect(screen.getByText(words.newTakeShorter(15, 28.04))).toBeInTheDocument();
     expect(screen.getByText(/^This take will be 15 s\. The one you have is 28 s\. .+ films up to 15 s\.$/u)).toBeInTheDocument();
+  });
+
+  it('is not called shorter where the shot uses less of its clip than the take will have', () => {
+    draw('happyhorse-1.1', 36, { in: 0, out: 5 });
+    expect(screen.getByText(words.newTakeAbout)).toBeInTheDocument();
+    expect(screen.queryByText(/This take will be/u)).not.toBeInTheDocument();
+  });
+
+  it('is said to be the whole clip’s, in the row and in the form, where the shot uses a part of it', () => {
+    draw('happywan', 28.04, { in: 0, out: 3 });
+    expect(screen.getByText(words.newTakeWhole(28.04))).toBeInTheDocument();
+    expect(screen.getByText(words.takeWhole(3, 28.04))).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle(words.settings));
+    fireEvent.change(screen.getByLabelText(words.longFor), { target: { value: '5' } });
+    expect(screen.queryByText(words.takeWhole(3, 28.04))).not.toBeInTheDocument();
   });
 
   it('is said where a shorter one was chosen, and does not blame the model', () => {
