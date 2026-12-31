@@ -73,6 +73,7 @@ import { chooseLayoutClipDrawer, isLayoutClipThisServers, wakeLayoutClipDrawing 
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
 import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
+import { MCP_EDIT_INSTRUCTIONS, MCP_EDIT_TOOLS } from '@/lib/mcp-edit-tools';
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
@@ -110,6 +111,9 @@ import { getPromptEnhancementCost, promptEnhancerDeadlineMsForWait } from '@/lib
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
+import { changeEditWithOps, createEditFromOps } from '@/lib/video-edit-agent-service';
+import { listVideoEdits, readVideoEdit } from '@/lib/video-edit-service';
+import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import {
   buildUnifiedGenerationQuoteInput,
   MAX_INPUT_ASSETS,
@@ -143,7 +147,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.4.0';
+export const MCP_SERVER_VERSION = '1.5.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -229,7 +233,11 @@ export type McpToolName =
   | 'get_layout'
   | 'edit_layout'
   | 'request_layout_export'
-  | 'get_layout_export';
+  | 'get_layout_export'
+  | 'list_edits'
+  | 'create_edit'
+  | 'get_edit'
+  | 'change_edit';
 
 export type McpToolCallRecord = {
   tool: McpToolName;
@@ -299,6 +307,13 @@ export type McpToolServices = {
   estimateLayoutClipMs: (doc: LayoutDoc, shotId: string) => Promise<number>;
   readLayoutExportRequest: typeof readLayoutExportRequest;
   readRequestedLayoutClip: typeof readRequestedLayoutClip;
+  /** The creator's video edits, read and written as the editor's routes do (`mcp-edit-tools.ts`). */
+  listVideoEdits: typeof listVideoEdits;
+  readVideoEdit: typeof readVideoEdit;
+  createEditFromOps: typeof createEditFromOps;
+  changeEditWithOps: typeof changeEditWithOps;
+  /** How long a clip or a sound is, from its file's header. */
+  measureClipSeconds: (url: string) => Promise<number | null>;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -435,6 +450,11 @@ export function defaultMcpToolServices(): McpToolServices {
     estimateLayoutClipMs: async (doc, shotId) => (await import('@/lib/layout-clip-render')).estimateLayoutClipMs(doc, shotId),
     readLayoutExportRequest,
     readRequestedLayoutClip,
+    listVideoEdits,
+    readVideoEdit,
+    createEditFromOps,
+    changeEditWithOps,
+    measureClipSeconds: (url) => probeMediaDurationSeconds(url),
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -2912,12 +2932,13 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   deletePostTool,
   enhancePromptTool,
   ...MCP_LAYOUT_TOOLS,
+  ...MCP_EDIT_TOOLS,
 ];
 
 /**
  * The posting-only server's tools (`mcp-surfaces.ts`): staging a file, publishing, reading and
  * deleting a post, and listing the creator's creations. No tool here starts a run, prices one,
- * reads the model catalog, enhances a prompt or touches a layout, so nothing on that server
+ * reads the model catalog, enhances a prompt or touches a layout or an edit, so nothing on that server
  * generates media or spends a credit; `mcp-server-service.test.ts` holds the list to that.
  */
 export const MCP_POSTS_TOOL_NAMES: ReadonlyArray<McpToolName> = [
@@ -2959,6 +2980,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} of a creator\'s credits per UTC day, all connected apps together; past that create_media and enhance_prompt answer RATE_LIMITED with reset_at.`,
   UNTRUSTED_POST_TEXT_INSTRUCTION,
   MCP_LAYOUT_INSTRUCTIONS,
+  MCP_EDIT_INSTRUCTIONS,
 ].join(' ');
 
 export const MCP_POSTS_SERVER_INSTRUCTIONS = [

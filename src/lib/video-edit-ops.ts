@@ -1050,6 +1050,13 @@ export function setSound(doc: VideoEditDoc, id: string, patch: SoundPatch): Vide
   }, id);
 }
 
+/** Uses another part of a sound, given as moments of the sound itself. Where it begins in the film stays. */
+export function cutSound(doc: VideoEditDoc, id: string, part: { in: number; out: number }): VideoEditChange {
+  const sound = doc.sounds.find((candidate) => candidate.id === id);
+  if (!sound) return no('gone');
+  return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, ...partWithin(sound, part, L.shortestS * Math.max(1, sound.speed ?? 1)) }) }, id);
+}
+
 /** Turns a sound round, so it plays from its end to its start: what a riser is made of. */
 export function turnSound(doc: VideoEditDoc, id: string): VideoEditChange {
   const sound = doc.sounds.find((candidate) => candidate.id === id);

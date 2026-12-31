@@ -112,7 +112,8 @@ describe("the video editor's lazy boundary", () => {
   });
 
   it('lets no other page pull the editor into its bundle', () => {
-    const SERVER = /^(app\/api\/|lib\/(video-edits|video-edit-service|video-edit-route-adapter-service)\.ts$)/u;
+    // The agents' tools run on the server alone, and change an edit by the editor's own operations.
+    const SERVER = /^(app\/api\/|lib\/(video-edits|video-edit-service|video-edit-route-adapter-service|mcp-edit-tools|mcp-server-service)\.ts$)/u;
     const offenders = sourcesUnder(SRC).flatMap((file) => {
       const name = relative(file);
       if (isEditorCode(name) || SERVER.test(name)) return [];

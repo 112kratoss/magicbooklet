@@ -508,8 +508,21 @@ export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** An agent's reads and writes of the creator's video edits (`mcp-edit-tools.ts`), as many as of layouts. */
+export const AGENT_EDIT_READ_RATE_LIMIT = {
+  scope: 'agent:edit-read',
+  limit: 300,
+  windowSeconds: 10 * 60,
+} as const;
+
+export const AGENT_EDIT_WRITE_RATE_LIMIT = {
+  scope: 'agent:edit-write',
+  limit: 120,
+  windowSeconds: 10 * 60,
+} as const;
+
 /**
- * Answers with a picture, of either kind of call above and beside its own count: a picture is drawn
+ * Answers with a picture, of either kind of layout call above and beside its own count: a picture is drawn
  * here and costs far more than the text it comes with (up to `LAYOUT_PICTURE_LIMITS.work`). Past
  * it the text is answered and the picture refused, with when the next may be asked for.
  */

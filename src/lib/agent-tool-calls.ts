@@ -184,6 +184,35 @@ export async function hasOtherAgentChangedLayoutsSince(
   return (data ?? []).length > 0;
 }
 
+/**
+ * What a `create_edit` or `change_edit` that wrote something records in the row's `code` column: which
+ * edit it wrote, since a row has no column for one. A call that changed nothing records none.
+ */
+export const agentEditChangedCode = (editId: string): string => `EDIT_CHANGED:${editId.toLowerCase()}`;
+
+/**
+ * Whether it was an agent that left an edit as it stands: a row of its change is written behind the
+ * answer, so after the edit's own time, and any later save, the creator's or another agent's, has a later
+ * one. A row not yet written, or one that failed to be, is not seen, and the edit is then put by once
+ * more than was needed (`video-edit-agent-service.ts`).
+ */
+export async function didAgentLeaveEditAt(
+  admin: SupabaseClient,
+  { userId, editId, at }: { userId: string; editId: string; at: string },
+): Promise<boolean> {
+  const { data, error } = await admin
+    .from(AGENT_TOOL_CALLS_TABLE)
+    .select('id')
+    .eq('user_id', userId)
+    .in('tool', ['create_edit', 'change_edit'])
+    .eq('ok', true)
+    .eq('code', agentEditChangedCode(editId))
+    .gte('created_at', at)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
 export type AgentToolCallRow = {
   user_id: string;
   client_id: string;
