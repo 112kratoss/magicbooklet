@@ -13,22 +13,20 @@ import {
 
 import { findBeats } from './video-edit-beats';
 import { findCuts, type SmallPicture } from './video-edit-cuts';
-import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate, type VideoEditSoundEffect, type VideoEditSource } from './video-edit-doc';
-import { planEditExport, type EditExportSettings } from './video-edit-export-plan';
+import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate, type VideoEditSource } from './video-edit-doc';
+import { filmReads, filmToWrite, planEditExport, type EditExportSettings } from './video-edit-export-plan';
 import { filmPictureDoc } from './video-edit-filming';
 import { createEditLookMaker } from './video-edit-look';
 import { lookBetween, toneOf, type PictureTone } from './video-edit-match';
+import { finishMix, lieOf, SOUND_RATE, soundsOf, type Laid } from './video-edit-mix';
 import { makeShot, type NewVisual } from './video-edit-ops';
 import { createEditPainter, type EditPicture } from './video-edit-paint';
-import { createPeakReader, createSoundReader, gainToWeb, LAID_AROUND_S, limitSound, loudnessOf, playSoundGently, softenEnds, twoChannels, wavOf, type SoundReader } from './video-edit-sound';
+import { createPeakReader, createSoundReader, loudnessOf, playSoundGently, softenEnds, twoChannels, wavOf, type SoundReader } from './video-edit-sound';
 import { STILL_LOOK_S, STILL_RATE, stillFor, type StillEnds } from './video-edit-still';
-import { itemsAt, planOnPictures, planVideoEdit, screenAt, shotVolumeAt, soundSourceTime, soundTime, soundVolumeAt, type PlacedShot, type VideoEditPlan } from './video-edit-time';
+import { itemsAt, planOnPictures, planVideoEdit, screenAt, type VideoEditPlan } from './video-edit-time';
 import { effectNodes } from './video-edit-voice';
 
-const SOUND_RATE = 48_000;
 const SOUND_BITS = 192_000;
-/** How finely a fade is followed. */
-const VOLUME_STEP_S = 0.01;
 /** Read before and after what is wanted of a sound, so that its ends are heard with what is around them. */
 const SOUND_AROUND_S = 0.05;
 /** A moment in a file can be rounded, to a thousandth in some: a part this near the end of the one before goes on from it. */
@@ -336,9 +334,6 @@ export type EditExportOutcome =
   /** `unseen`: something in the film could not be shown, and would have been black. */
   | { ok: false; reason: 'unsupported' | 'cancelled' | 'unseen' | 'failed'; message: string };
 
-/** The film as it is to be written: without its captions where they go beside it as a file of their own. */
-const filmToWrite = (doc: VideoEditDoc, captions: boolean): VideoEditDoc => (captions ? doc : { ...doc, texts: doc.texts.filter((text) => !text.caption) });
-
 export interface EditExportOptions {
   siteFamily?: string;
   signal?: AbortSignal;
@@ -353,50 +348,6 @@ export async function canExportEdit(doc: VideoEditDoc, settings: EditExportSetti
   return canEncodeVideo('avc', { width: plan.width, height: plan.height, bitrate: plan.videoBits }).catch(() => false);
 }
 
-/** One sound as it goes into the film. */
-interface Laid {
-  /** What it is: a shot's own, a thing's on top, a voice by its id, or any other. */
-  of: string;
-  source: VideoEditSource;
-  start: number;
-  end: number;
-  /** The moment of its source that is heard at each moment of the film. */
-  momentAt(time: number): number;
-  volumeAt(time: number): number;
-  pitch?: number;
-  effect?: VideoEditSoundEffect;
-  /** Where another piece of the same sound goes on without a break. */
-  joined?: { start: boolean; end: boolean };
-}
-
-/** Whether one shot's sound is the other's, going on as it was: a clip that was cut in two and left so. One that is louder than the other, or changed another way, is a sound of its own and comes in out of nothing. */
-const goesOn = (plan: VideoEditPlan, one: PlacedShot | undefined, next: PlacedShot | undefined): boolean => {
-  if (!one || !next || one.shot.source.id !== next.shot.source.id || one.shot.source.back !== next.shot.source.back) return false;
-  const [now, then] = [one.shot, next.shot];
-  return Math.abs(one.to - next.from) < 0.002 && Math.abs(soundTime(one, one.to) - soundTime(next, next.from)) < 0.004
-    && !now.ramp && !then.ramp && now.speed === then.speed && now.pitch === then.pitch && now.effect === then.effect
-    && Math.abs(shotVolumeAt(plan, one, one.to - 1e-6) - shotVolumeAt(plan, next, next.from)) < 0.02;
-};
-
-function soundsOf(plan: VideoEditPlan): Laid[] {
-  // A picture held in a clip has no sound of its own: the clip may go on under it without a break.
-  const clips = plan.shots.filter(({ shot }) => shot.media !== 'picture');
-  return [
-    ...clips.map((placed, index): Laid => ({
-      of: 'shot', source: placed.shot.source, start: placed.from, end: placed.to,
-      momentAt: (time) => soundTime(placed, time), volumeAt: (time) => shotVolumeAt(plan, placed, time), pitch: placed.shot.pitch, effect: placed.shot.effect,
-      joined: { start: goesOn(plan, clips[index - 1], placed), end: goesOn(plan, placed, clips[index + 1]) },
-    })),
-    ...plan.layers.flatMap(({ item, start, end }): Laid[] => (item.media === 'picture' || item.muted ? [] : [{
-      of: 'layer', source: item.source, start, end, momentAt: (time) => item.in + time - start, volumeAt: () => item.volume,
-    }])),
-    ...plan.sounds.map((placed): Laid => ({
-      of: placed.item.role === 'voice' ? placed.item.id : 'sound', source: placed.item.source, start: placed.start, end: placed.end,
-      momentAt: (time) => soundSourceTime(placed, time), volumeAt: (time) => soundVolumeAt(plan, placed, time), pitch: placed.item.pitch, effect: placed.item.effect,
-    })),
-  ];
-}
-
 /** Sounds laid into one mix, each as loud, as fast and as changed as the film has it, and what comes of it. Null where nothing is heard. */
 async function mixOf(sounds: readonly Laid[], seconds: number, fileOf: EditFileOf, signal: AbortSignal | undefined): Promise<AudioBuffer | null> {
   const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(seconds * SOUND_RATE)), SOUND_RATE);
@@ -404,21 +355,12 @@ async function mixOf(sounds: readonly Laid[], seconds: number, fileOf: EditFileO
   let heard = false;
   for (const { source, start, end, momentAt, volumeAt, pitch, effect, joined } of sounds) {
     if (signal?.aborted) return null;
-    // On the mix's own samples from end to end, so a clip that was cut in two goes on to the sample.
-    const first = Math.round(start * SOUND_RATE);
-    const length = Math.round(end * SOUND_RATE) - first;
-    if (length < 1) continue;
-    const [begins, long] = [first / SOUND_RATE, length / SOUND_RATE];
-    const steps = Math.max(2, Math.ceil(long / VOLUME_STEP_S) + 1);
-    const volumes = Float32Array.from({ length: steps }, (_, index) => volumeAt(Math.min(end - 1e-6, Math.max(start, begins + (long * index) / (steps - 1)))));
-    if (volumes.every((volume) => volume <= 0)) continue;
+    const lie = lieOf({ start, end, momentAt, volumeAt, pitch });
+    if (!lie) continue;
     const file = fileOf(source);
     if (!file) continue;
-    const from = Math.max(0, momentAt(begins));
-    const place = (at: number) => (momentAt(begins + at / SOUND_RATE) - from) * SOUND_RATE;
-    // Looked at all along: a shot that slows in the middle is back in step by its half and its end.
-    const asItIs = !pitch && Array.from({ length: 17 }, (_, part) => (length * part) / 16).every((at) => Math.abs(place(at) - at) < 48);
-    const sound = await readSound(file.file, from, from + place(length) / SOUND_RATE + (asItIs ? 0 : LAID_AROUND_S));
+    const { begins, long, length, from, to, place, asItIs, volumes } = lie;
+    const sound = await readSound(file.file, from, to);
     if (!sound || sound.every((side) => side.every((sample) => sample === 0))) continue;
     const played = asItIs ? sound : await playSoundGently(sound, { length, place, pitch }, SOUND_RATE, rest);
     // Laid out of pieces, it does not end where another laid out of its own begins.
@@ -447,12 +389,7 @@ const sidesOf = (mixed: AudioBuffer): Float32Array[] => [mixed.getChannelData(0)
 async function mixSound(plan: VideoEditPlan, fileOf: EditFileOf, signal: AbortSignal | undefined, forTheWeb: boolean): Promise<AudioBuffer | null> {
   const mixed = await mixOf(soundsOf(plan), plan.length, fileOf, signal);
   if (!mixed || signal?.aborted) return null;
-  const sides = sidesOf(mixed);
-  if (forTheWeb) {
-    const louder = gainToWeb(loudnessOf(sides, SOUND_RATE));
-    if (Math.abs(louder - 1) > 0.02) for (const side of sides) for (let index = 0; index < side.length; index++) side[index] *= louder;
-  }
-  limitSound(sides, SOUND_RATE);
+  finishMix(sidesOf(mixed), forTheWeb);
   return mixed;
 }
 
@@ -622,18 +559,8 @@ export async function exportEdit(doc: VideoEditDoc, settings: EditExportSettings
     const soundCodec = sound ? ((await canEncodeAudio('aac').catch(() => false)) ? 'aac' : (await canEncodeAudio('opus').catch(() => false)) ? 'opus' : null) : null;
 
     // Which moments of which clip the film shows, before any is opened: each is then read once, in order.
-    const moments = new Map<string, { source: VideoEditSource; times: number[]; picture: boolean }>();
+    const moments = filmReads(plan, size);
     const timeOf = (frame: number) => frame / size.fps;
-    const note = (id: string, source: VideoEditSource, picture: boolean, at: number) => {
-      const seen = moments.get(id) ?? { source, times: [], picture };
-      seen.times.push(at);
-      moments.set(id, seen);
-    };
-    for (let frame = 0; frame < size.frames; frame++) {
-      const time = timeOf(frame);
-      for (const { placed, at } of screenAt(plan, time).shots) note(placed.shot.id, placed.shot.source, placed.shot.media === 'picture' && placed.shot.of === undefined, at);
-      for (const { item, start } of itemsAt(plan.layers, time)) note(item.id, item.source, item.media === 'picture', item.in + (time - start));
-    }
     const pictures = new Map<string, EditPicture | null>();
     for (const [id, { source, picture }] of moments) {
       if (!picture) continue;

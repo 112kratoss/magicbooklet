@@ -1,5 +1,6 @@
 /** What an exported film is: its size, its rate and how large the file may come out. Pure. */
-import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_RATES, type VideoEditAspect, type VideoEditRate } from './video-edit-doc';
+import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_RATES, type VideoEditAspect, type VideoEditDoc, type VideoEditRate, type VideoEditSource } from './video-edit-doc';
+import { itemsAt, screenAt, type VideoEditPlan } from './video-edit-time';
 
 export const EDIT_EXPORT_SIDES = [480, 720, 1080] as const;
 export type EditExportSide = (typeof EDIT_EXPORT_SIDES)[number];
@@ -53,4 +54,31 @@ export function editFileNameOf(name: string, ending = 'mp4'): string {
   // Marks belong to the letter before them: without them a word in Hindi or Japanese is another word.
   const plain = name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').replace(/\s+/gu, ' ').trim();
   return `${[...plain].slice(0, 60).join('').trim() || 'edit'}.${ending}`;
+}
+
+/** The film as it is to be written: without its captions where they go beside it as a file of their own. */
+export const filmToWrite = (doc: VideoEditDoc, captions: boolean): VideoEditDoc => (captions ? doc : { ...doc, texts: doc.texts.filter((text) => !text.caption) });
+
+/** What a film shows of one file: which moments of it, a picture of the film after another. */
+export interface FilmReads {
+  source: VideoEditSource;
+  times: number[];
+  /** A still picture, which has no moments. */
+  picture: boolean;
+}
+
+/** Everything a film reads, by the shot or the thing on top that it is read for: known before any file is opened, so each is read once, in order. */
+export function filmReads(plan: VideoEditPlan, { frames, fps }: Pick<EditExportPlan, 'frames' | 'fps'>): Map<string, FilmReads> {
+  const reads = new Map<string, FilmReads>();
+  const note = (id: string, source: VideoEditSource, picture: boolean, at: number) => {
+    const read = reads.get(id) ?? { source, times: [], picture };
+    read.times.push(at);
+    reads.set(id, read);
+  };
+  for (let frame = 0; frame < frames; frame++) {
+    const time = frame / fps;
+    for (const { placed, at } of screenAt(plan, time).shots) note(placed.shot.id, placed.shot.source, placed.shot.media === 'picture' && placed.shot.of === undefined, at);
+    for (const { item, start } of itemsAt(plan.layers, time)) note(item.id, item.source, item.media === 'picture', item.in + (time - start));
+  }
+  return reads;
 }

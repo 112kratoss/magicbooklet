@@ -3,7 +3,7 @@
  * own sizes, so the film that is watched is the film that is saved.
  */
 import { airBlend, airMarks } from './video-edit-air';
-import type { VideoEditAir, VideoEditFinish, VideoEditLayer, VideoEditText } from './video-edit-doc';
+import type { VideoEditAir, VideoEditFinish, VideoEditFrame, VideoEditLayer, VideoEditText } from './video-edit-doc';
 import {
   countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookAt, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
 } from './video-edit-frame';
@@ -122,23 +122,29 @@ function drawWords(context: CanvasRenderingContext2D, placed: PlacedItem<VideoEd
   context.restore();
 }
 
+/** Makes a blank canvas. A page has its own; the server that makes a film brings one (video-edit-film-make.ts). */
+export type EditCanvasMaker = () => HTMLCanvasElement;
+const pageCanvas: EditCanvasMaker = () => document.createElement('canvas');
+
 /** One canvas that is kept from picture to picture, at the size it is asked for. */
-function keptCanvas(): (size: Size) => CanvasRenderingContext2D | null {
+function keptCanvas(blank: EditCanvasMaker): (size: Size) => CanvasRenderingContext2D | null {
   let canvas: HTMLCanvasElement | null = null;
   return ({ width, height }) => {
-    canvas ??= document.createElement('canvas');
+    canvas ??= blank();
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
     return canvas.getContext('2d');
   };
 }
 
+/** How wide the copies are that a blur is made of, each half of the one before. */
+const BLUR_STEPS = [448, 224, 112, 56, 28] as const;
 const GRAIN = 256;
 
 /** Film grain: a few squares of noise, laid down somewhere else for each picture. The same picture always has the same. */
-function grainMaker(): (context: CanvasRenderingContext2D, time: number, stage: Size, much: number, cell: number) => void {
+function grainMaker(blank: EditCanvasMaker): (context: CanvasRenderingContext2D, time: number, stage: Size, much: number, cell: number) => void {
   let tiles: HTMLCanvasElement[] | null = null;
   const make = (): HTMLCanvasElement[] => [7, 11, 13].map((seed) => {
-    const tile = document.createElement('canvas');
+    const tile = blank();
     Object.assign(tile, { width: GRAIN, height: GRAIN });
     const context = tile.getContext('2d');
     const picture = context?.createImageData(GRAIN, GRAIN);
@@ -213,15 +219,32 @@ function drawInk(context: CanvasRenderingContext2D, ink: 'turned' | 'stark', sta
   context.restore();
 }
 
-export function createEditPainter(looks: EditLookMaker, siteFamily?: string): EditPainter {
+export function createEditPainter(looks: EditLookMaker, siteFamily?: string, blank: EditCanvasMaker = pageCanvas): EditPainter {
   // Each shot of a join drawn by itself, so a fade takes it whole with its bars; and a small copy that is blurred by being stretched.
-  const alone = [keptCanvas(), keptCanvas()];
-  const smallCopy = keptCanvas();
-  const grain = grainMaker();
+  const alone = [keptCanvas(blank), keptCanvas(blank)];
+  const smaller = BLUR_STEPS.map(() => keptCanvas(blank));
+  const grain = grainMaker(blank);
 
   const coloured = (picture: EditPicture, { shot: { look }, start, end }: PlacedShot, time: number, across: number): CanvasImageSource => {
     const much = lookIsPlain(look) ? 0 : lookAt(look, time - start, end - time);
     return much === 0 ? picture.image : looks.apply(picture.image, picture, look, much, across) ?? picture.image;
+  };
+
+  /** A picture a few points across: stretched over the stage it is a blur. Made by halves, since what one jump down to it leaves differs from one canvas to another, and jumps about as a clip moves. */
+  const blurredCopy = (image: CanvasImageSource, frame: VideoEditFrame, picture: Size, stage: Size): HTMLCanvasElement | null => {
+    let copy: HTMLCanvasElement | null = null;
+    for (const [index, across] of BLUR_STEPS.entries()) {
+      const small: Size = { width: across, height: Math.max(2, Math.round((across * stage.height) / stage.width)) };
+      const context = smaller[index](small);
+      if (!context) return null;
+      // Of a picture with see-through parts the shot before would show through them.
+      context.clearRect(0, 0, small.width, small.height);
+      context.imageSmoothingQuality = 'high';
+      if (copy) context.drawImage(copy, 0, 0, small.width, small.height);
+      else drawPlaced(context, image, placeShot({ ...frame, zoom: 1.12, x: 0, y: 0, move: 'none' }, picture, small, 0, true));
+      copy = context.canvas;
+    }
+    return copy;
   };
 
   const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size, time: number) => {
@@ -235,17 +258,11 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
     context.rect(0, 0, stage.width, stage.height);
     context.clip();
     if (shot.frame.fit === 'blur') {
-      const across = 28;
-      const small: Size = { width: across, height: Math.max(2, Math.round((across * stage.height) / stage.width)) };
-      const tiny = smallCopy(small);
+      const tiny = blurredCopy(image, shot.frame, picture, stage);
       if (tiny) {
-        // Of a picture with see-through parts the shot before would show through them.
-        tiny.clearRect(0, 0, small.width, small.height);
-        tiny.imageSmoothingQuality = 'high';
-        drawPlaced(tiny, image, placeShot({ ...shot.frame, zoom: 1.12, x: 0, y: 0, move: 'none' }, picture, small, 0, true));
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
-        context.drawImage(tiny.canvas, 0, 0, stage.width, stage.height);
+        context.drawImage(tiny, 0, 0, stage.width, stage.height);
         context.fillStyle = 'rgba(0, 0, 0, 0.34)';
         context.fillRect(0, 0, stage.width, stage.height);
       }
