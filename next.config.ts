@@ -344,6 +344,14 @@ const nextConfig: NextConfig = {
         ]
       : [],
   },
+  async redirects() {
+    return [
+      // The MCP setup page's first address (`MCP_FORMER_PAGE_PATH`, until 2026-12-31), which the
+      // published plugin and the MCP registry entry print. The posting connector's page under it,
+      // which Claude's directory listing links to, stays where it is.
+      { source: "/developers/mcp", destination: "/mcp", permanent: true },
+    ];
+  },
   async headers() {
     return [
       // The pages whose first picture comes from Supabase Storage open the

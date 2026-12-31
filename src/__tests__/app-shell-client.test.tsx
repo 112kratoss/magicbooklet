@@ -1257,7 +1257,7 @@ describe('AppShellClient', () => {
         ['Templates', '/templates', null],
         ['Edit', '/create-edit', null],
         ['Workflow Canvas', '/create-workflow', null],
-        ['AI agents', '/developers/mcp', null],
+        ['AI agents', '/mcp', null],
         ['Alerts', '/notifications', null],
         ['Profile', '/profile', null],
         ['Help & feedback', '/support', null],

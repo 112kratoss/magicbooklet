@@ -5,7 +5,7 @@ import { MCP_POSTS_ROUTE_PATH, MCP_ROUTE_PATH } from '@/lib/agent-token';
  * each registers and in the words that go with them.
  *
  * - `full`, at `/api/mcp`: every tool. Creators add it by URL, through the Claude Code plugin or
- *   from the setup page (`/developers/mcp`).
+ *   from the setup page (`/mcp`).
  * - `posts`, at `/api/mcp/posts`: the tools that stage a file, publish, read and delete a post
  *   and list the creator's creations. Nothing on it starts a run, prices one, enhances a prompt
  *   or spends a credit. It exists because Claude's connectors directory lists no connector that

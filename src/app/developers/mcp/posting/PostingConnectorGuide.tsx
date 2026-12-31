@@ -11,8 +11,8 @@ import {
 import { MCP_POSTS_PAGE_LIMITS, MCP_POSTS_TOOL_SUMMARIES } from '@/lib/mcp-posts-tool-summaries';
 import { buildBreadcrumbSchema } from '@/lib/seo';
 
-import CopyableCode from '../CopyableCode';
-import { CONTROLS, Code, HighlightGrid, StepList, type Highlight, type SetupStep } from '../McpDeveloperGuide';
+import CopyableCode from '../../../mcp/CopyableCode';
+import { CONTROLS, Code, HighlightGrid, StepList, type Highlight, type SetupStep } from '../../../mcp/setup-parts';
 
 const CAPABILITIES: Highlight[] = [
   {

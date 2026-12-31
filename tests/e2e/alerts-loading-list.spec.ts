@@ -217,7 +217,7 @@ test('a click on Alerts draws the list\'s place from the first frame and the row
   // 768px the top bar's bell is Alerts' one control.
   await page.goto('/notifications', COLD_PAGE);
   await expect(page.getByRole('heading', { name: 'E2E alert 6' })).toBeVisible(COLD_PAGE);
-  await page.goto('/developers/mcp', COLD_PAGE);
+  await page.goto('/mcp', COLD_PAGE);
   const bell = page.getByRole('link', { name: 'Open alerts' });
   await expect(bell).toBeVisible(COLD_PAGE);
   await hydrated(page);

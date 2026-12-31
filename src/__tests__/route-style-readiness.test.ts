@@ -51,6 +51,7 @@ const PUBLIC_ROUTE_DIRECTORIES = new Set([
   'feed',
   'login',
   'marketplace',
+  'mcp',
   'models',
   'notifications',
   'pricing',

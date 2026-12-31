@@ -17,7 +17,7 @@ import {
   type ConnectedApp,
   type ConnectedAppsClient,
 } from '@/lib/connected-apps';
-import { MCP_DEVELOPERS_PAGE_PATH } from '@/lib/mcp-client-directory';
+import { MCP_PAGE_PATH } from '@/lib/mcp-client-directory';
 import { supabase } from '@/lib/supabase';
 
 type ListState =
@@ -154,7 +154,7 @@ export default function ConnectedApps({ client }: { client?: ConnectedAppsClient
         eyebrow={CONNECTED_APPS_COPY.eyebrow}
         title={CONNECTED_APPS_COPY.title}
         description={CONNECTED_APPS_COPY.description}
-        actionHref={MCP_DEVELOPERS_PAGE_PATH}
+        actionHref={MCP_PAGE_PATH}
         actionLabel={CONNECTED_APPS_COPY.guideLabel}
         actionIcon={BookOpenText}
         // No prefetch: a visit to profile settings does not fetch the guide on sight.

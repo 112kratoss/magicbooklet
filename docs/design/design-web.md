@@ -133,7 +133,7 @@ Rules:
 - **Elevation:** `--ui-shadow-panel` for floating panels and `--ui-shadow-card-hover` for a lifted interactive card. Most surfaces need none, and there are no inline `shadow-[...]` strings.
 - **Motion:**
   - Durations are `--ui-duration-fast` 160ms, `--ui-duration-base` 180ms and `--ui-duration-reveal` 240ms, on `--ui-ease-standard` (`cubic-bezier(0.2, 0, 0, 1)`).
-  - Entrances use `.ui-enter`, `.ui-enter-pop`, and `.ui-stagger` (35ms steps).
+  - Entrances use `.ui-enter`, `.ui-enter-pop`, and `.ui-stagger` (35ms steps). `.ui-enter-in-turn` spaces `.ui-enter` by 140ms a line, by `--turn`, for lines that answer one another (the example on `/mcp`).
   - `prefers-reduced-motion` cuts every animation and transition to nothing and turns off smooth scrolling, app-wide.
   - **The first sign-up intro** (`src/components/onboarding/FirstSignUpIntro.tsx`, the app's first-open intro, over `/onboarding`'s name step once per browser; owner, 2026-11-09) keeps the app's own clock (`src/lib/first-sign-up-intro-timeline.ts`, held to the app's by its test) rather than these durations: the words, their notes and the dust are drawn on a canvas, released as the dust goes, and the note from the team runs on the Web Animations API. Under reduced motion it still cross-fades, the words to the note, with no dust and no writing: the app-wide rule stops CSS animations, and these fades are opacity alone.
 
@@ -442,6 +442,7 @@ The app's one sign-in page (`ugc-mobile/components/sign-in-wall.tsx`, #731) on t
 - **Also on the public sheet:** `/models`, `/blog`, `/alternatives` and the legal pages. All are public, so they stay on `globals.css`.
   - A cost table keeps every column in sight on a phone (sweep of 2026-11-17, where a phone saw the Model column alone): where its table's box is under 600px `/models` folds its three cost columns into one beside the model, "Per run" (credits, ₹ and $ stacked), a container query, since a tablet's window also holds the side navigation, and a model page's settings and cost-at-scale tables are as wide as the column, their values wrapping.
   - A blog card is the `article`, and its title's link covers it (the link's `::after`), so the link is named by the title and the card draws its focus ring (`.blog-post-card`, an outline under forced colours, which drop shadows): a link around an article has no name in Chrome.
+  - The agents' setup page (`/mcp`, owner, 2026-12-31) has a tab for each app, an icon over its name with a coral line under the chosen one, five across a phone; from 1024px they are one line that stays under the top bar. The headline names the chosen app, two cards sit under it from 1280px (three steps, and an example of asking drawn in our own style, a chat or a terminal), then the prompt cards, whose buttons follow the tab. An app's mark is a drawing of what it is on its maker's colour, never its logo.
   - A value a person copies on the MCP setup pages (`CopyableCode`) wraps at its box's edge, so it reads whole at every width; a grid that holds one is `grid-cols-1` below its breakpoint, since an implicit column grows to its widest line.
 
 ## Avoid Checklist
