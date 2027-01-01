@@ -10,7 +10,8 @@ import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
 import { editOf, made } from './video-edit-test-support';
 
-const site = vi.hoisted(() => ({ madeBy: '', long: 0, pictures: 0, settings: {} as Record<string, unknown>, unread: false }));
+const site = vi.hoisted(() => ({ madeBy: '', long: 0, pictures: 0, settings: {} as Record<string, unknown>, unread: false, prompt: '', start: null as null | 'there' | 'gone', file: 'ready', failed: null as null | { pictures: number[]; settings: Record<string, unknown> } }));
+const FAILED = '00000000-0000-4000-8000-000000000099';
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
 
 vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ session: null, credits: 10_000 }) }));
@@ -22,8 +23,11 @@ vi.mock('@/lib/use-remix-source-read', () => ({
   // How the clip was filmed, as the site answers its creator.
   readRemixSource: async ({ id }: { id: string }) => {
     if (site.unread) throw new Error('offline');
-    const elements = Array.from({ length: site.pictures }, (_, at) => ({ id: `el-${at}`, displayName: `Picture ${at + 1}`, handle: `@picture_${at + 1}`, url: `https://media.example.supabase.co/${at}.png` }));
-    return { generation: { id, title: '', prompt: '', category: 'video', model: site.madeBy }, result: null, inputs: { video: { referenceMode: site.pictures > 0 ? 'elements' : 'frames', startFrame: null, endFrame: null, elements } }, workflowSettings: site.settings, restoreIssues: [] };
+    const { failed } = site;
+    const again = id.endsWith('99') && failed ? failed : null;
+    const settings = again?.settings ?? site.settings;
+    const elements = (again?.pictures ?? Array.from({ length: site.pictures }, (_, at) => at)).map((at) => ({ id: `el-${at}`, displayName: `Picture ${at + 1}`, handle: `@picture_${at + 1}`, url: `https://media.example.supabase.co/${at}.png` }));
+    return { generation: { id, title: '', prompt: '', category: 'video', model: site.madeBy }, result: null, inputs: { video: { referenceMode: elements.length > 0 ? 'elements' : 'frames', startFrame: site.start && !again ? { kind: 'image', url: site.start === 'there' ? 'https://media.example.supabase.co/start.png' : null } : null, endFrame: null, elements } }, workflowSettings: settings, restoreIssues: site.start === 'gone' && !again ? ['video-start-frame'] : [] };
   },
 }));
 vi.mock('@/lib/use-creator-quote', () => ({
@@ -32,22 +36,27 @@ vi.mock('@/lib/use-creator-quote', () => ({
 vi.mock('@/lib/use-video-edit', () => ({
   useEditDoc: () => editOf(site.long),
   useEditFilming: () => ({ starting: null, trouble: null, fresh: new Map() }),
-  useEditListed: () => ({ model: site.madeBy, prompt: 'They fight on the roof.' }),
+  useEditListed: () => ({ model: site.madeBy, prompt: site.prompt || 'They fight on the roof.' }),
   useEditRoom: () => ({ filming: { forget() {} } }),
-  useEditSource: () => ({ state: 'ready', url: 'blob:x', width: 1280, height: 720, seconds: site.long }),
+  useEditSource: () => (site.file !== 'ready' ? { state: site.file } : { state: 'ready', url: 'blob:x', width: 1280, height: 720, seconds: site.long }),
 }));
 
 const words = VIDEO_EDIT_WORDS.ai;
 /** The row in the shot's panel and the form it opens, of a shot that this model made this long, all of it used or a part. */
 async function draw(madeBy: string, long: number, part?: { in: number; out: number } | null, over: Partial<typeof site> & { kind?: 'take' | 'next' } = {}) {
   const { kind = 'take', ...how } = over;
-  Object.assign(site, { madeBy, long, pictures: 0, settings: {}, unread: false }, how);
+  Object.assign(site, { madeBy, long, pictures: 0, settings: {}, unread: false, prompt: '', start: null, file: 'ready', failed: null }, how);
   const film = editOf(long);
   const [shot] = (part ? made(trimShot(film, film.shots[0].id, part)) : film).shots;
   render(
     <EditFilmDesk>
       <TakeRow shot={shot} onOpen={() => undefined} />
-      <FilmForm place={{ kind, shotId: shot.id, nextId: null }} shot={shot} next={null} />
+      <FilmForm
+        place={{ kind, shotId: shot.id, nextId: null, ...(site.failed ? { insteadOf: 'failed-shot' } : {}) }}
+        shot={shot}
+        next={null}
+        instead={site.failed ? { ...shot, id: 'failed-shot', source: { kind: 'creation', id: FAILED } } : null}
+      />
     </EditFilmDesk>,
   );
   // Once it is known how the clip was filmed.
@@ -118,6 +127,15 @@ describe('what a new take is filmed from', () => {
     expect(screen.getByText(words.ownFewer(9, 12))).toBeInTheDocument();
   });
 
+  it('stays with its own pictures by another model when a name is taken out of the words', async () => {
+    await draw('happywan', 5, null, { pictures: 2, prompt: '@picture_1 fights on the roof.' });
+    fireEvent.click(screen.getByTitle(words.settings));
+    fireEvent.change(screen.getByLabelText(words.model), { target: { value: 'kling-4.5-preview' } });
+    expect(screen.getByLabelText(words.from)).toHaveDisplayValue(words.fromOwn(2));
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${words.takeWhat.replace('?', '\\?')}`, 'u')), { target: { value: 'She fights on the roof.' } });
+    expect(screen.getByLabelText(words.from)).toHaveDisplayValue(words.fromOwn(2));
+  });
+
   it('is its first picture where it had none, or where that could not be read, which is said', async () => {
     await draw('happywan', 5);
     expect(screen.queryByLabelText(words.from)).not.toBeInTheDocument();
@@ -131,7 +149,72 @@ describe('what a new take is filmed from', () => {
   });
 });
 
+describe('the picture a take starts on beside the others', () => {
+  const with2 = { pictures: 2, settings: { referenceMode: 'elements', resolution: '720p' } };
+
+  it('is said, and so is that it is gone, by a model that takes one there', async () => {
+    await draw('wan-2.7', 5, null, { ...with2, start: 'there' });
+    expect(screen.getByText(words.ownStart)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(words.from), { target: { value: 'first' } });
+    expect(screen.queryByText(words.ownStart)).not.toBeInTheDocument();
+  });
+
+  it('is said to be gone', async () => {
+    await draw('wan-2.7', 5, null, { ...with2, start: 'gone' });
+    expect(screen.getByText(words.ownStartLost)).toBeInTheDocument();
+    expect(screen.queryByText(words.ownStart)).not.toBeInTheDocument();
+  });
+});
+
+describe('the shape of a take while its clip is not here', () => {
+  const press = () => screen.getByRole('button', { name: /^Film it/u });
+
+  it('is the one it was filmed in, where no picture it began on decided it', async () => {
+    await draw('happywan', 5, null, { pictures: 2, settings: { aspectRatio: '9:16' }, file: 'loading' });
+    expect(press()).toBeEnabled();
+  });
+
+  it.each(['there', 'gone'] as const)('is waited for where it began on a picture that is %s', async (start) => {
+    await draw('kling-4.5-preview', 5, null, { settings: { aspectRatio: '16:9' }, file: 'loading', start });
+    fireEvent.click(screen.getByRole('switch', { name: words.keepFirst }));
+    expect(press()).toBeDisabled();
+    expect(screen.getByText(words.noShape)).toBeInTheDocument();
+  });
+});
+
+describe('filming again what failed', () => {
+  const along = () => screen.getByRole('switch', { name: words.along });
+  const going = () => within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('button', { pressed: true }).map((button) => button.getAttribute('aria-label'));
+
+  it('opens as it was asked for: with its people, those that were left out still out, and as sharp', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 3, prompt: 'She lands and turns.', failed: { pictures: [0, 2], settings: { referenceMode: 'elements', resolution: '1080P' } } });
+    expect(along()).toBeChecked();
+    expect(going()).toEqual(['Picture 1', 'Picture 3']);
+    expect(screen.getByTitle(words.settings)).toHaveTextContent('1080P');
+  });
+
+  it('opens with them by a model whose words say nothing of it', async () => {
+    await draw('wan-2.7', 5, null, { kind: 'next', pictures: 2, prompt: 'She lands and turns.', failed: { pictures: [0, 1], settings: { referenceMode: 'elements', resolution: '720p' } } });
+    expect(along()).toBeChecked();
+    expect(going()).toHaveLength(2);
+  });
+
+  it('opens from the last picture alone where it was asked for so', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 2, prompt: 'She lands and turns.', failed: { pictures: [], settings: { referenceMode: 'frames', resolution: '720P' } } });
+    expect(along()).not.toBeChecked();
+    expect(screen.getByTitle(words.settings)).toHaveTextContent('720P');
+  });
+});
+
 describe('what comes next', () => {
+  it('says how a name in the words can be sent, where turning its people on would send it', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 2 });
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${words.nextWhat.replace('?', '\\?')}`, 'u')), { target: { value: '@picture_1 lands.' } });
+    expect(screen.getByText(words.unsentYet(['@picture_1']))).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(new RegExp(`^${words.nextWhat.replace('?', '\\?')}`, 'u')), { target: { value: '@nobody lands.' } });
+    expect(screen.getByText(words.unsent(['@nobody']))).toBeInTheDocument();
+  });
+
   it('starts on the last picture alone, unless its people and places are to go along', async () => {
     await draw('happywan', 5, null, { kind: 'next', pictures: 2 });
     const along = screen.getByRole('switch', { name: words.along });

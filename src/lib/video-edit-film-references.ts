@@ -31,8 +31,12 @@ export interface FilmReference extends FilmStored {
 export interface FilmKept {
   model: string;
   references: FilmReference[];
-  /** The picture it began on beside them, for the models that take one there. */
+  /** It went by pictures, whether or not they are still there. */
+  byPictures: boolean;
+  /** The picture it began on, also beside them for the models that take one there. */
   start: FilmStored | null;
+  /** It began on a picture that cannot be had any more, or may have. Its shape is that picture's, whatever its settings say. */
+  startLost: boolean;
   /** Clips, tracks and named people it was filmed with as well: they are not sent from here, and that is said. */
   others: number;
   /** Pictures that are not there any more, or were never kept. */
@@ -66,10 +70,13 @@ export function filmNamesMissing(words: string, going: readonly Pick<FilmReferen
   return extractPromptHandles(words).filter((handle) => !named.has(handle));
 }
 
-/** What each of its pictures was prepared as, by its place among them, or nothing where none was. */
-function preparedOf(settings: Record<string, unknown>): Array<string | undefined> {
+/**
+ * What each of its pictures was prepared as, by its place among them, or nothing where none was. With one
+ * of them missing the places do not match any more, and one person's picture would go as another's.
+ */
+function preparedOf(settings: Record<string, unknown>, pictures: number): Array<string | undefined> {
   const images = (settings.seedanceAssets as { images?: unknown } | null | undefined)?.images;
-  return (Array.isArray(images) ? images : []).map((image: { assetId?: unknown; status?: unknown } | null) => (
+  return (Array.isArray(images) && images.length === pictures ? images : []).map((image: { assetId?: unknown; status?: unknown } | null) => (
     typeof image?.assetId === 'string' && image.assetId.trim() !== '' && image.status === 'active' ? image.assetId.trim() : undefined
   ));
 }
@@ -77,7 +84,8 @@ function preparedOf(settings: Record<string, unknown>): Array<string | undefined
 export function filmKept({ generation, inputs: { video }, workflowSettings, restoreIssues }: RemixSourceBundle): FilmKept {
   // The mode is no guide to them: a run with a clip or a sound beside its pictures reads as one from frames.
   const kept = video?.elements ?? [];
-  const prepared = preparedOf(workflowSettings);
+  const notKept = restoreIssues.includes('input-media-not-kept:image');
+  const prepared = notKept ? [] : preparedOf(workflowSettings, kept.length);
   const references = kept.flatMap(({ id, displayName, handle, url, storagePath, sourceGenerationId }, at) => (
     url ? [{ id, name: displayName, handle, url, storagePath: storagePath ?? null, sourceGenerationId: sourceGenerationId ?? null, ...(prepared[at] ? { assetId: prepared[at] } : {}) }] : []
   ));
@@ -87,9 +95,11 @@ export function filmKept({ generation, inputs: { video }, workflowSettings, rest
   return {
     model: generation.model,
     references,
+    byPictures,
     start: url ? { url, storagePath, sourceGenerationId } : null,
+    startLost: !url && (notKept || restoreIssues.includes('video-start-frame')),
     others: (video?.referenceVideos?.length ?? 0) + (video?.referenceAudios?.length ?? 0) + (video?.subjects?.length ?? 0),
-    lost: kept.length - references.length + (byPictures && restoreIssues.includes('input-media-not-kept:image') ? 1 : 0),
+    lost: kept.length - references.length + (byPictures && notKept ? 1 : 0),
     settings: Object.fromEntries(Object.entries(workflowSettings).filter((entry): entry is [string, CatalogPrimitive] => ['string', 'number', 'boolean'].includes(typeof entry[1]))),
   };
 }

@@ -52,7 +52,7 @@ export function createFilmKeptReads(read: (id: string) => Promise<RemixSourceBun
     want(id, by) {
       const state = states.get(id);
       if (by === 'form') {
-        if (state?.state !== 'known' || state.kept.lost > 0 || now() - state.at >= FILM_KEPT_GOOD_MS) ask(id);
+        if (state?.state !== 'known' || state.kept.lost > 0 || state.kept.startLost || now() - state.at >= FILM_KEPT_GOOD_MS) ask(id);
         return;
       }
       if (state) return;
