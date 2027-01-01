@@ -1,7 +1,7 @@
 'use client';
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ArrowRight, Check, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { ArrowRight, Check, Plus, RefreshCw, Sparkles, X, type LucideIcon } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Button, Text } from '@/components/DesignSystem';
@@ -16,7 +16,7 @@ import type { VideoEditAspect, VideoEditDoc, VideoEditShot } from '@/lib/video-e
 import type { FilmKeptReads, FilmKeptState } from '@/lib/video-edit-film-kept';
 import { FILM_BEGINS_ON, filmNamesMissing, filmReferencesFor, filmWordsOf, type FilmKept, type FilmReference } from '@/lib/video-edit-film-references';
 import { FILM_MODEL_FIRST, aspectOfSides, filmModels, filmNamesLast, filmNamesUnsent, filmPrompt, filmReferencesOf, filmRoom, filmRun, nearestLength, qualityKept, qualityOf, takeNote, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
-import { sameFilmPlace, type FilmPlace } from '@/lib/video-edit-filming-run';
+import { sameFilmPlace, type FilmPlace, type FilmState } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
 import { chooseTake, dropTake } from '@/lib/video-edit-ops';
 import type { StartState, StartTrouble } from '@/lib/video-edit-starts';
@@ -26,7 +26,7 @@ import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource }
 import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
 import { creatorPromptViolation } from '../../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
-import { EditIconButton, EditSelect, EditSwitch, EditTrouble } from './EditFields';
+import { EditIconButton, EditSelect, EditSwitch, EditTrouble, stayInPanel } from './EditFields';
 import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_ALONG_NAME_STYLE, FILM_ALONG_PICTURE_STYLE, FILM_ALONG_STYLE, FILM_ALONG_TILE_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.ai;
@@ -58,14 +58,18 @@ interface FilmDesk {
   retry(): void;
   /** The form that is open, and where its shot would go. */
   open: FilmPlace | null;
-  setOpen(place: FilmPlace | null): void;
+  setOpen: Dispatch<SetStateAction<FilmPlace | null>>;
   /** Remembers what the form for this place says as it is sent. */
   sending(place: FilmPlace): void;
   /**
    * Puts the form for this place away, and no other that was opened since: what was asked for in it is on
-   * its way. Where somebody wrote on in it, or has their hand in it, it stays with their words, and false is answered.
+   * its way. Where somebody wrote on in it, or has their hand in its words, it stays with them.
    */
-  done(place: FilmPlace, isHandIn?: boolean): boolean;
+  done(place: FilmPlace): void;
+  /** What is drawn says here what becomes of a shot, until the answer is called. */
+  tells(isHere: (place: FilmPlace) => boolean): () => void;
+  /** Whether what became of this shot is read on the screen now. */
+  isTold(place: FilmPlace): boolean;
   draftOf(place: FilmPlace): Draft;
   keepDraft(place: FilmPlace, draft: Draft): void;
   /** What a shot after the last one costs as it is first offered. Null until it is known. */
@@ -86,11 +90,26 @@ const draftKey = ({ kind, shotId, insteadOf }: FilmPlace, doc: VideoEditDoc): st
 
 const placeKey = ({ kind, shotId, insteadOf }: FilmPlace): string => insteadOf ?? `${kind}-${shotId}`;
 
+/** Whether the form between two shots is open, by the second of the two: what is filmed there comes to stand before that one, in place of the first. */
+export const gapFormIsOpen = (open: FilmPlace | null, nextId: string | null): boolean => open?.kind === 'gap' && open.insteadOf === undefined && open.nextId === nextId;
+/** Where a form that stays open goes on once its shot has come. Between two shots that is behind the new one, which stands right behind the first of them. */
+const placeBehind = (place: FilmPlace, { shots }: VideoEditDoc): FilmPlace => {
+  const at = place.kind === 'gap' && place.insteadOf === undefined ? shots.findIndex(({ id }) => id === place.shotId) : -1;
+  return at < 0 ? place : { ...place, shotId: shots[at + 1].id };
+};
+
+/** Somebody is writing what is to be filmed. Only one form is ever drawn, and it is the one that is open. */
+const isHandInForm = (): boolean => document.activeElement?.matches('[data-edit-film] textarea') ?? false;
+
 const DeskContext = createContext<FilmDesk | null>(null);
 export function useFilmDesk(): FilmDesk {
   const desk = useContext(DeskContext);
   if (!desk) throw new Error('useFilmDesk is used outside an open edit.');
   return desk;
+}
+function useTells(isHere: (place: FilmPlace) => boolean): void {
+  const { tells } = useFilmDesk();
+  useEffect(() => tells(isHere));
 }
 
 const pick = (models: readonly FilmModel[], wanted: string | null): FilmModel | null => (
@@ -126,8 +145,15 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     if (all && listed) ensureDetails(listed.split(','));
   }, [all, listed, ensureDetails]);
   const [open, setOpen] = useState<FilmPlace | null>(null);
+  // For what is heard long after the press, from a form that is no longer drawn.
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  const [tellers] = useState(() => new Set<(place: FilmPlace) => boolean>());
   const [drafts] = useState(() => new Map<string, Draft>());
   const [sent] = useState(() => new Map<string, { key: string; draft: Draft | undefined }>());
+  const { studio } = useEditRoom();
   const doc = useEditDoc();
   const { aspect } = doc;
   const models = useMemo(() => catalog.catalog?.models ?? [], [catalog.catalog]);
@@ -151,16 +177,26 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
       const key = draftKey(place, doc);
       sent.set(placeKey(place), { key, draft: drafts.get(key) });
     },
-    done(place, isHandIn = false) {
-      const { key, draft } = sent.get(placeKey(place)) ?? { key: draftKey(place, doc), draft: undefined };
-      if (isHandIn || drafts.get(key) !== draft) {
-        pushToast({ tone: 'success', message: words.goesOn });
-        return false;
-      }
+    done(place) {
+      // By what was filmed as it was sent: words for another take are for that clip, whatever was put in its place since.
+      const { key, draft: asked } = sent.get(placeKey(place)) ?? { key: draftKey(place, doc), draft: undefined };
+      const draft = drafts.get(key);
       drafts.delete(key);
-      setOpen((now) => (sameFilmPlace(now, place) ? null : now));
-      return true;
+      if (draft === asked && !(sameFilmPlace(openNow.current, place) && isHandInForm())) {
+        setOpen((now) => (sameFilmPlace(now, place) ? null : now));
+        return;
+      }
+      pushToast({ tone: 'success', message: words.goesOn });
+      const now = studio.getState().doc;
+      const { shotId } = placeBehind(place, now);
+      if (draft) drafts.set(shotId === place.shotId ? key : draftKey({ ...place, shotId }, now), draft);
+      setOpen((form) => (form && sameFilmPlace(form, place) ? { ...form, shotId } : form));
     },
+    tells(isHere) {
+      tellers.add(isHere);
+      return () => void tellers.delete(isHere);
+    },
+    isTold: (place) => [...tellers].some((isHere) => isHere(place)),
     draftOf: (place) => drafts.get(draftKey(place, doc)) ?? EMPTY_DRAFT,
     keepDraft: (place, draft) => void drafts.set(draftKey(place, doc), draft),
     nextCost: price.status === 'ready' ? price.quote?.costCredits ?? null : null,
@@ -195,10 +231,11 @@ function takeAsKept(model: FilmModel, kept: FilmKept | null): Pick<FilmAsk, 'qua
   return { quality: qualityKept(model, settings), ...(settings ? { settings } : {}) };
 }
 
-/** One way to film with AI: what it does, and what it costs as it is first offered. */
-export function FilmRow({ label, about, cost = null, onOpen }: { label: string; about: string; cost?: number | null; onOpen: () => void }) {
+/** One way to film with AI, or another thing to choose beside it: what it does, and what it costs as it is first offered. */
+export function FilmRow({ icon: Icon, label, about, cost = null, onOpen }: { icon?: LucideIcon; label: string; about: string; cost?: number | null; onOpen: () => void }) {
   return (
     <button type="button" className="ui-focus-ring w-full" style={FILM_ROW_STYLE} onClick={onOpen}>
+      {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden /> : null}
       <span className="min-w-0 flex-1">
         <Text as="span" variant="label" className="block">{label}</Text>
         <Text as="span" variant="bodySm" className="block">{about}</Text>
@@ -233,6 +270,49 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
   const note = ask ? takeNote(shot, seconds) : null;
   const about = note === 'shorter' ? words.newTakeShorter(seconds, shot.long) : note === 'whole' ? words.newTakeWhole(shot.long) : words.newTakeAbout;
   return <FilmRow label={words.newTake} about={about} cost={price.status === 'ready' ? price.quote?.costCredits ?? null : null} onOpen={onOpen} />;
+}
+
+/** The part between two shots, priced as its form will open: with what was chosen in it before, where it was open before. */
+export function GapRow({ icon, place, shot, next, onOpen }: { icon: LucideIcon; place: FilmPlace; shot: VideoEditShot; next: VideoEditShot; onOpen: () => void }) {
+  const { models, revision, draftOf, retry } = useFilmDesk();
+  const { aspect } = useEditDoc();
+  const [starts, ends] = [useEditSource(shot.source), useEditSource(next.source)];
+  const { modelId, seconds, quality } = draftOf(place);
+  const ask = useMemo<FilmAsk | null>(() => {
+    const model = pick(filmModels(models, 'gap'), modelId);
+    if (!model || !revision) return null;
+    const chosen = (quality !== null ? qualityOf(model, quality) : undefined) ?? model.quality;
+    return { kind: 'gap', model, revision, words: '', seconds: nearestLength(model, seconds ?? GAP_SECONDS), quality: chosen, aspect, fromPicture: true };
+  }, [models, revision, modelId, seconds, quality, aspect]);
+  const price = useFilmPrice(ask, retry);
+  return (
+    <FilmRow
+      icon={icon}
+      label={VIDEO_EDIT_WORDS.shot.film}
+      about={canStartOn(starts) && canStartOn(ends) ? words.gapRow : words.notReady}
+      cost={price.status === 'ready' ? price.quote?.costCredits ?? null : null}
+      onOpen={onOpen}
+    />
+  );
+}
+
+/** Why a shot was not filmed. */
+const whyNot = (trouble: Exclude<NonNullable<FilmState['trouble']>, { why: 'unsure' }>): string => {
+  switch (trouble.why) {
+    case 'picture': return words.trouble.picture;
+    case 'room': return VIDEO_EDIT_WORDS.refused[trouble.refusal];
+    case 'price': return words.trouble.priced;
+    case 'models': return words.trouble.models;
+    default: return trouble.message;
+  }
+};
+
+/** What became of a press whose form was put away before there was an answer: it is still being sent, or it was not filmed, and why. */
+export function FilmNews({ isHere }: { isHere: (place: FilmPlace) => boolean }) {
+  const { starting, trouble } = useEditFilming();
+  useTells(isHere);
+  if (starting && isHere(starting)) return <span role="status"><Text as="span" variant="bodySm">{words.sending}</Text></span>;
+  return trouble && trouble.why !== 'unsure' && isHere(trouble.place) ? <EditTrouble>{whyNot(trouble)}</EditTrouble> : null;
 }
 
 /** The picture one of the two shots beside a gap has at that edge, drawn from the clip itself. */
@@ -277,12 +357,15 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const [showSettings, setShowSettings] = useState(false);
   const [asked, setAsked] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
+  // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
+  const here = trouble && (trouble.why === 'unsure' || sameFilmPlace(trouble.place, place)) ? trouble : null;
   const change = (patch: Partial<Draft>) => {
     const now = { ...draft, ...patch };
     setDraft(now);
     desk.keepDraft(place, now);
-    if (trouble) filming.forget();
+    if (here) filming.forget();
   };
+  useTells((other) => sameFilmPlace(other, place));
   useEffect(() => {
     field.current?.focus({ preventScroll: true });
   }, []);
@@ -337,8 +420,6 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const price = useFilmPrice(priced, desk.retry);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
-  // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
-  const here = trouble && (trouble.why === 'unsure' || sameFilmPlace(trouble.place, place)) ? trouble : null;
   const busy = starting !== null;
   const mine = sameFilmPlace(starting, place);
   const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
@@ -363,13 +444,14 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     // What goes is what is shown, at the price that is shown. Its links may be old ones: the site signs them anew.
     const placed = await filming.film(place, ask, (run) => (sent = webCatalogStartRequest(run, price)));
     if (placed) {
-      // A form that stays, between two shots, is empty for the next one.
-      if (desk.done(place, field.current !== null && field.current === document.activeElement)) setDraft(EMPTY_DRAFT);
+      desk.done(place);
       return;
     }
-    const why = filming.getState().trouble?.why;
-    if (why === 'price' && sent) price.costChanged(sent);
-    if (why === 'models') desk.retry();
+    const { trouble: left } = filming.getState();
+    if (left?.why === 'price' && sent) price.costChanged(sent);
+    if (left?.why === 'models') desk.retry();
+    // Gone on to another place meanwhile, or this one is no more: the next shot that is asked for would wipe it unread.
+    if (left && left.why !== 'unsure' && !desk.isTold(place)) pushToast({ tone: 'error', message: words.trouble.elsewhere(whyNot(left)), durationMs: 8000 });
   };
 
   /** Leaves one of its pictures out, or puts it back. Without the last of them it is filmed as if it had none. */
@@ -386,7 +468,17 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     <section style={EDIT_STACK_STYLE} aria-label={title} data-edit-film={kind}>
       <div style={EDIT_BETWEEN_STYLE}>
         <Text as="h2" variant="cardTitle">{title}</Text>
-        {kind === 'gap' && !instead ? null : <EditIconButton icon={X} label={words.cancel} onClick={() => desk.setOpen(null)} />}
+        <EditIconButton
+          icon={X}
+          label={words.cancel}
+          small
+          onClick={() => {
+            // What went wrong was read here, and is not said again where the form was opened. Of another shot it is still to be read.
+            if (here) filming.forget();
+            desk.setOpen(null);
+            stayInPanel();
+          }}
+        />
       </div>
       <Text variant="bodySm">{kind === 'gap' ? words.gapAbout : kind === 'next' ? words.nextAbout : words.takeAbout}</Text>
       {kind === 'gap' && next ? (
@@ -497,11 +589,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
         </div>
       ) : (
         <>
-          {here ? (
-            <EditTrouble>
-              {here.why === 'picture' ? words.trouble.picture : here.why === 'room' ? VIDEO_EDIT_WORDS.refused[here.refusal] : here.why === 'price' ? words.trouble.priced : here.why === 'models' ? words.trouble.models : here.message}
-            </EditTrouble>
-          ) : null}
+          {here ? <EditTrouble>{whyNot(here)}</EditTrouble> : null}
           {short ? <Text variant="bodySm">{words.short(cost, balance)}</Text> : null}
           {short || here?.why === 'credits' ? (
             <Button variant={short ? 'primary' : 'secondary'} onClick={() => openCreditTopUp(cost !== null && balance !== null ? { cost, balance } : null)}>{words.topUp}</Button>

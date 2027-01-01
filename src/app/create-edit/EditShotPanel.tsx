@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { Copy, Replace, Scissors, Snowflake, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { Copy, Replace, Scissors, Snowflake, Trash2, X } from 'lucide-react';
 
-import { Button, Text } from '@/components/DesignSystem';
+import { Button, SegmentedControl, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import {
   VIDEO_EDIT_AIRS, VIDEO_EDIT_DRAWN, VIDEO_EDIT_FITS, VIDEO_EDIT_LIMITS, VIDEO_EDIT_MOVES, VIDEO_EDIT_PACES, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RAMPS, VIDEO_EDIT_SHAKES, VIDEO_EDIT_TURNS,
@@ -16,16 +16,16 @@ import {
   chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
 } from '@/lib/video-edit-ops';
 import { takeOutShot } from '@/lib/video-edit-row-place';
-import { asSeen } from '@/lib/video-edit-sources';
+import { asSeen, type EditSourceState } from '@/lib/video-edit-sources';
 import { stillTrims } from '@/lib/video-edit-still';
 import { framePlaceAt, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { fileOfRoom, useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion } from '@/lib/use-video-edit';
+import { fileOfRoom, useEditDoc, useEditListed, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
-import { filmFormOf, filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
+import { filmFormOf, filmPlace, FilmForm, FilmNews, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, signed, times, useEditWork } from './EditFields';
-import { EDIT_BETWEEN_STYLE, EDIT_FIELD_PAIR_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TRIO_STYLE, FILM_CARD_STYLE, TAKE_DROP_MARK_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_FIELD_PAIR_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TABS_STYLE, EDIT_TRIO_STYLE, FILM_CARD_STYLE, TAKE_DROP_MARK_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
 const L = VIDEO_EDIT_LIMITS;
@@ -97,11 +97,16 @@ function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
   );
 }
 
-export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace: (shotId: string) => void }) {
-  const { studio, player } = useEditRoom();
+const SHOT_TABS = ['edit', 'sound', 'look', 'ai'] as const;
+export type ShotTab = (typeof SHOT_TABS)[number];
+
+/** Everything that can be done to a shot, in four tabs. `tab` is the one that was opened last, for whichever shot. */
+export function ShotPanel({ placed, tab, onTab, onReplace }: { placed: PlacedShot; tab: ShotTab; onTab: (tab: ShotTab) => void; onReplace: (shotId: string) => void }) {
+  const { studio } = useEditRoom();
   const desk = useFilmDesk();
   const plan = useEditPlan();
-  const { starting } = useEditFilming();
+  const id = useId();
+  const strip = useRef<HTMLDivElement | null>(null);
   const { shot, index } = placed;
   const source = useEditSource(shot.source);
   const isClip = shot.media === 'clip';
@@ -110,13 +115,14 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
   const form = filmFormOf(desk.open, placed, plan);
   // Another take of another clip is another form.
   if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}-${form.place.kind === 'take' && shot.source.kind === 'creation' ? shot.source.id : ''}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
-  // A plain colour has nothing in it to go on from.
-  const canFilm = shot.source.kind !== 'card' && (source.state === 'ready' || source.state === 'loading');
+  // A picture has no sound, and a plain colour has nothing in it to go on from.
+  const tabs = SHOT_TABS.filter((each) => (each === 'sound' ? isClip : each !== 'ai' || shot.source.kind !== 'card'));
+  const here = tabs.includes(tab) ? tab : 'edit';
   // One that stops short of its clip's end was filmed to meet the shot after it.
   const between = next && shot.out < shot.long;
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="shot">
-      <PanelTitle title={words.shot.title(index + 1)} about={words.shot.long(placed.end - placed.start)} />
+      <PanelTitle title={words.shot.title(index + 1)} about={words.shot.long(placed.end - placed.start)} onClose={() => studio.select(null)} />
       {source.state === 'filming' ? (
         <div style={FILM_CARD_STYLE} role="status">
           <Text variant="label" className="animate-pulse motion-reduce:animate-none">{words.stage.states.filming}</Text>
@@ -130,23 +136,37 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
         </div>
       ) : null}
       <FreshTake shot={shot} />
-      {canFilm ? (
-        <div style={EDIT_TIGHT_STACK_STYLE}>
-          <Text as="h3" variant="label">{words.shot.film}</Text>
-          {isClip && shot.source.kind === 'creation' ? <TakeRow shot={shot} onOpen={() => desk.setOpen(filmPlace('take', shot.id))} /> : null}
-          <FilmRow label={isClip ? words.ai.continueIt : words.ai.bring} about={isClip ? words.ai.continueAbout : words.ai.bringAbout} cost={desk.nextCost} onOpen={() => desk.setOpen(filmPlace('next', shot.id))} />
-          {isClip && shot.source.kind === 'file' ? <Text variant="bodySm">{words.ai.newTakeNone}</Text> : null}
-          {starting && starting.shotId === shot.id ? <span role="status"><Text as="span" variant="bodySm">{words.ai.sending}</Text></span> : null}
-        </div>
-      ) : null}
-      {isClip && shot.takes.length > 1 ? (
-        <div style={EDIT_TIGHT_STACK_STYLE}>
-          <Text as="h3" variant="label">{words.shot.takes}</Text>
-          <div style={EDIT_TRIO_STYLE}>
-            {shot.takes.map((id, at) => <Take key={id} shot={shot} id={id} n={at + 1} />)}
-          </div>
-        </div>
-      ) : null}
+      <FilmNews isHere={({ kind, shotId, insteadOf }) => (insteadOf === undefined ? kind !== 'gap' && shotId === shot.id : insteadOf === shot.id)} />
+      <div ref={strip} style={EDIT_TABS_STYLE}>
+        <SegmentedControl<ShotTab>
+          role="tab"
+          size="compact"
+          ariaLabel={words.shot.tabsOf(index + 1)}
+          value={here}
+          options={tabs.map((value) => ({ value, label: words.shot.tabs[value], id: `${id}-${value}`, controls: `${id}-panel` }))}
+          onChange={(chosen) => {
+            onTab(chosen);
+            // Another tab is read from its top.
+            strip.current?.closest('[data-edit-side]')?.scrollTo({ top: 0 });
+          }}
+        />
+      </div>
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${here}`} style={EDIT_STACK_STYLE} data-edit-tab={here}>
+        {here === 'edit' ? <EditTab shot={shot} onReplace={onReplace} />
+          : here === 'sound' ? <OwnSoundFields placed={placed} />
+            : here === 'look' ? <LookTab placed={placed} before={earlier} />
+              : <FilmTab shot={shot} state={source.state} />}
+      </div>
+    </div>
+  );
+}
+
+/** Where it begins and ends, how fast it goes, and what is done to it as a whole. */
+function EditTab({ shot, onReplace }: { shot: VideoEditShot; onReplace: (shotId: string) => void }) {
+  const { studio, player } = useEditRoom();
+  const isClip = shot.media === 'clip';
+  return (
+    <>
       {isClip ? (
         <div style={EDIT_TIGHT_STACK_STYLE}>
           <Text as="h3" variant="label">{words.shot.trim}</Text>
@@ -155,7 +175,6 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
             <EditSeconds label={words.shot.end} value={shot.out} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { out: value }))} />
           </div>
           <Holds shot={shot} />
-          <OwnCuts shot={shot} />
         </div>
       ) : (
         <>
@@ -163,29 +182,58 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
           <RunOn shot={shot} />
         </>
       )}
+      {isClip ? <SpeedField shot={shot} /> : null}
       <div style={EDIT_PAIR_STYLE}>
         <Button variant="secondary" icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.shot.split}</Button>
         {isClip ? <Button variant="secondary" icon={Snowflake} iconPosition="start" onClick={() => void studio.change((doc) => holdAt(doc, player.getState().time))}>{words.shot.hold}</Button> : null}
         <Button variant="secondary" icon={Copy} iconPosition="start" onClick={() => void studio.change((doc) => duplicateShot(doc, shot.id))}>{words.shot.copy}</Button>
-        {isClip ? <Button variant="secondary" icon={shot.muted ? Volume2 : VolumeX} iconPosition="start" onClick={() => void studio.change((doc) => setShot(doc, shot.id, { muted: !shot.muted }))}>{shot.muted ? words.shot.unmute : words.shot.mute}</Button> : null}
         <Button variant="secondary" icon={Replace} iconPosition="start" onClick={() => onReplace(shot.id)}>{words.shot.replace}</Button>
-        <Button
-          variant="secondary"
-          icon={Trash2}
-          iconPosition="start"
-          onClick={() => void takeOutShot(studio, shot.id)}
-        >
-          {words.shot.remove}
-        </Button>
+        <Button variant="secondary" icon={Trash2} iconPosition="start" onClick={() => void takeOutShot(studio, shot.id)}>{words.shot.remove}</Button>
       </div>
-      <div>
-        {isClip ? <EditSection title={words.shot.pace}><PaceFields shot={shot} /></EditSection> : null}
-        {isClip ? <EditSection title={words.shot.sound}><OwnSoundFields placed={placed} /></EditSection> : null}
-        <EditSection title={words.shot.picture}><PictureFields placed={placed} /></EditSection>
-        <EditSection title={words.shot.colour}><ColourFields placed={placed} before={earlier} /></EditSection>
-        <EditSection title={words.shot.air} open={shot.air !== undefined}><AirFields shot={shot} /></EditSection>
-      </div>
+      {isClip ? (
+        <>
+          <OwnCuts shot={shot} />
+          <EditSection title={words.shot.pace} open={shot.ramp !== undefined || shot.drawn !== undefined || shot.source.back === true}><PaceFields shot={shot} /></EditSection>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** What is seen of it: how it lies in the shape, its colour, and what is drawn over it. */
+function LookTab({ placed, before }: { placed: PlacedShot; before: PlacedShot | undefined }) {
+  return (
+    <div>
+      <EditSection title={words.shot.picture}><PictureFields placed={placed} /></EditSection>
+      <EditSection title={words.shot.colour}><ColourFields placed={placed} before={before} /></EditSection>
+      <EditSection title={words.shot.air} open={placed.shot.air !== undefined}><AirFields shot={placed.shot} /></EditSection>
     </div>
+  );
+}
+
+/** What can be filmed from it, and the takes there are. */
+function FilmTab({ shot, state }: { shot: VideoEditShot; state: EditSourceState['state'] }) {
+  const desk = useFilmDesk();
+  const isClip = shot.media === 'clip';
+  return (
+    <>
+      {state === 'ready' || state === 'loading' ? (
+        <div style={EDIT_TIGHT_STACK_STYLE}>
+          <Text as="h3" variant="label">{words.shot.film}</Text>
+          {isClip && shot.source.kind === 'creation' ? <TakeRow shot={shot} onOpen={() => desk.setOpen(filmPlace('take', shot.id))} /> : null}
+          <FilmRow label={isClip ? words.ai.continueIt : words.ai.bring} about={isClip ? words.ai.continueAbout : words.ai.bringAbout} cost={desk.nextCost} onOpen={() => desk.setOpen(filmPlace('next', shot.id))} />
+          {isClip && shot.source.kind === 'file' ? <Text variant="bodySm">{words.ai.newTakeNone}</Text> : null}
+        </div>
+      ) : <Text variant="bodySm">{state === 'filming' ? words.ai.notFilmedYet : words.ai.notHere}</Text>}
+      {isClip && shot.takes.length > 1 ? (
+        <div style={EDIT_TIGHT_STACK_STYLE}>
+          <Text as="h3" variant="label">{words.shot.takes}</Text>
+          <div style={EDIT_TRIO_STYLE}>
+            {shot.takes.map((id, at) => <Take key={id} shot={shot} id={id} n={at + 1} />)}
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -230,14 +278,19 @@ function OwnCuts({ shot }: { shot: VideoEditShot }) {
   return <Button variant="secondary" pending={busy !== null} disabled={state !== 'ready'} onClick={split}>{busy ? words.shot.cutting : words.shot.cuts}</Button>;
 }
 
+function SpeedField({ shot }: { shot: VideoEditShot }) {
+  const { set, done } = useShotChange(shot);
+  return <EditSlider label={words.shot.speed} value={shot.speed} min={L.speedMin} max={L.speedMax} step={0.05} show={times} onChange={(speed) => set({ speed }, 'speed')} onDone={done} />;
+}
+
+/** The rest about how fast it goes. */
 function PaceFields({ shot }: { shot: VideoEditShot }) {
   const { studio } = useEditRoom();
   const plan = useEditPlan();
-  const { set, done } = useShotChange(shot);
+  const { set } = useShotChange(shot);
   const clips = plan.shots.filter((other) => other.shot.media === 'clip');
   return (
     <>
-      <EditSlider label={words.shot.speed} value={shot.speed} min={L.speedMin} max={L.speedMax} step={0.05} show={times} onChange={(speed) => set({ speed }, 'speed')} onDone={done} />
       <EditSelect<VideoEditRamp | 'even'>
         label={words.shot.ramp}
         value={shot.ramp ?? 'even'}
@@ -258,7 +311,7 @@ function PaceFields({ shot }: { shot: VideoEditShot }) {
   );
 }
 
-/** How loud the clip's own sound is, what it sounds like, how it comes and goes, and the way to make it a sound of its own. */
+/** Whether the clip's own sound is on, how loud it is, what it sounds like, how it comes and goes, and the way to make it a sound of its own. */
 function OwnSoundFields({ placed }: { placed: PlacedShot }) {
   const { studio } = useEditRoom();
   const { shot, index, start, end, from, to } = placed;
@@ -267,6 +320,7 @@ function OwnSoundFields({ placed }: { placed: PlacedShot }) {
   const reach = (edge: { from?: number; to?: number }) => void studio.change((doc) => reachSound(doc, shot.id, edge), { select: studio.getState().selection });
   return (
     <>
+      <EditSwitch label={words.shot.mute} value={shot.muted} onChange={(muted) => set({ muted })} />
       <EditSlider label={words.shot.volume} value={shot.volume} min={0} max={L.volumeMax} step={0.01} show={percent} disabled={shot.muted} onChange={(volume) => set({ volume }, 'volume')} onDone={done} />
       <Levels id={shot.id} disabled={shot.muted} />
       <EditSlider label={words.shot.fadeIn} value={shot.fadeIn} min={0} max={5} step={0.1} show={words.seconds} onChange={(fadeIn) => set({ fadeIn }, 'fade-in')} onDone={done} />
@@ -283,12 +337,10 @@ function OwnSoundFields({ placed }: { placed: PlacedShot }) {
 
 /** The strip under a shot, chosen by itself. */
 export function OwnSoundPanel({ placed }: { placed: PlacedShot }) {
-  const { shot, index } = placed;
-  const { set } = useShotChange(shot);
+  const { studio } = useEditRoom();
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="own-sound">
-      <PanelTitle title={words.shot.ownSound(index + 1)} about={words.shot.long(placed.to - placed.from)} />
-      <EditSwitch label={words.shot.mute} value={shot.muted} onChange={(muted) => set({ muted })} />
+      <PanelTitle title={words.shot.ownSound(placed.index + 1)} about={words.shot.long(placed.to - placed.from)} onClose={() => studio.select(null)} />
       <OwnSoundFields placed={placed} />
     </div>
   );

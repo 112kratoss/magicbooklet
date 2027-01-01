@@ -74,7 +74,7 @@ export function watchHand(): () => void {
 export function keyIsTheFields(target: EventTarget | null, key: string, hand = false): boolean {
   // An icon inside a button is an element and not an HTML one.
   if (!(target instanceof Element)) return false;
-  if ((target as Partial<HTMLElement>).isContentEditable || target.closest('[role="dialog"]')) return true;
+  if ((target as Partial<HTMLElement>).isContentEditable || target.closest('[role="dialog"], [role="menu"]')) return true;
   const field = target.closest('input, textarea, select');
   if (field instanceof HTMLInputElement && field.type === 'range') return !hand && /^(Arrow|Home|End|Page)/u.test(key);
   if (field instanceof HTMLInputElement && field.type === 'color') return false;

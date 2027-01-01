@@ -104,6 +104,38 @@ describe('StudioOverflowMenu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  it('says what it is in words where its trigger is given some, as the design system’s own button', () => {
+    render(<StudioOverflowMenu label="More" triggerText="More" items={[{ key: 'keys', label: 'Keyboard shortcuts', onSelect: vi.fn() }]} />);
+    const trigger = screen.getByRole('button', { name: 'More' });
+    expect(trigger).toHaveTextContent(/^More$/);
+    expect(trigger).toHaveClass('ui-button', 'ui-button-ghost', 'ui-focus-ring');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  });
+
+  it('closes when its trigger is scrolled away, and not when something else on the page scrolls', () => {
+    render(
+      <>
+        <div data-testid="list"><StudioOverflowMenu label="More" items={[{ key: 'keys', label: 'Keyboard shortcuts', onSelect: vi.fn() }]} /></div>
+        <div data-testid="row" />
+      </>,
+    );
+    const trigger = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(trigger);
+    // The video editor's row follows its film, far from the bar this menu hangs from.
+    fireEvent.scroll(screen.getByTestId('row'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.scroll(screen.getByTestId('list'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    for (const page of [document, window]) {
+      fireEvent.click(trigger);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      fireEvent.scroll(page);
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    }
+  });
+
   it('renders nothing without items', () => {
     const { container } = render(<StudioOverflowMenu label="More actions" items={[]} />);
     expect(container).toBeEmptyDOMElement();
