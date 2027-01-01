@@ -68,6 +68,8 @@ vi.mock('@/lib/backend-rate-limit', () => ({
 vi.mock('@/lib/remix-access', () => ({
   REMIX_UNLOCK_REQUIRED_CODE: 'REMIX_UNLOCK_REQUIRED',
   REMIX_UNLOCK_REQUIRED_MESSAGE: 'Unlock this post to remix it.',
+  EDITED_FILM_REMIX_CODE: 'EDITED_FILM_NOT_REMIXABLE',
+  EDITED_FILM_REMIX_MESSAGE: 'This film was cut in Edit, so it has no prompt to start from.',
   TEMPLATE_RESULT_REMIX_CODE: 'TEMPLATE_RESULT_NOT_REMIXABLE',
   TEMPLATE_RESULT_REMIX_MESSAGE: 'Template results cannot be remixed. Use the template again to make another.',
   resolveRemixAccess: mocks.resolveRemixAccess,
@@ -172,6 +174,7 @@ describe('loadRemixSourceBundle access', () => {
         template_run_id: null,
         template_run_step_id: null,
         preset_version_id: null,
+        model: 'nano-banana-2',
         remix_recipe_mode: null,
       },
     }));
@@ -210,6 +213,13 @@ describe('loadRemixSourceBundle access', () => {
     expect(mocks.resolveRemixAccess).toHaveBeenCalledWith(expect.objectContaining({
       generation: expect.objectContaining({ template_run_id: 'run-1', template_run_step_id: 'step-1' }),
     }));
+    expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
+  });
+
+  it('refuses a film cut in Edit in the words of /api/showcase/remix', async () => {
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: false, reason: 'edited_film' });
+    const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.editedFilm;
+    await expect(loadRemixSourceBundle(request(), 'gen-1')).rejects.toMatchObject({ status: refusal.status, message: refusal.response.error, code: refusal.response.code });
     expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
   });
 
@@ -880,6 +890,7 @@ describe('input slots for a remix given none of the run’s inputs', () => {
   it.each([
     ['a recipe it has not unlocked', { allowed: false, reason: 'unlock_required' }, 403],
     ['a template result', { allowed: false, reason: 'template_result' }, 400],
+    ['a film cut in Edit', { allowed: false, reason: 'edited_film' }, 400],
     ['a source it may not see', { allowed: false, reason: 'not_found' }, 404],
   ])('reads no input and names no slot for %s', async (_, access, status) => {
     mocks.resolveRemixAccess.mockResolvedValue(access);

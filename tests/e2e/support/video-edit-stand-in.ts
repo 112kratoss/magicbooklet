@@ -101,6 +101,10 @@ export interface EditorStandIn {
   sounds: Array<{ key: string; body: Json }>;
   /** What the next of them answers; left out, a sound that is being made. */
   soundAnswers: Array<{ status: number; body: Json } | 'none'>;
+  /** The films that were saved to Studio, with the key of each try. */
+  films: Array<{ key: string; edit: string; body: Json }>;
+  /** What the next of them answers; left out, it is saved. */
+  filmAnswers: Array<{ status: number; body: Json }>;
   /** What an effect costs. A voice costs 11.2 credits for a thousand characters. */
   effectPrice: number;
   /** A voice's sample: a file of the spec's, `outside` where the real one may be fetched, or nothing. */
@@ -119,7 +123,7 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
   const server: EditorStandIn = {
-    edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13, sounds: [], soundAnswers: [], effectPrice: 3, samples: null,
+    edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13, sounds: [], soundAnswers: [], films: [], filmAnswers: [], effectPrice: 3, samples: null,
   };
   let versionsMade = 0;
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -183,6 +187,16 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     const edit = server.edits.find((known) => known.id === id);
     if (!edit) return json(route, 404, { error: 'This edit was not found.', code: 'EDIT_NOT_FOUND' });
     if (part === 'versions') return answerVersions(route, edit, versionId, body);
+    if (part === 'films') {
+      const key = request.headers()['idempotency-key'];
+      const before = server.films.findIndex((film) => film.key === key);
+      server.films.push({ key, edit: edit.id, body: body ?? {} });
+      const answer = server.filmAnswers.shift();
+      if (answer) return json(route, answer.status, answer.body);
+      const id = editorCreationId(600 + (before === -1 ? server.films.length : before + 1));
+      if (!server.creations.some((creation) => creation.id === id)) server.creations.unshift({ id, category: 'video', title: edit.doc.name, prompt: '', model: 'magicbooklet-edit', file: null });
+      return json(route, 201, { film: { id, title: edit.doc.name } });
+    }
     if (request.method() === 'GET') return json(route, 200, { edit: { ...listed(edit), doc: edit.doc } });
     if (request.method() === 'DELETE') {
       server.edits = server.edits.filter((known) => known !== edit);

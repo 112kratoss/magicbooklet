@@ -125,6 +125,8 @@ describe('choosing creations to post together', () => {
     expect(creationSelectionRefusal({ status: 'processing' })).toBe(MULTI_CREATION_WORDS.refusedRunning);
     expect(creationSelectionRefusal({ status: 'failed' })).toBe(MULTI_CREATION_WORDS.refusedFailed);
     expect(creationSelectionRefusal({ status: 'succeeded', isTemplateResult: true })).toBe(MULTI_CREATION_WORDS.refusedTemplate);
+    expect(creationSelectionRefusal({ status: 'succeeded', model: 'magicbooklet-edit' })).toBe(MULTI_CREATION_WORDS.refusedFilm);
+    expect(creationSelectionRefusal({ status: 'succeeded', model: 'kling-4.5-preview' })).toBeNull();
     expect(creationSelectionRefusal({ status: 'succeeded', outputUnavailable: true })).toBe(MULTI_CREATION_WORDS.refusedUnavailable);
   });
 

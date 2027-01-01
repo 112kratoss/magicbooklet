@@ -25,6 +25,8 @@ import { isAudioModel, isImageModel, isMotionModel } from '@/lib/models';
 import {
   REMIX_UNLOCK_REQUIRED_CODE,
   REMIX_UNLOCK_REQUIRED_MESSAGE,
+  EDITED_FILM_REMIX_CODE,
+  EDITED_FILM_REMIX_MESSAGE,
   TEMPLATE_RESULT_REMIX_CODE,
   TEMPLATE_RESULT_REMIX_MESSAGE,
   resolveRemixAccess,
@@ -370,6 +372,7 @@ export async function loadRemixSourceBundle(
       template_run_id: typedGeneration.template_run_id ?? null,
       template_run_step_id: typedGeneration.template_run_step_id ?? null,
       preset_version_id: typedGeneration.preset_version_id ?? null,
+      model: typedGeneration.model,
       remix_recipe_mode: typedGeneration.remix_recipe_mode ?? null,
     },
     requestedPostId: options?.postId ?? null,
@@ -380,6 +383,9 @@ export async function loadRemixSourceBundle(
     }
     if (access.reason === 'template_result') {
       throw new RemixSourceError(TEMPLATE_RESULT_REMIX_MESSAGE, 400, TEMPLATE_RESULT_REMIX_CODE);
+    }
+    if (access.reason === 'edited_film') {
+      throw new RemixSourceError(EDITED_FILM_REMIX_MESSAGE, 400, EDITED_FILM_REMIX_CODE);
     }
     throw new RemixSourceError('Remix source not found', 404);
   }

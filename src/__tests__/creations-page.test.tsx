@@ -4895,6 +4895,39 @@ describe('CreationsPage', () => {
       expect(within(dialog).getByRole('link', { name: 'Open template run' })).toBeInTheDocument();
     });
 
+    it('offers none for a film cut in Edit, which took no time to make', async () => {
+      const dialog = await openDetails(
+        makeGeneration({
+          id: 'gen-film', title: 'Night chase', category: 'video', model: 'magicbooklet-edit', prompt: '',
+          created_at: '2026-12-31T10:00:00.000Z', completed_at: '2026-12-31T10:00:00.000Z',
+        }),
+        'Night chase',
+      );
+
+      expect(within(dialog).queryByRole('link', { name: 'Recreate' })).not.toBeInTheDocument();
+      expect(within(dialog).getByText('Edit')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Render time')).not.toBeInTheDocument();
+    });
+
+    // Its card's own menu and its main button ask the same.
+    it('offers neither a new run nor a recipe on the card of a posted film', async () => {
+      await openDetails(
+        makeGeneration({
+          id: 'gen-film', title: 'Night chase', category: 'video', model: 'magicbooklet-edit', prompt: '',
+          linked_post_id: 'post-film', linked_post_title: 'Night chase', linked_post_visibility: 'public', linked_post_archived_at: null, linked_post_bundle: null,
+        } as never),
+        'Night chase',
+      );
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).queryByRole('link', { name: 'Add recipe' })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('link', { name: 'Open post' })).toBeInTheDocument();
+      const card = screen.getByTestId('creation-card-gen-film');
+      expect(within(card).queryByText('Add recipe')).not.toBeInTheDocument();
+      fireEvent.click(within(card).getByRole('button', { name: 'More actions for Night chase', hidden: true }));
+      expect(await screen.findByText('Delete creation')).toBeInTheDocument();
+      expect(screen.queryByText('Recreate')).not.toBeInTheDocument();
+    });
+
     it('offers none for an audio creation', async () => {
       const dialog = await openDetails(
         makeGeneration({

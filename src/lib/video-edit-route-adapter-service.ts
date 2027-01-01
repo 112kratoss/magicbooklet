@@ -7,13 +7,17 @@ import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   BackendRateLimitError,
+  VIDEO_EDIT_FILM_RATE_LIMIT,
   VIDEO_EDIT_MUTATION_RATE_LIMIT,
   VIDEO_EDIT_SAVE_RATE_LIMIT,
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { runAfterResponseOrNow } from '@/lib/deferrable-notification';
+import { wakeMediaPreviewRepair } from '@/lib/media-repair-wake';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 import { VIDEO_EDIT_LIMITS, videoEditTextBytes } from '@/lib/video-edit-doc';
+import { saveVideoEditFilm } from '@/lib/video-edit-film-service';
 import { editSoundPrices } from '@/lib/video-edit-sound-start-service';
 import {
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit, type VideoEditServiceResult,
@@ -28,11 +32,24 @@ import {
 const DEFAULTS = {
   authenticateRequest, createServiceClient, enforceBackendRateLimit,
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit,
+  saveVideoEditFilm, wakeMediaPreviewRepair, runAfterResponse: runAfterResponseOrNow,
 };
 export type VideoEditRouteAdapterDependencies = Partial<typeof DEFAULTS>;
 type Resolved = typeof DEFAULTS;
 type RateLimit = { scope: string; limit: number; windowSeconds: number };
-type Handled = { auth: AuthResult; serviceClient: ReturnType<typeof createServiceClient> };
+type Handled = {
+  auth: AuthResult;
+  serviceClient: ReturnType<typeof createServiceClient>;
+  /** Counts the caller where only the service knows whether there is anything to count. Past the limit it throws the answer. */
+  count: (rateLimit: RateLimit) => Promise<void>;
+};
+
+/** An answer that ends a request from inside its service. */
+class TurnedAway extends Error {
+  constructor(readonly response: Response) {
+    super('The request was turned away.');
+  }
+}
 
 const toResponse = <Body>(result: VideoEditServiceResult<Body>): Response => NextResponse.json(result.body, { status: result.status });
 
@@ -50,16 +67,22 @@ async function handle(
   const auth = await resolved.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof Response) return respond(auth);
   const serviceClient = resolved.createServiceClient();
-  if (rateLimit) {
+  const count = async (limit: RateLimit) => {
     try {
-      await resolved.enforceBackendRateLimit(serviceClient, { ...rateLimit, key: auth.userId });
+      await resolved.enforceBackendRateLimit(serviceClient, { ...limit, key: auth.userId });
     } catch (error) {
-      if (error instanceof BackendRateLimitError) return respond(createBackendRateLimitResponse(error));
-      logBackendError('failed_to_enforce_video_edit_rate_limit', { error, scope: rateLimit.scope });
-      return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'EDIT_STORAGE_FAILED' }, { status: 500 }));
+      if (error instanceof BackendRateLimitError) throw new TurnedAway(createBackendRateLimitResponse(error));
+      logBackendError('failed_to_enforce_video_edit_rate_limit', { error, scope: limit.scope });
+      throw new TurnedAway(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'EDIT_STORAGE_FAILED' }, { status: 500 }));
     }
+  };
+  try {
+    if (rateLimit) await count(rateLimit);
+    return respond(await run({ auth, serviceClient, count }, resolved));
+  } catch (error) {
+    if (error instanceof TurnedAway) return respond(error.response);
+    throw error;
   }
-  return respond(await run({ auth, serviceClient }, resolved));
 }
 
 type Body = { ok: true; value: Record<string, unknown> } | { ok: false; response: Response };
@@ -141,6 +164,34 @@ export function createVideoEditRouteHandlers({ dependencies }: Options = {}) {
       return handle(request, dependencies, VIDEO_EDIT_MUTATION_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
         return toResponse(await resolved.deleteVideoEdit({ serviceClient, userId: auth.userId, editId: id }));
+      });
+    },
+  };
+}
+
+/** `/api/edits/[id]/films`: a film the edit was exported to, saved to Studio. */
+export function createVideoEditFilmRouteHandlers({ dependencies }: Options = {}) {
+  return {
+    POST(request: Request, context: EditContext) {
+      return handle(request, dependencies, null, async ({ auth, serviceClient, count }, resolved) => {
+        const { id } = await context.params;
+        const body = await readBody(request);
+        if (!body.ok) return body.response;
+        const result = await resolved.saveVideoEditFilm({
+          supabase: auth.supabase,
+          serviceClient,
+          userId: auth.userId,
+          editId: id,
+          input: { storagePath: body.value.storagePath, seconds: body.value.seconds, saveKey: request.headers.get('Idempotency-Key') ?? undefined },
+          admit: () => count(VIDEO_EDIT_FILM_RATE_LIMIT),
+        });
+        // Its poster is made by the next pass of the media job, up to ten minutes off. Called now, within one.
+        if (result.ok && result.status === 201) {
+          resolved.runAfterResponse(async () => {
+            await resolved.wakeMediaPreviewRepair().catch((error: unknown) => logBackendError('failed_to_wake_media_repair_for_edit_film', { error }));
+          });
+        }
+        return toResponse(result);
       });
     },
   };

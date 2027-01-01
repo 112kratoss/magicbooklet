@@ -11,6 +11,7 @@ import { creationId, editOf } from './video-edit-test-support';
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('@/lib/temporary-media-upload', () => ({ uploadMediaToTemporaryStorage: vi.fn() }));
 
 const { export: words, leave: asks } = VIDEO_EDIT_WORDS;
 

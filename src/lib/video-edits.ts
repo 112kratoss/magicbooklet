@@ -27,6 +27,13 @@ export interface VideoEditVersion {
   asOf: string;
 }
 
+/** A film saved to Studio: the creation it became. */
+export interface SavedVideoEditFilm {
+  id: string;
+  /** The name its edit had, null while that is still the one it was given. */
+  title: string | null;
+}
+
 export const VIDEO_EDIT_API_ERROR_CODES = [
   'EDIT_REQUEST_INVALID',
   'EDIT_NOT_FOUND',
@@ -35,6 +42,8 @@ export const VIDEO_EDIT_API_ERROR_CODES = [
   'EDIT_LIMIT_REACHED',
   'EDIT_VERSION_LIMIT_REACHED',
   'EDIT_VERSION_CONFLICT',
+  'EDIT_FILM_REFUSED',
+  'EDIT_FILM_BEING_SAVED',
   'EDIT_STORAGE_FAILED',
 ] as const;
 export type VideoEditApiErrorCode = (typeof VIDEO_EDIT_API_ERROR_CODES)[number];

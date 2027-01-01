@@ -35,6 +35,7 @@ const GENERATION: RemixAccessGeneration = {
   template_run_id: null,
   template_run_step_id: null,
   preset_version_id: null,
+  model: 'nano-banana-2',
   remix_recipe_mode: null,
 };
 

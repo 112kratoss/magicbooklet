@@ -36,6 +36,7 @@ import {
   recipeKeepsPromptPrivate,
   suggestCreationPostTitle,
 } from '@/lib/post-publish-policy/post-publish-policy';
+import { EDITED_FILM_MODEL } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { LINK_ONLY_RECIPE_NOTICE, type PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
 // One rule with the server and the web composer: the exact prompt's item, the
 // lock, and which saved inputs a creation's recipe is offered (#677's review).
@@ -1078,7 +1079,7 @@ export function isLockedCreationPromptCard(
  * `creationMayShareRecipe`, the rule the server and the web read).
  */
 export function getCreationRecipePrompt(generation: GenerationListItem | null | undefined): string | null {
-  return generation && !isTemplateGeneration(generation) && creationMayShareRecipe(generation)
+  return generation && !holdsNoRecipe(generation) && creationMayShareRecipe(generation)
     ? generation.prompt ?? null
     : null;
 }
@@ -1096,7 +1097,7 @@ export function followCreationPromptRule(
   generation: GenerationListItem | null | undefined,
   options: { addsPrompt: boolean },
 ): PostComposerResourceDraft {
-  if (!generation || isTemplateGeneration(generation)) return resource;
+  if (!generation || holdsNoRecipe(generation)) return resource;
   if (!creationMayShareRecipe(generation)) {
     const kept = withoutLockedCreationPrompt(resource.cards, generation.prompt);
     return kept.length === resource.cards.length ? resource : { ...resource, cards: kept };
@@ -1154,7 +1155,7 @@ export function creationCarriesRecipe(
   generation: GenerationListItem | null | undefined,
   removedInputIds: ReadonlySet<string> = new Set(),
 ): boolean {
-  if (!generation || isTemplateGeneration(generation)) return false;
+  if (!generation || holdsNoRecipe(generation)) return false;
   if (remixRecipeRequired(generation.remix_recipe_mode)) return true;
   return creationMayShareRecipe(generation)
     && creationRecipeHasItems(getCreationRecipePrompt(generation), recipeCopyableInputs(generation.input_media), removedInputIds);
@@ -1225,7 +1226,7 @@ export function getCreationInputsOutOfStoredRecipe(
   generation: GenerationListItem | null | undefined,
   resource: Pick<PostComposerResourceDraft, 'cards' | 'allowRemix'>,
 ): string[] {
-  if (!generation || isTemplateGeneration(generation)) return [];
+  if (!generation || holdsNoRecipe(generation)) return [];
   return creationInputsLeftOutOfRecipe(
     recipeCopyableInputs(generation.input_media),
     resource.cards.flatMap((card) => card.attachments.map((attachment) => attachment.storagePath)),
@@ -1406,6 +1407,11 @@ export function isTemplateGeneration(item: GenerationListItem | null | undefined
     && Boolean(item.template?.runId && item.template?.templateId);
 }
 
+/** A creation with no recipe to share: a template's result, whose recipe is its author's, and a film cut in the web's Edit, which no model made. */
+export function holdsNoRecipe(item: GenerationListItem | null | undefined): boolean {
+  return isTemplateGeneration(item) || item?.model === EDITED_FILM_MODEL;
+}
+
 /**
  * The creation a hand-off names (the result's Post to feed, the viewer, the
  * profile card feed) opens whenever the server could publish it: a succeeded,
@@ -1481,7 +1487,7 @@ function buildCreationReferencesOnlyBundleInput(resource: PostComposerResourceDr
 }
 
 export function buildPublishGenerationPostPayload(item: GenerationListItem, draft: PostComposerDraft) {
-  const templateResult = isTemplateGeneration(item);
+  const templateResult = holdsNoRecipe(item);
   const includeGenerationReferences = templateResult ? false : shouldIncludeGenerationReferences(item, draft);
   const resourceBundle = templateResult
     ? null
@@ -1570,7 +1576,7 @@ export function buildUpdatePostPayload(
       ?? { accessMode: 'none' as const },
     ...(includeGenerationReferences ? { includeGenerationReferences: true } : {}),
     ...(isGenerationBacked
-      ? buildCreationRecipeChoicesPatch(generation, draft, { templateResult: Boolean(generation && isTemplateGeneration(generation)), isEdit: true })
+      ? buildCreationRecipeChoicesPatch(generation, draft, { templateResult: Boolean(generation && holdsNoRecipe(generation)), isEdit: true })
       : {}),
   };
   const descriptionPatch = buildDescriptionPatch(draft);

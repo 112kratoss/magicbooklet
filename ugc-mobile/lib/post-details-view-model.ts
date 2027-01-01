@@ -1,6 +1,7 @@
 import { isAppSourceToolLabel } from './app-source-tool';
 import { homeModelLabel } from './home-feed-view-model';
 import { formatCompactCount, formatRelativeTime } from './home-view-model';
+import { EDITED_FILM_MODEL } from './multi-creation-post-policy/multi-creation-post-policy';
 import { formatCreditAmount, formatUnlockCreditPrice } from './pricing';
 import type { ImmersivePostUnlockDetails, ImmersivePreviewItem } from './immersive-preview-view-model';
 import type { MarketplaceResourceDetail, PostResourceBundleResources } from './types';
@@ -160,7 +161,8 @@ export function buildGenerationStats(
   const stats: PostDetailsStat[] = [];
 
   const model = info.model?.trim();
-  if (model) stats.push({ label: 'Model', value: model });
+  // A film cut in the web's Edit was made by none, and its id is no name.
+  if (model && model !== EDITED_FILM_MODEL) stats.push({ label: 'Model', value: model });
 
   const duration = info.duration ?? 0;
   if (duration > 0) stats.push({ label: 'Duration', value: `${duration}s` });

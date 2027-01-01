@@ -86,6 +86,7 @@ import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
 import { getCreationModelName } from '@/lib/creation-model-name';
+import { isEditedFilm } from '@/lib/edited-film';
 import { pushToast, requestConfirmation } from '@/components/feedback-state';
 import { HOME_WORKSPACE_ACTIVE_STATUSES } from '@/lib/home-dashboard';
 import { reportGeneration } from '@/lib/moderation-client';
@@ -458,7 +459,7 @@ function recreateHref(generation: Generation): string {
 }
 
 /**
- * Audio and template results have no creator to reopen in. The audio half asks
+ * Audio, template results and films cut in Edit have no creator to reopen in. The audio half asks
  * the creation's kind, as the card's own Recreate does and as the app does
  * (`getGenerationKind`), not the model id list: that list is static, while
  * production reads its catalog from the database, so a newly onboarded audio
@@ -466,7 +467,7 @@ function recreateHref(generation: Generation): string {
  * the image creator, through `resolveRemixTool`'s default.
  */
 function canRecreate(generation: Generation): boolean {
-    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio';
+    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio' && !isEditedFilm(generation);
 }
 
 /**
@@ -2182,6 +2183,8 @@ export default function CreationsPage() {
     };
 
     const getCompletedInLabel = (generation: Generation): string | null => {
+        // It was saved, not rendered.
+        if (isEditedFilm(generation)) return null;
         const startedAtMs = parseTimestampMs(generation.created_at);
         const completedAtMs = parseTimestampMs(generation.completed_at);
 
@@ -2235,6 +2238,7 @@ export default function CreationsPage() {
                     ? `A finished step of a template run that was ${endedRunStatus}. Open the run to see every step.`
                     : `Final ${mediaKind} created from a reusable template. Open the run to review its progress or publish the result.`;
             }
+            if (isEditedFilm(generation)) return 'A film you cut in Edit. It is ready to preview or publish.';
             return `${mediaKind === 'audio' ? 'Audio' : mediaKind === 'image' ? 'Image' : 'Video'} is ready to preview, publish, or turn into a reusable recipe.`;
         }
 
@@ -2439,9 +2443,11 @@ export default function CreationsPage() {
         const primaryIsPublish = workspaceState.primaryAction.type === 'publish'
             && !generation.source_unavailable_at
             && !getEndedTemplateRunStatus(generation);
-        const primaryIsUnlock =
+        // A film cut in Edit has no recipe to add to its post.
+        const primaryIsUnlock = !isEditedFilm(generation) && (
             workspaceState.primaryAction.type === 'add-paywall' ||
-            workspaceState.primaryAction.type === 'manage-paywall';
+            workspaceState.primaryAction.type === 'manage-paywall'
+        );
         const publishHref = canManageFromCreation && primaryIsPublish && workspaceState.primaryAction.href
             ? withStudioReturn(workspaceState.primaryAction.href)
             : null;
@@ -3159,7 +3165,7 @@ export default function CreationsPage() {
                                     workspaceState.primaryAction.type !== 'none' &&
                                     Boolean(workspaceState.primaryAction.label);
                                 const primaryIsUnlock =
-                                    !isTemplateResult && (
+                                    !isTemplateResult && !isEditedFilm(gen) && (
                                         workspaceState.primaryAction.type === 'add-paywall' ||
                                         workspaceState.primaryAction.type === 'manage-paywall'
                                     );
@@ -3202,7 +3208,7 @@ export default function CreationsPage() {
                                         download: downloadName,
                                     });
                                 }
-                                if (!isTemplateResult && !isAudio) {
+                                if (canRecreate(gen)) {
                                     overflowItems.push({
                                         key: 'recreate',
                                         label: 'Recreate',
@@ -3251,6 +3257,7 @@ export default function CreationsPage() {
                                         : creationSelectionRefusal({
                                             status: gen.status,
                                             isTemplateResult,
+                                            model: gen.model,
                                             outputUnavailable: Boolean(gen.source_unavailable_at) || !primaryMediaUrl,
                                         });
                                 const chooseForPost = () => {

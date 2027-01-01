@@ -450,9 +450,13 @@ test('asks before work is left whose save never comes back, and says it where th
   await openWith(page, FIRST, PICTURE);
   // The line is dead without an error: nothing answers, and nothing fails.
   let line: 'dead' | 'cut' | 'up' = 'dead';
+  let listIsAskedFor!: () => void;
+  const left = new Promise<void>((resolve) => { listIsAskedFor = resolve; });
   await page.route(/\/api\/edits\/[^/?]+$/, (route) => {
     if (line === 'up' || route.request().method() !== 'PATCH') return route.fallback();
-    return line === 'cut' ? route.abort() : undefined;
+    // Not before the list is asked for: on a slow computer the save would have failed by the time Back is pressed,
+    // and then the editor does ask.
+    return line === 'cut' ? left.then(() => route.abort()) : undefined;
   });
   await shots(page).nth(1).click();
   await page.keyboard.press('Delete');
@@ -475,6 +479,7 @@ test('asks before work is left whose save never comes back, and says it where th
   line = 'cut';
   // The list takes its time to come: the save has failed before this page goes, and nobody was asked.
   await page.route((url) => url.pathname === '/create-edit' && !url.searchParams.has('id'), async (route) => {
+    listIsAskedFor();
     await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible();
     await route.fallback();
   });
@@ -1333,6 +1338,22 @@ test('makes the film in the browser, whole and in order, or says that this one c
   expect(download.suggestedFilename()).toBe('Untitled edit.mp4');
   const saved = info.outputPath('film.mp4');
   await download.saveAs(saved);
+
+  // Saved to Studio: the same file goes up, and the creation it became is one press away. A try that
+  // failed is the same save, and what went up is not sent twice.
+  server.filmAnswers.push({ status: 500, body: { error: 'down', code: 'EDIT_STORAGE_FAILED' } });
+  const save = dialog.getByRole('button', { name: VIDEO_EDIT_WORDS.export.save });
+  await save.click();
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saveFailed)).toBeVisible();
+  await save.click();
+  const inStudio = dialog.getByRole('link', { name: VIDEO_EDIT_WORDS.export.seeSaved });
+  await expect(inStudio).toHaveAttribute('href', `/creations?generation=${editorCreationId(601)}`);
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saved)).toBeVisible();
+  await expect(dialog.getByText(VIDEO_EDIT_WORDS.export.saveFailed)).toBeHidden();
+  expect(server.films.map(({ key }) => key)).toEqual([server.films[0]!.key, server.films[0]!.key]);
+  expect(server.uploads).toHaveLength(1);
+  expect(server.uploads[0]!.bytes.equals(readFileSync(saved))).toBe(true);
+  expect(Number(server.films[1]!.body.seconds)).toBeCloseTo(stored().shots.reduce((sum, shot) => sum + (Number(shot.out) - Number(shot.in)) / Number(shot.speed), 0), 2);
 
   // Every picture of the film, made very small: how many there are, and what is on them.
   const [width, height] = [16, 9];

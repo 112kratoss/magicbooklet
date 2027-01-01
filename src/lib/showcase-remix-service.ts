@@ -6,6 +6,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeWorkflowSettingsForRemix } from '@/lib/generation-input-media';
 import { isAudioModel } from '@/lib/models';
 import {
+  EDITED_FILM_REMIX_CODE,
+  EDITED_FILM_REMIX_MESSAGE,
   REMIX_UNLOCK_REQUIRED_CODE,
   REMIX_UNLOCK_REQUIRED_MESSAGE,
   TEMPLATE_RESULT_REMIX_CODE,
@@ -211,6 +213,7 @@ export async function remixShowcasePostForRoute({
       template_run_id: generationRow.template_run_id ?? null,
       template_run_step_id: generationRow.template_run_step_id ?? null,
       preset_version_id: generationRow.preset_version_id ?? null,
+      model: generationRow.model ?? null,
       remix_recipe_mode: generationRow.remix_recipe_mode ?? null,
     },
     requestedPostId: post.id,
@@ -230,6 +233,9 @@ export async function remixShowcasePostForRoute({
         status: 400,
         body: { error: TEMPLATE_RESULT_REMIX_MESSAGE, code: TEMPLATE_RESULT_REMIX_CODE },
       };
+    }
+    if (access.reason === 'edited_film') {
+      return { ok: false, status: 400, body: { error: EDITED_FILM_REMIX_MESSAGE, code: EDITED_FILM_REMIX_CODE } };
     }
     return linkedGenerationNotFound();
   }

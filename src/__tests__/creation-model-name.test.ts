@@ -26,6 +26,10 @@ describe('getCreationModelName', () => {
     expect(getCreationModelName('bytedance/seedance-2')).toBe(VIDEO_MODELS['seedance-2'].displayName);
   });
 
+  it('names a film cut in Edit by where it was cut', () => {
+    expect(getCreationModelName('magicbooklet-edit')).toBe('Edit');
+  });
+
   it('has no name for a template’s result, an unknown id or none', () => {
     for (const model of ['template-workflow', 'unknown', '', null, undefined]) {
       expect(getCreationModelName(model)).toBeNull();

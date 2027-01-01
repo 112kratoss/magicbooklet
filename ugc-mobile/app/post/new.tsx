@@ -137,6 +137,7 @@ import {
   hydratePostComposerAllowRemix,
   hydratePostComposerMediaItems,
   hydratePostComposerResourceCards,
+  holdsNoRecipe,
   isTemplateGeneration,
   isPostComposerResourceCardReady,
   postComposerReturnPath,
@@ -592,7 +593,7 @@ function HeldToggleRow({ held, onChange, ...props }: Omit<ComponentProps<typeof 
 function PostResourcesPage({
   draft,
   selectedGeneration,
-  isTemplateBacked,
+  hasNoRecipe,
   isEditMode,
   buyerCount,
   packageStatus,
@@ -615,7 +616,7 @@ function PostResourcesPage({
 }: {
   draft: PostComposerDraft;
   selectedGeneration: GenerationListItem | null;
-  isTemplateBacked: boolean;
+  hasNoRecipe: boolean;
   isEditMode: boolean;
   /** A creation's new post has no No recipe (owner, 2026-11-05): an edit keeps a post as it is. */
   isNewCreationPost: boolean;
@@ -669,13 +670,15 @@ function PostResourcesPage({
     : `${cardCount} ${cardCount === 1 ? 'item' : 'items'}${includesCreationReferences ? ' and creation references' : ''}`;
   const buyersNote = describeRecipeBuyers(buyerCount);
 
-  if (isTemplateBacked) {
+  if (hasNoRecipe) {
     return (
       <View style={{ gap: 16 }}>
         <PostPublishSummary draft={draft} selectedGeneration={selectedGeneration} validation={publishValidation} onEditTitle={onEditDetails} />
         <StatusBlock
           title="Ready to publish"
-          body="This template result shares final media only. Its private recipe remains protected."
+          body={isTemplateGeneration(selectedGeneration)
+            ? 'This template result shares final media only. Its private recipe remains protected.'
+            : 'A film saved from Edit is posted with a caption and no recipe.'}
           tone="neutral"
         />
       </View>
@@ -2241,7 +2244,7 @@ function NewPostComposer() {
     [allGenerations, generationId]
   );
   const selectedGeneration = allGenerations.find((item) => item.id === draft.selectedGenerationId) ?? null;
-  const isTemplateBacked = isTemplateGeneration(selectedGeneration);
+  const hasNoRecipe = holdsNoRecipe(selectedGeneration);
   const isGenerationBacked = Boolean(postQuery.data?.post?.generationId) || draft.mode === 'creation';
   const isEditMode = Boolean(postId);
   const isMediaLocked = isEditMode && isGenerationBacked;
@@ -3904,8 +3907,8 @@ function NewPostComposer() {
   // A publish or a save on its way, the name and handle's first: the recipe's choices take nothing
   // meanwhile, since a change then would be drawn and not sent (#711's review).
   const submitting = publishMutation.isPending || isSavingIdentity;
-  // The terms a remix's recipe is held to; a template result has none to keep.
-  const recipeLock = isTemplateBacked
+  // The terms a remix's recipe is held to; a template result or a film from Edit has none to keep.
+  const recipeLock = hasNoRecipe
     ? null
     : getCreationRecipeLock(selectedGeneration) ?? remixRecipeLock(postQuery.data?.post?.remixRecipeMode ?? null);
   // A creation's new post carries its recipe while it has something of the creation's to hold, the
@@ -4086,7 +4089,7 @@ function NewPostComposer() {
           <PostResourcesPage
             draft={draft}
             selectedGeneration={selectedGeneration}
-            isTemplateBacked={isTemplateBacked}
+            hasNoRecipe={hasNoRecipe}
             isEditMode={isEditMode}
             buyerCount={recipeBuyerCount}
             packageStatus={packageStatus}
@@ -4105,7 +4108,7 @@ function NewPostComposer() {
             submitting={submitting}
             isNewCreationPost={isNewCreationPost}
             // As the save sends it: a new post only where its creation carries a recipe, an edit always.
-            offersAllowRemixes={!isTemplateBacked && draft.mode === 'creation' && (isEditMode || isNewCreationPost)}
+            offersAllowRemixes={!hasNoRecipe && draft.mode === 'creation' && (isEditMode || isNewCreationPost)}
             recipeLock={recipeLock}
           />
           </>

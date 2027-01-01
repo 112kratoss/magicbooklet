@@ -855,6 +855,13 @@ export const VIDEO_EDIT_MUTATION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** A film saved to Studio. Each keeps up to 250 MB for good, and a day's worth of cuts is well under this. */
+export const VIDEO_EDIT_FILM_RATE_LIMIT = {
+  scope: 'video-edit:film',
+  limit: 30,
+  windowSeconds: 24 * 60 * 60,
+} as const;
+
 /** Recording an exported clip: each is an upload the account has already paid its byte budget for. */
 export const LAYOUT_EXPORT_RATE_LIMIT = {
   scope: 'layout:export',

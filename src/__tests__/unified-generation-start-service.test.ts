@@ -2389,6 +2389,7 @@ describe('a run started from someone else’s post', () => {
     id: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
     user_id: 'creator-1',
     is_public: true,
+    model: 'kling-3.0/video',
     template_run_id: null,
     template_run_step_id: null,
     remix_recipe_mode: null,

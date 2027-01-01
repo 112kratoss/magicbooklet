@@ -19,6 +19,7 @@ import {
   type PostUpdateDependencies,
   type PostUpdateRequestBody,
 } from '@/lib/post-update-service';
+import { EDITED_FILM_MODEL, EDITED_FILM_RECIPE_ERROR } from '@/lib/edited-film';
 import type { SourceToolOption } from '@/lib/source-tools';
 import { BODY_MAX_LENGTH, TITLE_MAX_LENGTH } from '@/lib/posts-server';
 import { PUBLIC_UGC_SAFETY_ERROR } from '@/lib/public-ugc-safety';
@@ -5551,6 +5552,13 @@ describe('the post of a template result', () => {
     }
   });
 
+  it('refuses one on a film cut in Edit, in words of its own', async () => {
+    const film = { ...templateGeneration, template_run_id: null, template_run_step_id: null, model: EDITED_FILM_MODEL };
+    const { result, dependencies } = await save({ resourceBundle: composerRecipe() }, film);
+    expect(result).toEqual({ ok: false, status: 400, body: { error: EDITED_FILM_RECIPE_ERROR } });
+    expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
   it('takes a recipe on a creation made without a template', async () => {
     const { result } = await save(
       { resourceBundle: composerRecipe() },
@@ -5574,7 +5582,7 @@ describe('the post of a template result', () => {
     const mock = createSupabaseMock({ post: templateResultPost, bundle: null, generation: templateGeneration });
     const dependencies = {
       ...createDependencies(),
-      isTemplateLinkedGeneration: vi.fn(async () => {
+      recipeRefusalOfCreation: vi.fn(async () => {
         throw new Error('connection reset');
       }),
     };

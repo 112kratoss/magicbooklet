@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
+import { EDITED_FILM_MODEL } from '@/lib/edited-film';
 import { importSharedGenerationInputMedia, resolveRemixResultMedia } from '@/lib/generation-input-media-import';
 
 const CREATOR = 'creator-1';
@@ -20,6 +21,7 @@ const SHARING_GENERATION = {
   user_id: CREATOR,
   is_public: true,
   share_input_media_for_remix: true,
+  model: 'nano-banana-pro',
   template_run_id: null,
   template_run_step_id: null,
   remix_recipe_mode: null,
@@ -801,6 +803,12 @@ describe('resolveRemixResultMedia', () => {
     expect(stub.storageFrom).toHaveBeenCalledWith('generated_videos');
     expect(stub.createSignedUrl).toHaveBeenCalledWith(`${CREATOR}/restored_gen-9_a1.mp4`, 3600);
     expect(stub.copy).not.toHaveBeenCalled();
+  });
+
+  it('hands out nothing of a film cut in Edit, which has no Remix', async () => {
+    const film = resultStub({ generationRow: { ...RESULT_GENERATION, model: EDITED_FILM_MODEL } });
+    await expect(resolveResult(film)).resolves.toEqual({ outcome: 'not-eligible' });
+    expect(film.getPublicUrl).not.toHaveBeenCalled();
   });
 
   it('refuses any file but the one the remix source hands out', async () => {

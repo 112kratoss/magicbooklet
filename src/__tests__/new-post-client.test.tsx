@@ -5773,6 +5773,16 @@ describe('NewPostClient', () => {
       expect(titleInput).toHaveValue('Window still, morning light');
     });
 
+    it('offers no recipe on a film saved from Edit, and says where its clips can be shared', async () => {
+      searchParamsState.value = new URLSearchParams({ generationId: 'gen-recipe-1' });
+      enqueueCreation({ title: 'Night chase', prompt: '', category: 'video', model: 'magicbooklet-edit' });
+
+      render(<NewPostClient />);
+      await waitFor(() => expect(screen.getByRole('textbox', { name: /^title/i })).toHaveValue('Night chase'));
+      expect(screen.queryByRole('radio', { name: /free recipe/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/A film saved from Edit is posted with a caption and no recipe/)).toBeInTheDocument();
+    });
+
     it('takes a template’s name as the creation’s own title', async () => {
       searchParamsState.value = new URLSearchParams({ generationId: 'gen-recipe-1' });
       enqueueCreation({

@@ -46,6 +46,7 @@ import {
   migratePostComposerResourceDraftToCards,
   sanitizePostComposerResourceCardIds,
   isPostComposerResourceCardReady,
+  holdsNoRecipe,
   isTemplateGeneration,
   getPublishGenerationMediaKind,
   postComposerReturnPath,
@@ -193,6 +194,17 @@ describe('post new view model', () => {
     expect(getExplicitPublishGeneration([posterFailed], posterFailed.id)).toBe(posterFailed);
     expect(getExplicitPublishGeneration([outputsOnly], outputsOnly.id)).toBe(outputsOnly);
     expect(isTemplateGeneration(templateResult)).toBe(true);
+  });
+
+  // The server refuses a recipe on one (`edited-film.ts`), so the composer offers none.
+  it('sends a film cut in the web’s Edit with no recipe and none of its inputs', () => {
+    const film = generation({ id: 'film', category: 'video', model: 'magicbooklet-edit', prompt: '', output_url: 'https://cdn.example.com/film.mp4' });
+    expect(holdsNoRecipe(film)).toBe(true);
+    expect(holdsNoRecipe(generation({ id: 'clip', category: 'video' }))).toBe(false);
+    const draft = { ...getDefaultPostComposerDraft(), title: 'Night chase' };
+    const payload = buildPublishGenerationPostPayload(film, { ...draft, resource: { ...draft.resource, accessMode: 'free' } });
+    expect(payload.resourceBundle).toEqual({ accessMode: 'none' });
+    expect(payload.includeGenerationReferences ?? false).toBe(false);
   });
 
   it('still refuses a named creation the server could not publish', () => {

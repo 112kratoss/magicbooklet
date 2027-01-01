@@ -160,6 +160,7 @@ describe('what a creation cost', () => {
   });
 
   it('leaves out a fact it does not have, the way the meta line leaves out a zero', () => {
+    expect(buildGenerationStats({ model: 'magicbooklet-edit', duration: 12, cost: 0 })).toEqual([{ label: 'Duration', value: '12s' }]);
     expect(buildGenerationStats({ model: 'GPT Image 2', duration: 0, cost: 0 }))
       .toEqual([{ label: 'Model', value: 'GPT Image 2' }]);
     expect(buildGenerationStats(null)).toEqual([]);

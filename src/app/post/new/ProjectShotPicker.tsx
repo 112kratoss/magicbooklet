@@ -25,6 +25,7 @@ type ListedCreation = {
   id: string;
   status?: string | null;
   origin?: string | null;
+  model?: string | null;
   category?: string | null;
   title?: string | null;
   prompt?: string | null;
@@ -178,6 +179,7 @@ export default function ProjectShotPicker({ accessToken, inProject, room, onAdd,
               const refused = isIn ? PROJECT_WORDS.alreadyIn : creationSelectionRefusal({
                 status: creation.status,
                 isTemplateResult: creation.origin === 'template',
+                model: creation.model,
                 outputUnavailable: Boolean(creation.source_unavailable_at) || !creation.output_url,
               });
               const blocked = refused ?? (isFull && position === 0 ? PROJECT_WORDS.selectFull : null);
