@@ -370,9 +370,13 @@ test('asks before work is left whose save never comes back, and says it where th
   await openWith(page, FIRST, PICTURE);
   // The line is dead without an error: nothing answers, and nothing fails.
   let line: 'dead' | 'cut' | 'up' = 'dead';
+  let listIsAskedFor!: () => void;
+  const left = new Promise<void>((resolve) => { listIsAskedFor = resolve; });
   await page.route(/\/api\/edits\/[^/?]+$/, (route) => {
     if (line === 'up' || route.request().method() !== 'PATCH') return route.fallback();
-    return line === 'cut' ? route.abort() : undefined;
+    // Not before the list is asked for: on a slow computer the save would have failed by the time Back is pressed,
+    // and then the editor does ask.
+    return line === 'cut' ? left.then(() => route.abort()) : undefined;
   });
   await shots(page).nth(1).click();
   await page.keyboard.press('Delete');
@@ -395,6 +399,7 @@ test('asks before work is left whose save never comes back, and says it where th
   line = 'cut';
   // The list takes its time to come: the save has failed before this page goes, and nobody was asked.
   await page.route((url) => url.pathname === '/create-edit' && !url.searchParams.has('id'), async (route) => {
+    listIsAskedFor();
     await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible();
     await route.fallback();
   });
