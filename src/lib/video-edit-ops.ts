@@ -295,8 +295,8 @@ export function splitShotIn(doc: VideoEditDoc, id: string, moment: number): Vide
   return change.ok && joinedSeconds(doc) - joinedSeconds(change.doc) > EDIT_TIME_GRAIN * 2 ? no('joined') : change;
 }
 
-/** How much of an edit lies in the joins of its shots. */
-const joinedSeconds = ({ shots }: VideoEditDoc): number => shots.reduce((sum, shot, index) => sum + joinSeconds(shot, shots[index - 1]), 0);
+/** How much of an edit lies in the joins of its shots. What a cut shortens of it, the film grows by. */
+export const joinedSeconds = ({ shots }: VideoEditDoc): number => shots.reduce((sum, shot, index) => sum + joinSeconds(shot, shots[index - 1]), 0);
 
 /** Splits the shot that is on at a moment of the film. */
 export function splitShotAt(doc: VideoEditDoc, time: number): VideoEditChange {
@@ -312,6 +312,19 @@ const HOLD_SECONDS = 1;
  * picture, which holds already, stays longer. The clip goes on afterwards from where it stopped.
  */
 export function holdAt(doc: VideoEditDoc, time: number, seconds: number = HOLD_SECONDS): VideoEditChange {
+  const change = stillAt(doc, time, seconds);
+  return change.ok ? held(change.doc, doc, ...change.made) : change;
+}
+
+/** The same with the clip's sound going on under the picture, in one: a film near its limit has room for it, since it gets no longer. */
+export function holdOverAt(doc: VideoEditDoc, time: number, seconds: number): VideoEditChange {
+  const change = stillAt(doc, time, seconds);
+  if (!change.ok) return change;
+  const laid = runSoundUnder(change.doc, change.made[0]);
+  return laid.ok ? held(laid.doc, doc, ...change.made) : laid;
+}
+
+function stillAt(doc: VideoEditDoc, time: number, seconds: number): VideoEditChange {
   const placed = shotAt(planVideoEdit(doc), time);
   if (!placed) return no('no_shots');
   const { shot, index } = placed;
@@ -330,10 +343,10 @@ export function holdAt(doc: VideoEditDoc, time: number, seconds: number = HOLD_S
   // The colour goes on coming while the picture is held, so the rest of the clip is that much further.
   const later = (rest: VideoEditShot): VideoEditShot => (rest.look.comes ? { ...rest, look: lean({ ...rest.look, comes: comingAfter(rest.look.comes, seconds) }) } : rest);
   const cut = cutShot(doc, placed, soundTime(placed, time));
-  if (cut.ok) return held({ ...cut.doc, shots: [...cut.doc.shots.slice(0, index + 1), still, later(cut.doc.shots[index + 1]), ...cut.doc.shots.slice(index + 2)] }, doc, still.id);
+  if (cut.ok) return yes({ ...cut.doc, shots: [...cut.doc.shots.slice(0, index + 1), still, later(cut.doc.shots[index + 1]), ...cut.doc.shots.slice(index + 2)] }, still.id);
   // Too near one of its ends to be cut: the picture stands before the shot, or after it.
-  if (part < 0.5) return held({ ...doc, shots: [...doc.shots.slice(0, index), { ...still, join: shot.join }, later({ ...shot, join: { ...VIDEO_EDIT_CUT } }), ...doc.shots.slice(index + 1)] }, doc, still.id);
-  return held({ ...doc, shots: [...doc.shots.slice(0, index + 1), still, ...doc.shots.slice(index + 1)] }, doc, still.id);
+  if (part < 0.5) return yes({ ...doc, shots: [...doc.shots.slice(0, index), { ...still, join: shot.join }, later({ ...shot, join: { ...VIDEO_EDIT_CUT } }), ...doc.shots.slice(index + 1)] }, still.id);
+  return yes({ ...doc, shots: [...doc.shots.slice(0, index + 1), still, ...doc.shots.slice(index + 1)] }, still.id);
 }
 
 /** A picture held in a clip, with the part of the clip before it and what is left of it after. Null for any other shot. */
@@ -1058,6 +1071,13 @@ export function setSound(doc: VideoEditDoc, id: string, patch: SoundPatch): Vide
       fadeOut: within(patch.fadeOut, 0, L.fadeMaxS, sound.fadeOut),
     })),
   }, id);
+}
+
+/** Uses another part of a sound, given as moments of the sound itself. Where it begins in the film stays. */
+export function cutSound(doc: VideoEditDoc, id: string, part: { in: number; out: number }): VideoEditChange {
+  const sound = doc.sounds.find((candidate) => candidate.id === id);
+  if (!sound) return no('gone');
+  return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, ...partWithin(sound, part, L.shortestS * Math.max(1, sound.speed ?? 1)) }) }, id);
 }
 
 /** Turns a sound round, so it plays from its end to its start: what a riser is made of. */

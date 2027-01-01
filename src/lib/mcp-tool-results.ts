@@ -45,10 +45,24 @@ function truncateText(text: string, cap: number): string {
   return `${text.slice(0, Math.max(0, cap - TRUNCATION_NOTE.length))}${TRUNCATION_NOTE}`;
 }
 
+/** A field this short stays when its answer is cut: an id, a version, a code, an address. */
+const SHORT_FIELD_CHARACTERS = 1_000;
+
+function shortFieldsOf(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, value]) => {
+    const written = JSON.stringify(value);
+    if (written === undefined) return [];
+    if (written.length <= SHORT_FIELD_CHARACTERS) return [[key, value]];
+    // A failure's code is inside it, and is what an agent and the audit go by.
+    return key === 'error' && typeof value === 'object' && value !== null && !Array.isArray(value) ? [[key, shortFieldsOf(value as Record<string, unknown>)]] : [];
+  }));
+}
+
 /**
  * Holds a result under the cap: the text is cut with a note, and a structured half whose JSON
- * would exceed the cap is replaced by a marker that says so, since a half-serialized object
- * helps nobody. Lists page before they get here; the cap is the guard, not the design.
+ * would exceed the cap keeps what is short in it (the ids, the version, a failure's code) beside a
+ * marker that says the rest was left out, since a half-serialized list helps nobody. Lists page
+ * before they get here; the cap is the guard, not the design.
  */
 export function capToolResult(result: CallToolResult, cap = MCP_RESULT_CHARACTER_CAP): CallToolResult {
   const content = result.content.map((block) => (
@@ -56,10 +70,9 @@ export function capToolResult(result: CallToolResult, cap = MCP_RESULT_CHARACTER
   ));
   let structuredContent = result.structuredContent;
   if (structuredContent && JSON.stringify(structuredContent).length > cap) {
-    structuredContent = {
-      truncated: true,
-      note: 'The structured result was longer than the MCP server returns. Ask for a smaller page or fewer fields.',
-    };
+    const marker = { truncated: true, note: 'The structured result was longer than the MCP server returns. Ask for a smaller page or fewer fields.' };
+    const short = { ...shortFieldsOf(structuredContent as Record<string, unknown>), ...marker };
+    structuredContent = JSON.stringify(short).length > cap ? marker : short;
   }
   return { ...result, content, ...(structuredContent ? { structuredContent } : {}) };
 }

@@ -38,6 +38,10 @@ export const AGENT_ACCESS = [
     title: 'Build and edit your 3D layouts',
     detail: 'Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.',
   },
+  {
+    title: 'Make and change your video edits',
+    detail: 'Join your clips into films in the video editor, and read and change the edits you have. They stay private to your account, and none of it spends credits.',
+  },
 ] as const;
 
 /**

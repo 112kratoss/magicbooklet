@@ -50,6 +50,7 @@ describe('consent gate', () => {
       'Publish posts as you',
       'Read your creations',
       'Build and edit your 3D layouts',
+      'Make and change your video edits',
     ]);
     expect(JSON.stringify(AGENT_ACCESS)).not.toMatch(/openid|scope/i);
     // Publishing covers every source of a post, the creator's creations, media the agent brings
@@ -64,6 +65,8 @@ describe('consent gate', () => {
     expect(AGENT_ACCESS[1].detail).toContain('in the Marketplace');
     // The layout tools (mcp-layout-tools.ts) make, read and change the creator's own, and delete none.
     expect(AGENT_ACCESS[3].detail).toBe('Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.');
+    // The edit tools (mcp-edit-tools.ts) likewise.
+    expect(AGENT_ACCESS[4].detail).toBe('Join your clips into films in the video editor, and read and change the edits you have. They stay private to your account, and none of it spends credits.');
     // Prompt enhancement charges with no price step; the consent screen says so with the service's own cost.
     expect(AGENT_ACCESS[0].detail).toContain(`except prompt enhancement, a fixed ${getPromptEnhancementCost()} credit`);
   });
@@ -81,7 +84,7 @@ describe('consent gate', () => {
     // get_post reads another account's post while it is public.
     expect(POSTING_AGENT_ACCESS[1].detail).toBe('Make a post public or private, or delete one of your posts, when you ask.');
     expect(POSTING_AGENT_ACCESS[2].detail).toContain('Of other accounts, only posts that are public.');
-    expect(JSON.stringify(POSTING_AGENT_ACCESS)).not.toMatch(/openid|scope|Create images and videos|layout/i);
+    expect(JSON.stringify(POSTING_AGENT_ACCESS)).not.toMatch(/openid|scope|Create images and videos|layout|video edits/i);
     // What a post may carry and where a sale goes is said here as on the full list.
     expect(POSTING_AGENT_ACCESS[0].detail).toContain('free or at a price you approve');
     expect(POSTING_AGENT_ACCESS[0].detail).toContain('in the Marketplace');

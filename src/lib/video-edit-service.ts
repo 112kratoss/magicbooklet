@@ -144,6 +144,46 @@ export async function readVideoEdit({ supabase, userId, editId }: { supabase: Su
   return { ok: true, status: 200, body: { edit: { ...toListItem(row), doc: row.doc as VideoEditDoc } } };
 }
 
+/** Why a document would not be stored, or null where it would be: for a caller that has something to do before it saves. */
+export function refusalOfVideoEdit(doc: VideoEditDoc, title?: string): Refusal | null {
+  const named = checkTitle(title);
+  if (!named.ok) return named.refusal;
+  const checked = checkDoc(doc, named.title);
+  return checked.ok ? null : checked.refusal;
+}
+
+const noRoomForAnother = (): Refusal => (
+  refuse(409, 'EDIT_LIMIT_REACHED', `You can keep ${VIDEO_EDIT_LIMITS.editsPerAccount} edits. Delete one to make another.`, { limit: VIDEO_EDIT_LIMITS.editsPerAccount })
+);
+
+/**
+ * What a create would be answered with whatever it carries: the edit its key had made already, or that the
+ * account has no room for another. Null where it would be looked at. The create itself decides again; this
+ * is asked first by a caller that has work to do before it has a document to send.
+ */
+export async function standingAnswerToCreate({ serviceClient, userId, createKey }: {
+  serviceClient: SupabaseClient;
+  userId: string;
+  createKey?: string;
+}): Promise<{ ok: true; edit: StoredVideoEdit } | Refusal | null> {
+  const edits = () => serviceClient.from('video_edits');
+  if (createKey !== undefined && isVideoEditRowId(createKey)) {
+    const { data, error } = await edits().select(EDIT_COLUMNS).eq('user_id', userId).eq('create_key', createKey.toLowerCase()).maybeSingle();
+    if (error) {
+      logBackendError('failed_to_look_up_video_edit_key', { error });
+      return failed('create the edit');
+    }
+    const row = data as EditRow | null;
+    if (row) return { ok: true, edit: { ...toListItem(row), doc: row.doc as VideoEditDoc } };
+  }
+  const { data, error } = await edits().select('id').eq('user_id', userId).limit(VIDEO_EDIT_LIMITS.editsPerAccount);
+  if (error) {
+    logBackendError('failed_to_count_video_edits', { error });
+    return failed('create the edit');
+  }
+  return (data ?? []).length >= VIDEO_EDIT_LIMITS.editsPerAccount ? noRoomForAnother() : null;
+}
+
 export async function createVideoEdit({ serviceClient, userId, input }: {
   serviceClient: SupabaseClient;
   userId: string;
@@ -171,9 +211,7 @@ export async function createVideoEdit({ serviceClient, userId, input }: {
     logBackendError('failed_to_create_video_edit', { error });
     return failed('create the edit');
   }
-  if (answer.status === 'limit') {
-    return refuse(409, 'EDIT_LIMIT_REACHED', `You can keep ${VIDEO_EDIT_LIMITS.editsPerAccount} edits. Delete one to make another.`, { limit: VIDEO_EDIT_LIMITS.editsPerAccount });
-  }
+  if (answer.status === 'limit') return noRoomForAnother();
   // This key already made an edit: the first create landed and its answer was lost. It is answered
   // as it is stored now, and the page saves on from there.
   const exists = answer.status === 'exists';

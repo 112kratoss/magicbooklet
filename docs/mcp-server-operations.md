@@ -11,7 +11,8 @@ can post media made elsewhere, and `publish_post` with neither a creation nor fi
 with prompts, guides or links attached as a resource, free or at a price the person set: "Media
 made elsewhere" and "Text posts, resources and prices", below; and since 2026-12-22 five tools for
 Layout Studio's 3D layouts, `list_layout_assets`, `list_layouts`, `create_layout`, `get_layout`,
-`edit_layout`, `request_layout_export` and `get_layout_export`: "Layouts", below). The plan, the decisions behind it
+`edit_layout`, `request_layout_export` and `get_layout_export`: "Layouts", below; and since 1.5.0 four for
+the video editor, `list_edits`, `create_edit`, `get_edit` and `change_edit`: "Video edits", below). The plan, the decisions behind it
 and the later phases are `docs/plans/agent-mcp-server-plan-2026-11-09.md`; this runbook is what
 an operator does.
 
@@ -1290,6 +1291,66 @@ where user_id = '<user-id>' and actor = 'agent'
 order by created_at desc;
 ```
 
+### Video edits
+
+An agent can join a creator's clips into one film (the video editor, `/create-edit`). Four tools, on
+`/api/mcp` only (`src/lib/mcp-edit-tools.ts`); the posting server has none of them. None films, spends a
+credit, publishes or deletes an edit.
+
+| Tool | What it does |
+|---|---|
+| `list_edits` | The creator's edits, the one changed last first, each with its `doc_version`, its length and `edit_url`. |
+| `create_edit` | A new private edit, empty or put together by a first batch. Each call makes one, unless it carries an `idempotency_key` an edit was already made with, which is then the answer as it stands now. |
+| `get_edit` | The whole film: every shot in order with its `shot_id`, the creation it is, the part that is used, when it is on, how it comes in and where its sound runs, and every sound and line of words with its id. What is as it is on any shot is left out; what was set in the editor that no operation speaks of is named in `also_set`. |
+| `change_edit` | A batch of at most 100 operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the whole film, or which operation was refused and what is possible. |
+
+- **They are the editor's own operations and services.** `video-edit-agent-ops.ts` reads a batch strictly
+  and applies it with `video-edit-ops.ts`, and `video-edit-agent-service.ts` stores the result through
+  `video-edit-service.ts`, so the checks, the 50 edits of an account and the version counter hold as they
+  do for the page. The editor pulls a hand that goes too far back to what is possible; an agent sees no
+  picture move, so what cannot be done as it was asked is refused with the numbers that can. Within one
+  batch a `ref` names what an operation makes, so a film can be made in one call.
+- **Seconds are real.** A model asked for five seconds gives 5.04. A creation that comes into an edit is
+  looked up in the creator's own library and its file's header is read (`probeMediaFacts`, six at a time
+  for the whole server with the accounts that wait taking turns, `fair-turns.ts`, and 60 new ones a call);
+  one that cannot be read is refused (`UNAVAILABLE`), never guessed. Somebody else's creation is answered as one that is not there. A voice, an effect or a shot
+  made in the editor stands at a guess until its page has the file and something else is changed, so a
+  length in whole tenths of a second is measured again (those the batch names first, then sounds, within
+  the same 60) and the edit is read and changed with the real one. Where one could not be measured, or the
+  library did not answer, the answer says so (`some_unchecked`). `get_edit` also says which clips are not there to be played
+  (`state`: `filming`, `failed` or `gone`).
+- **A film too long for one answer comes in parts.** An answer holds 60,000 characters of a film
+  (`fittingEditView`): `shown` says which seconds of it are there and where the next part begins, and
+  `get_edit` takes `from` and `to`. What lies past the film's end comes with the first part, 50 of it, and
+  `past_the_end_not_listed` counts the rest. An answer past the 100,000 of every tool keeps what is short in it
+  (the ids, the version, a failure's code), so the audit row is written for a film of any size.
+- **A new edit asks its key and its room first** (`standingAnswerToCreate`), before any clip is looked up:
+  a repeat is answered with its edit whatever has become of the clips since.
+- **What the creator had can be gone back to.** Before a change, the edit as it stands is put by under
+  Earlier versions, unless it was an agent that left it so: twenty versions are kept, and an agent at work
+  would push out the creator's. Who left it is read from the audit table: a call that wrote an edit records
+  `EDIT_CHANGED:<edit id>:<doc_version>` as its `code`, so a row of it at the edit's version is the last
+  change. Where that cannot be read, or the row is not there yet, the edit is put by once more than was
+  needed. Where twenty versions the creator named leave no room, the change goes on, with no copy of what was there, and the answer says so. An agent's own
+  work is not put by before the next agent's change. A change that would be refused is refused before
+  anything is put by.
+- **A change is never applied twice.** It names its version and is refused at any other with the edit as it
+  stands (`EDIT_VERSION_CONFLICT`), so a call whose answer was lost is sent again, and the film in the
+  answer shows whether the first had landed. Ids of new shots are made anew each time, so a repeat cannot
+  be told from another change by its result, as a layout's is.
+- **An open editor does not follow.** The page shows an agent's change once it is loaded again, and asks
+  which of the two to keep if its creator changes something first, as it does for a second window. The
+  tool's description has the agent tell them to reload.
+- **Not there yet:** what lies over the film, effects, colour swaps, volume along a clip and beats are read
+  and not set; the film is exported in the editor.
+- **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
+  `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
+  further ten, and every look into the library counts as the creator's own do
+  (`OWNER_GENERATIONS_READ_RATE_LIMIT`). What a file was measured to be is remembered for as long as that
+  server runs, so an edit at work is measured once and not at every call.
+- **Consent.** The full server's access list gained "Make and change your video edits" for grants made
+  from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
+
 ### The audit table
 
 Every tool call writes one row of `public.agent_tool_calls` behind its answer
@@ -1298,7 +1359,8 @@ Every tool call writes one row of `public.agent_tool_calls` behind its answer
 successful `publish_post`, which answer it was: `PUBLISHED_PUBLIC`, `PUBLISHED_PRIVATE`,
 `MADE_PRIVATE` or `ALREADY_PUBLISHED`; for a successful `request_layout_export`, whether it
 asked for a clip or repeated a request: `EXPORT_REQUESTED` or `EXPORT_ALREADY_REQUESTED`, the
-first being what the day's limit counts), `generation_id` and `post_id` where the call was about
+first being what the day's limit counts; for a `create_edit` or `change_edit` that wrote one, which
+edit and the version it left: `EDIT_CHANGED:<edit id>:<doc_version>`), `generation_id` and `post_id` where the call was about
 one (an unchanged republish of a creation names no post; a publish of uploads or of a text post
 names no creation, and names its post on a repeat too: "Media made elsewhere"), `cost_credits`
 where the answer
@@ -2011,6 +2073,9 @@ plugin repository public under that id: the registry answers 1.2.1 `status: acti
 primary checkout was behind `main` that day, with 1.2.0 still in its `server.json`, so the entry
 of `bfec35fd9`, then both `main`'s tip and the live build, was published from a scratch folder as
 step 4 describes.
+
+1.5.0 (2026-12-31) adds the four tools for video edits ("Video edits"). The description is unchanged and
+still true. It is published after the build that carries it is live, on the owner's word.
 
 1.4.0 (2026-12-22) adds `request_layout_export` and `get_layout_export` ("Layouts"), and 1.3.0 the same
 day is the five layout tools before them ("Layouts"). The description is unchanged and still
