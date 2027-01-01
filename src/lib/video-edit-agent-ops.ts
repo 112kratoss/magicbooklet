@@ -112,7 +112,7 @@ export const EDIT_AGENT_OPS_WORDS = [
   'remove_shots {shot_ids}. move_shot {shot_id, after}. copy_shot {shot_id, ref?}: the copy comes right after it.',
   'replace_shot {shot_id, generation_id, in?, out?}: another creation in its place; what hangs from the shot stays at its moments.',
   'trim_shot {shot_id, in?, out?, stay?}: which part of the clip is used, to the thousandth of a second. A picture takes stay.',
-  'split_shot {shot_id, at, ref?}: cuts it in two; ref is the second part. hold_shot {shot_id, at, seconds, sound_goes_on?, ref?}: freezes the picture there; with sound_goes_on true the clip\'s sound runs on under it and the film gets no longer.',
+  'split_shot {shot_id, at, ref?}: cuts it in two; ref is the second part. hold_shot {shot_id, at, seconds, sound_goes_on?, ref?}: freezes the picture there; with sound_goes_on true the clip\'s sound runs on under it and the film gets no longer: not where that would cut a transition beside it short.',
   `set_shot {shot_id, speed?, volume?, muted?, fade_in?, fade_out?, fit?, zoom?, x?, y?, move?, turn?, flip?, light?, contrast?, colour?, warmth?}: speed ${L.speedMin} to ${L.speedMax}; volume 0 to ${L.volumeMax}, 1 as filmed; the fades are its sound's; fit ${either(VIDEO_EDIT_FITS)}; zoom 1 to ${L.zoomMax} with x and y -1 to 1; move ${either(VIDEO_EDIT_MOVES)}; turn ${either(VIDEO_EDIT_TURNS)}; light to warmth -100 to 100.`,
   `set_transition {shot_id, kind, seconds?}: how a shot comes in from the one before it; shot_id all is every shot. kind ${either(VIDEO_EDIT_JOINS)}.`,
   'reach_sound {shot_id, before?, after?}: its own sound begins so many seconds before its picture and goes on so many after it, over the next shot. after all is to the clip\'s end; 0 puts it back.',
@@ -128,6 +128,26 @@ export interface EditAgentOpError {
   index: number;
   op: string;
   message: string;
+}
+
+/** A transition takes half of a shot at most, so one beside a shot that was cut may be shorter now, and the film longer. */
+const lengthens = (doc: VideoEditDoc, change: VideoEditChange): boolean => change.ok && videoEditSeconds(change.doc) > videoEditSeconds(doc) + EDIT_TIME_GRAIN;
+
+/** How long the picture can be held there with the sound going on before the film gets longer, in whole hundredths, or null where it cannot at all. */
+function longestHoldUnder(doc: VideoEditDoc, time: number, asked: number): number | null {
+  const holds = (hundredths: number): boolean => {
+    const change = holdOverAt(doc, time, hundredths / 100);
+    return change.ok && !lengthens(doc, change);
+  };
+  let fits = Math.ceil(L.shortestS * 100);
+  let tooLong = Math.ceil(asked * 100);
+  if (!holds(fits)) return null;
+  while (tooLong - fits > 1) {
+    const middle = Math.floor((fits + tooLong) / 2);
+    if (holds(middle)) fits = middle;
+    else tooLong = middle;
+  }
+  return fits / 100;
 }
 
 export type EditAgentOps = { ok: true; ops: EditAgentOp[] } | { ok: false; errors: EditAgentOpError[] };
@@ -354,11 +374,21 @@ export function applyEditAgentOps(before: VideoEditDoc, ops: readonly EditAgentO
         if (op.sound_goes_on) {
           // The picture lies over what comes next of the same clip, so there must be that much of it, and some before.
           if (shot.ramp) say('Its speed changes on the way, so the sound cannot go on under a picture held in it. Leave sound_goes_on out.');
-          if (time - placed.start < L.shortestS) say(`With sound_goes_on the picture is held from a moment after the shot begins, ${s(L.shortestS)} at least: its sound has to have begun.`);
+          // As seconds of the film and of the clip: at half speed a moment of the one is half a moment of the other.
+          const begun = L.shortestS / Math.min(1, shot.speed);
+          if (time - placed.start < begun) say(`With sound_goes_on the picture is held from a moment after the shot begins, ${s(begun)} of the film at least: its sound has to have begun.`);
           const left = placed.end - time;
           if (op.seconds > left + EDIT_TIME_GRAIN * 2) say(`Only ${s(left)} of the shot is left from there, and with sound_goes_on the picture lies over that. Hold it no longer, or leave sound_goes_on out, and the film gets longer.`);
         }
-        const [made] = make(op.sound_goes_on ? holdOverAt(doc, time, op.seconds) : holdAt(doc, time, op.seconds));
+        const change = op.sound_goes_on ? holdOverAt(doc, time, op.seconds) : holdAt(doc, time, op.seconds);
+        if (op.sound_goes_on && lengthens(doc, change)) {
+          const most = longestHoldUnder(doc, time, op.seconds);
+          const instead = 'set that transition to cut first, or leave sound_goes_on out, and the film gets longer by the hold.';
+          say(most === null
+            ? `The shot is cut there, and too little of it is left beside its transition for that to stay as long as it is, so the film would get longer. Hold it at another moment, ${instead}`
+            : `A transition beside it would be cut short by that, and the film would get longer. Hold it ${s(most)} at most, ${instead}`);
+        }
+        const [made] = make(change);
         call(op.ref, made);
         return `held the picture of shot ${index + 1} for ${s(op.seconds)}`;
       }
