@@ -357,6 +357,7 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     createEditFromOps: vi.fn() as unknown as McpToolServices['createEditFromOps'],
     changeEditWithOps: vi.fn() as unknown as McpToolServices['changeEditWithOps'],
     readMediaFacts: vi.fn() as unknown as McpToolServices['readMediaFacts'],
+    measuredMedia: new Map(),
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
     drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
