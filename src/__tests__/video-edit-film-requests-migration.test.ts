@@ -10,8 +10,8 @@ const sql = readFileSync(`supabase/migrations/${file}`, 'utf8');
 const FUNCTIONS = {
   request_video_edit_film: 'uuid, uuid, uuid, integer, integer, integer, boolean, integer, integer',
   read_video_edit_film: 'uuid, uuid',
-  claim_video_edit_film: 'uuid, uuid, uuid',
-  hand_on_video_edit_film: 'uuid, uuid, uuid, text, integer, integer',
+  claim_video_edit_film: 'uuid, uuid, uuid, boolean',
+  hand_on_video_edit_film: 'uuid, uuid, uuid, integer, text, integer, integer',
   finish_video_edit_film: 'uuid, uuid, uuid, uuid, text',
 } as const;
 const body = (name: string) => {
@@ -25,7 +25,11 @@ const body = (name: string) => {
 describe('video edit film requests migration', () => {
   it('ties a request to its edit and its account, with one film on its way an account', () => {
     expect(sql).toContain('user_id uuid not null references auth.users(id) on delete cascade');
-    expect(sql).toContain('edit_id uuid not null references public.video_edits(id) on delete cascade');
+    // A request outlives its edit, or deleting one would give its films back to the day's number.
+    expect(sql).toContain('edit_id uuid references public.video_edits(id) on delete set null');
+    expect(sql).toMatch(/before update of edit_id on public\.video_edit_film_requests[^;]+execute function public\.end_video_edit_film_of_deleted_edit\(\);/u);
+    expect(body('end_video_edit_film_of_deleted_edit')).toContain("new.error_code := 'edit_deleted'");
+    expect(FILM_RUN_FAILURES).toContain('edit_deleted');
     expect(sql).toContain('film_id uuid references public.generations(id) on delete set null');
     expect(sql).toMatch(/create unique index video_edit_film_requests_open_key\s+on public\.video_edit_film_requests \(user_id\)\s+where status in \('waiting', 'making'\);/u);
   });
@@ -42,6 +46,16 @@ describe('video edit film requests migration', () => {
     }
     expect(sql).toMatch(/revoke all on function public\.settle_video_edit_films\(uuid\)\s+from public, anon, authenticated, service_role;/u);
     expect(sql.match(/security definer\nset search_path = ''/gu)).toHaveLength(Object.keys(FUNCTIONS).length + 1);
+  });
+
+  it('takes its locks in the order a deletion takes them', () => {
+    const order = (name: string, ...words: string[]) => {
+      const places = words.map((word) => body(name).indexOf(word));
+      expect(places, name).not.toContain(-1);
+      expect(places, name).toEqual([...places].sort((one, other) => one - other));
+    };
+    order('request_video_edit_film', 'pg_advisory_xact_lock', 'from auth.users', 'from public.video_edits', 'settle_video_edit_films', 'from public.video_edit_film_requests');
+    order('finish_video_edit_film', 'pg_advisory_xact_lock', 'from auth.users', 'from public.generations', 'from public.video_edit_film_requests');
   });
 
   it('takes every size and rate a film may have, and keeps the times and words the code states', () => {

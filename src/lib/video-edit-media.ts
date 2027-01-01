@@ -13,8 +13,8 @@ import {
 
 import { findBeats } from './video-edit-beats';
 import { findCuts, type SmallPicture } from './video-edit-cuts';
-import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate, type VideoEditSource } from './video-edit-doc';
-import { filmReads, filmToWrite, planEditExport, type EditExportSettings } from './video-edit-export-plan';
+import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_LOOK, type VideoEditDoc, type VideoEditRate, type VideoEditSource } from './video-edit-doc';
+import { filmReads, filmToWrite, planEditExport, rateOfClip, type EditExportSettings } from './video-edit-export-plan';
 import { filmPictureDoc } from './video-edit-filming';
 import { createEditLookMaker } from './video-edit-look';
 import { lookBetween, toneOf, type PictureTone } from './video-edit-match';
@@ -197,8 +197,7 @@ export async function clipRate(file: Blob): Promise<VideoEditRate | null> {
   const input = open(file);
   try {
     const track = await input.getPrimaryVideoTrack();
-    const { averagePacketRate: rate } = (await track?.computePacketStats(100, { metadataOnly: true })) ?? { averagePacketRate: 0 };
-    return rate > 1 ? VIDEO_EDIT_RATES.reduce((best, known) => (Math.abs(known - rate) < Math.abs(best - rate) ? known : best)) : null;
+    return rateOfClip((await track?.computePacketStats(100, { metadataOnly: true }))?.averagePacketRate ?? 0);
   } catch {
     return null;
   } finally {

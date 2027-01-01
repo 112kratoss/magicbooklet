@@ -7,10 +7,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { logBackendError, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 import { canWakeCronRoutes, wakeCronRoute, type CronRouteWakeOutcome } from '@/lib/cron-route-wake';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
-import type { VideoEditRate } from '@/lib/video-edit-doc';
-import { EDIT_EXPORT_DEFAULTS, planEditExport, type EditExportPlan, type EditExportSettings, type EditExportSide } from '@/lib/video-edit-export-plan';
+import { VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate } from '@/lib/video-edit-doc';
+import { EDIT_EXPORT_DEFAULTS, filmToWrite, planEditExport, rateOfClip, type EditExportPlan, type EditExportSettings, type EditExportSide } from '@/lib/video-edit-export-plan';
 import { removeFilmPieces } from '@/lib/video-edit-film-pieces';
 import { filmRefusals, type FilmRefusal } from '@/lib/video-edit-film-refusals';
+import { creationsOfFilm, readFilmCreations, type FilmCreations, type FilmCreationState } from '@/lib/video-edit-film-sources';
 import { readVideoEdit, type VideoEditServiceResult } from '@/lib/video-edit-service';
 import { planVideoEdit } from '@/lib/video-edit-time';
 
@@ -44,14 +45,15 @@ export function areServerFilmsDisabled(env: Record<string, string | undefined> =
 export type VideoEditFilmStatus = 'waiting' | 'making' | 'done' | 'failed';
 
 /** Why there is no film, as a run says it. */
-export const FILM_RUN_FAILURES = ['day_used', 'no_room', 'not_made_here', 'file_missing', 'too_long', 'make_failed', 'store_failed'] as const;
+export const FILM_RUN_FAILURES = ['day_used', 'no_room', 'not_made_here', 'too_heavy', 'file_missing', 'too_long', 'make_failed', 'store_failed', 'storage_away', 'edit_deleted'] as const;
 export type FilmRunFailure = (typeof FILM_RUN_FAILURES)[number];
 /** And as the database does, where nobody was left to: no run began in ten minutes, or three were begun from the same place and none was heard of again. */
 export const FILM_LAPSES = ['not_begun', 'maker_gone'] as const;
 
 export interface VideoEditFilmRequest {
   id: string;
-  editId: string;
+  /** Null once the edit was deleted: a film that is made stays, and so does the request. */
+  editId: string | null;
   docVersion: number;
   status: VideoEditFilmStatus;
   /** Pictures the film has, once a run has counted them, and how many are made. */
@@ -67,7 +69,7 @@ export interface VideoEditFilmRequest {
 export type FilmRequestRow = {
   id: string;
   user_id: string;
-  edit_id: string;
+  edit_id: string | null;
   doc_version: number;
   side: number;
   fps: number;
@@ -97,13 +99,16 @@ const toRequest = (row: FilmRequestRow): VideoEditFilmRequest => ({
   waitingSince: row.waiting_since,
 });
 
-type FunctionAnswer = { status?: string; request?: FilmRequestRow; replayed?: boolean; limit?: number };
+type FunctionAnswer = { status?: string; request?: FilmRequestRow; replayed?: boolean; limit?: number; left?: string[] };
 
 export type VideoEditFilmAsk =
   /** `replayed`: the key had asked for it, or the same film is on its way. */
-  | { ok: true; request: VideoEditFilmRequest; replayed: boolean; size: EditExportPlan }
+  | { ok: true; request: VideoEditFilmRequest; replayed: true }
+  | { ok: true; request: VideoEditFilmRequest; replayed: false; size: EditExportPlan }
   /** What of it only its creator's own computer can make. */
   | { ok: false; kind: 'refused'; why: FilmRefusal[]; docVersion: number }
+  /** A creation the film shows or lets be heard has no file now. */
+  | { ok: false; kind: 'creation'; generationId: string; why: Exclude<FilmCreationState, 'ready'> }
   /** This server makes no films now. */
   | { ok: false; kind: 'off' }
   /** Another film of the account is on its way: one at a time. */
@@ -116,9 +121,19 @@ export type VideoEditFilmAsk =
 
 const FAILED: VideoEditFilmAsk = { ok: false, kind: 'service', failure: { ok: false, status: 500, body: { error: 'Failed to ask for the film.', code: 'EDIT_STORAGE_FAILED' } } };
 
+/** What a film is cut by where the edit does not say: the rate of its first clip, as the page takes it. An edit no page has opened yet does not say. */
+async function rateOfFirstClip(doc: VideoEditDoc, creations: FilmCreations): Promise<VideoEditRate | null> {
+  const first = doc.shots.find(({ media }) => media === 'clip');
+  if (first?.source.kind !== 'creation') return null;
+  return creations.picturesASecondOf(first.source.id).then(rateOfClip, (error: unknown) => {
+    logBackendWarning('failed_to_read_rate_of_edits_first_clip', { error });
+    return null;
+  });
+}
+
 /** Asks for the film of an edit as it stands now. */
-export async function requestVideoEditFilm({ supabase, serviceClient, userId, editId, side = EDIT_EXPORT_DEFAULTS.side, fps, captions = true, requestKey = randomUUID(), env = process.env, canWake = canWakeCronRoutes }: {
-  /** The caller's own client: which edit is theirs is row-level security's to say. */
+export async function requestVideoEditFilm({ supabase, serviceClient, userId, editId, side = EDIT_EXPORT_DEFAULTS.side, fps, captions = true, requestKey, env = process.env, canWake = canWakeCronRoutes, readCreations = readFilmCreations }: {
+  /** The caller's own client. An agent's is no session of Postgres's, so every read names the account as well. */
   supabase: SupabaseClient;
   serviceClient: SupabaseClient;
   userId: string;
@@ -127,23 +142,56 @@ export async function requestVideoEditFilm({ supabase, serviceClient, userId, ed
   /** Pictures a second. Without it, what the film is cut by. */
   fps?: VideoEditRate;
   captions?: boolean;
+  /** Made once by whoever asks, and sent on every retry of it. */
   requestKey?: string;
   env?: Record<string, string | undefined>;
   canWake?: () => boolean;
+  readCreations?: typeof readFilmCreations;
 }): Promise<VideoEditFilmAsk> {
   if (areServerFilmsDisabled(env) || !canWake()) return { ok: false, kind: 'off' };
+  if (requestKey) {
+    // Before the edit is looked at: it may have changed since, and the film that was asked for is on its way all the same.
+    const { data, error } = await serviceClient.from('video_edit_film_requests').select('id, edit_id, side, fps, captions').eq('user_id', userId).eq('request_key', requestKey).maybeSingle();
+    if (error) {
+      logBackendError('failed_to_read_video_edit_film_by_key', { error });
+      return FAILED;
+    }
+    const before = data as Pick<FilmRequestRow, 'id' | 'edit_id' | 'side' | 'fps' | 'captions'> | null;
+    if (before) {
+      if (before.edit_id !== editId || before.side !== side || before.captions !== captions || (fps !== undefined && before.fps !== fps)) return { ok: false, kind: 'keyReused' };
+      const read = await readVideoEditFilm({ serviceClient, userId, requestId: before.id });
+      return read.ok ? { ok: true, request: read.request, replayed: true } : FAILED;
+    }
+  }
+  const key = requestKey ?? randomUUID();
   // Twice at most: a save that lands between the read and the request is read once more.
   for (let tries = 0; tries < 2; tries++) {
     const read = await readVideoEdit({ supabase, userId, editId });
     if (!read.ok) return { ok: false, kind: 'service', failure: read };
     const { doc, docVersion } = read.body.edit;
-    const settings: EditExportSettings = { side, fps: fps ?? doc.rate ?? EDIT_EXPORT_DEFAULTS.fps, captions };
+    // Until its rate is known, by the slowest there is: what is refused then is refused at any.
+    const known = fps ?? doc.rate;
+    const early = filmRefusals(doc, { side, fps: known ?? VIDEO_EDIT_RATES[0], captions });
+    if (early.length > 0) return { ok: false, kind: 'refused', why: early, docVersion };
+    const ids = creationsOfFilm(filmToWrite(doc, captions));
+    let creations: FilmCreations;
+    try {
+      creations = await readCreations({ serviceClient, userId, ids });
+    } catch (error) {
+      logBackendError('failed_to_read_creations_of_video_edit_film', { error });
+      return FAILED;
+    }
+    for (const generationId of ids) {
+      const state = creations.stateOf(generationId);
+      if (state !== 'ready') return { ok: false, kind: 'creation', generationId, why: state };
+    }
+    const settings: EditExportSettings = { side, fps: known ?? (await rateOfFirstClip(doc, creations)) ?? EDIT_EXPORT_DEFAULTS.fps, captions };
     const why = filmRefusals(doc, settings);
     if (why.length > 0) return { ok: false, kind: 'refused', why, docVersion };
     const { data, error } = await serviceClient.rpc('request_video_edit_film', {
       p_user_id: userId,
       p_edit_id: editId,
-      p_request_key: requestKey,
+      p_request_key: key,
       p_doc_version: docVersion,
       p_side: settings.side,
       p_fps: settings.fps,
@@ -157,7 +205,11 @@ export async function requestVideoEditFilm({ supabase, serviceClient, userId, ed
       return FAILED;
     }
     if (answer.status === 'requested' && answer.request) {
-      return { ok: true, request: toRequest(answer.request), replayed: answer.replayed === true, size: planEditExport(doc.aspect, planVideoEdit(doc).length, settings) };
+      const request = toRequest(answer.request);
+      if (answer.replayed === true) return { ok: true, request, replayed: true };
+      // What earlier films of the account left lying, where a run that died was never followed by anybody who looked.
+      if (answer.left?.length) await removeFilmPieces(serviceClient, answer.left).catch((cause: unknown) => logBackendWarning('failed_to_remove_film_pieces', { error: cause, requestId: request.id }));
+      return { ok: true, request, replayed: false, size: planEditExport(doc.aspect, planVideoEdit(doc).length, settings) };
     }
     if (answer.status === 'busy' && answer.request) return { ok: false, kind: 'busy', request: toRequest(answer.request) };
     if (answer.status === 'key_reused') return { ok: false, kind: 'keyReused' };
@@ -190,12 +242,21 @@ export async function readVideoEditFilm({ serviceClient, userId, requestId }: { 
 
 const wakeRun = (requestId: string): Promise<CronRouteWakeOutcome> => wakeCronRoute({ route: VIDEO_EDIT_FILM_ROUTE, params: { request: requestId }, name: 'video edit film route' });
 
+/** The pauses before a wake that was refused is sent again. */
+const WAKE_AGAIN_MS = [1_000, 4_000] as const;
+
 /** Starts a run for a request and does not wait for it to end. One that is not started is woken for again by whoever waits on the film, and one too many does nothing: the claim keeps a request to one run. */
-export async function wakeFilmRun(requestId: string, wake: typeof wakeRun = wakeRun): Promise<void> {
-  try {
-    logBackendInfo('video_edit_film_wake', { outcome: await wake(requestId), requestId });
-  } catch (error) {
-    logBackendError('failed_to_wake_video_edit_film', { error, requestId });
+export async function wakeFilmRun(requestId: string, wake: typeof wakeRun = wakeRun, pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    try {
+      logBackendInfo('video_edit_film_wake', { outcome: await wake(requestId), requestId });
+      return;
+    } catch (error) {
+      logBackendError('failed_to_wake_video_edit_film', { error, requestId });
+      const wait = WAKE_AGAIN_MS[tries];
+      if (wait === undefined) return;
+      await pause(wait);
+    }
   }
 }
 

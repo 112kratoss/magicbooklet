@@ -8,12 +8,11 @@ import type { Writable } from 'node:stream';
 
 import { createCanvas } from '@napi-rs/canvas';
 
-import { LOCAL_VIDEO_INPUT_OPTIONS } from '@/lib/media-demuxers';
 import { mediaEncoderCommand } from '@/lib/media-encoder-limit';
 import { createMediaScratchWorkspace } from '@/lib/staging-workspace';
 import { cardInk, sourceKey, type VideoEditDoc, type VideoEditSource } from '@/lib/video-edit-doc';
 import { filmReads, filmToWrite, planEditExport, type EditExportPlan, type EditExportSettings } from '@/lib/video-edit-export-plan';
-import { plainColour, readClip, readSound, readStill, type ClipPictures, type FilmFile } from '@/lib/video-edit-film-files';
+import { FilmRefusedByFiles, packedPictures, plainColour, readClip, readSound, readStill, type ClipPictures, type FilmFile } from '@/lib/video-edit-film-files';
 import type { EditLookMaker } from '@/lib/video-edit-look';
 import { finishMix, lieOf, SOUND_RATE, soundsOf } from '@/lib/video-edit-mix';
 import { settleSources } from '@/lib/video-edit-ops';
@@ -43,17 +42,28 @@ export class FilmStopped extends Error {
   }
 }
 
-/** A piece's most pictures. It bounds the room a piece is given on a server's small disk, not the film: another piece follows. */
+/** A piece's most pictures, however much time there is: its file shares a server's small disk with the clips. The film goes on in another run. */
 const MOST_PICTURES_A_PIECE = 3_000;
 
 /** ffmpeg takes a few hundredths of a second over a picture: a write that is stuck would hold the film until the platform ends the whole function. */
 const WRITER_WAIT_MS = 30_000;
+
+/**
+ * What may be on the screen at once, by the memory it takes here. The function has 2 GB, of which the film's
+ * own encoder, the canvases and Node take the rest. A clip is an ffmpeg of its own and two pictures of its
+ * size: some 145 MB at 1080p and 415 MB at 4K, measured with the two threads each is given (2027-01-01).
+ */
+const MOST_MEMORY_AT_ONCE = 1_100_000_000;
+const memoryOfClip = (points: number): number => 60_000_000 + points * 43;
+const memoryOfStill = (points: number): number => points * 4;
 
 /** Where a film's files come from. Each is on this computer for as long as it is held, and no longer: a film's files together may be more than there is room for. */
 export interface FilmFiles {
   hold(source: VideoEditSource): Promise<FilmFile & { letGo(): void }>;
   /** How long one is, as a browser says it. */
   secondsOf(source: VideoEditSource): Promise<number>;
+  /** One will be asked for soon: it may be brought while something else is at work. Nobody waits for it. */
+  coming?(source: VideoEditSource): void;
   /** Nothing more is asked for: what still lies here may go, and make room for the film. */
   clear(): Promise<void>;
 }
@@ -72,11 +82,19 @@ const goOn = (mayGoOn: FilmAsked['mayGoOn']): void => {
   if (answer !== 'yes') throw new FilmStopped(answer);
 };
 
-/** The edit as its files have it: a clip asked for at five seconds comes back at 5.04, and the page has learned so by the time it makes a film. */
+/**
+ * The edit as its files have it: a clip asked for at five seconds comes back at 5.04, and the page has learned
+ * so by the time it makes a film. First what makes the film as long as it is, and then the sounds that are
+ * heard in it: one that lies past its end has no part in it, and may have no file any more.
+ */
 async function settledByFiles(doc: VideoEditDoc, files: FilmFiles): Promise<VideoEditDoc> {
-  const sources = new Map([...doc.shots.filter(({ media }) => media === 'clip'), ...doc.layers.filter(({ media }) => media === 'clip'), ...doc.sounds].map(({ source }) => [sourceKey(source), source]));
-  const seconds = new Map(await Promise.all([...sources].map(async ([key, source]) => [key, await files.secondsOf(source)] as const)));
-  return settleSources(doc, (key) => seconds.get(key) || null);
+  const settledBy = async (now: VideoEditDoc, played: ReadonlyArray<{ source: VideoEditSource }>) => {
+    const sources = new Map(played.map(({ source }) => [sourceKey(source), source]));
+    const seconds = new Map(await Promise.all([...sources].map(async ([key, source]) => [key, await files.secondsOf(source)] as const)));
+    return settleSources(now, (key) => seconds.get(key) || null);
+  };
+  const seen = await settledBy(doc, [...doc.shots, ...doc.layers].filter(({ media }) => media === 'clip'));
+  return settledBy(seen, planVideoEdit(seen).sounds.map(({ item }) => item));
 }
 
 /** The film as it is written: how it sounds, how large it is, and how it looks. */
@@ -104,15 +122,22 @@ async function writerOf(args: string[], output: string, maxBytes: number, leaseF
   const [pictures, sound] = [writer.stdin!, writer.stdio[3] as Writable];
   // One that ends early closes its inputs under whoever writes: its own words say why.
   for (const input of [pictures, sound]) input.on('error', () => {});
+  /** How many things the writer itself is waiting for now: it is not stuck then, whatever else waits for it. */
+  let owed = 0;
   const waitedFor = async <T>(what: Promise<T>): Promise<T> => {
-    const timer = setTimeout(() => {
-      broken ??= new Error(`ffmpeg did nothing for ${waitMs} ms.`);
-      writer.kill('SIGKILL');
-    }, waitMs);
+    let timer: ReturnType<typeof setTimeout>;
+    const watch = () => {
+      timer = setTimeout(() => {
+        if (owed > 0) return watch();
+        broken ??= new Error(`ffmpeg did nothing for ${waitMs} ms.`);
+        writer.kill('SIGKILL');
+      }, waitMs);
+    };
+    watch();
     try {
       return await what;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer!);
     }
   };
   const to = (input: Writable) => async (bytes: Uint8Array): Promise<void> => {
@@ -121,6 +146,15 @@ async function writerOf(args: string[], output: string, maxBytes: number, leaseF
   };
   return {
     isOver: () => over || broken !== null,
+    /** Brings something the writer waits for, for as long as that takes. */
+    async owes<T>(what: () => Promise<T>): Promise<T> {
+      owed += 1;
+      try {
+        return await what();
+      } finally {
+        owed -= 1;
+      }
+    },
     writePictures: to(pictures),
     writeSound: to(sound),
     endPictures: () => { pictures.end(); },
@@ -174,6 +208,10 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
   try {
     const reads = filmReads(plan, size, from);
     const stills = new Map<string, EditPicture>();
+    const makeSureThereIsRoom = () => {
+      const taken = [...playing.values()].reduce((sum, { points }) => sum + memoryOfClip(points), 0) + [...stills.values()].reduce((sum, { width, height }) => sum + memoryOfStill(width * height), 0);
+      if (taken > MOST_MEMORY_AT_ONCE) throw new FilmRefusedByFiles('too_heavy', 'Too much is on the screen at once.');
+    };
     const stillOf = async (id: string, source: VideoEditSource): Promise<EditPicture> => {
       const known = stills.get(id);
       if (known) return known;
@@ -184,20 +222,23 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
         still = await readStill(file).finally(file.letGo);
       }
       stills.set(id, still);
+      makeSureThereIsRoom();
       return still;
     };
     const clipOf = async (id: string, source: VideoEditSource, times: readonly number[]): Promise<ClipPictures> => {
       const known = playing.get(id);
       if (known) return known;
       const file = await files.hold(source);
+      let clip: ClipPictures & { letGo(): void };
       try {
-        const clip = { ...(await readClip(file, times)), letGo: file.letGo };
-        playing.set(id, clip);
-        return clip;
+        clip = { ...(await readClip(file, times)), letGo: file.letGo };
       } catch (error) {
         file.letGo();
         throw error;
       }
+      playing.set(id, clip);
+      makeSureThereIsRoom();
+      return clip;
     };
     const putAway = async (id: string, clip: ClipPictures & { letGo(): void }) => {
       playing.delete(id);
@@ -243,15 +284,21 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
   }
 }
 
+/** Files of sounds that are fetched ahead of their turn. */
+const SOUNDS_AHEAD = 4;
+
 /** The film's whole sound, a left and a right channel: each sound where the browser's mixer puts it. Null for a film with none. */
 export async function mixFilm(plan: VideoEditPlan, files: FilmFiles, forTheWeb: boolean, onSound: () => void = () => {}): Promise<Float32Array[] | null> {
   const mix = [0, 1].map(() => new Float32Array(Math.max(1, Math.ceil(plan.length * SOUND_RATE))));
   let heard = false;
-  for (const { source, start, end, momentAt, volumeAt, pitch, joined } of soundsOf(plan)) {
-    onSound();
+  const laid = soundsOf(plan).flatMap(({ source, start, end, momentAt, volumeAt, pitch, joined }) => {
     const lie = lieOf({ start, end, momentAt, volumeAt, pitch });
-    if (!lie) continue;
-    const { first, length, from, to, place, asItIs, volumes } = lie;
+    return lie ? [{ source, pitch, joined, ...lie }] : [];
+  });
+  for (const [index, { source, pitch, joined, first, length, from, to, place, asItIs, volumes }] of laid.entries()) {
+    onSound();
+    // Most of a sound's time is its file's way here: the next ones come while this one is read.
+    for (const { source: next } of laid.slice(index + 1, index + 1 + SOUNDS_AHEAD)) files.coming?.(next);
     const file = await files.hold(source);
     const sound = await readSound(file, from, to, SOUND_RATE).finally(file.letGo);
     if (!sound || sound.every((side) => side.every((sample) => sample === 0))) continue;
@@ -275,24 +322,8 @@ export async function mixFilm(plan: VideoEditPlan, files: FilmFiles, forTheWeb: 
   return mix;
 }
 
-/** A piece's pictures as they go one after another, by parts. */
-async function* picturesOfPiece({ path: from, leaseFd }: FilmFile): AsyncGenerator<Buffer> {
-  const reader = spawn(getFfmpegPath(), [
-    '-hide_banner', '-nostdin', '-loglevel', 'error', ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', from, '-map', '0:v:0', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-f', 'h264', 'pipe:1',
-  ], { stdio: ['ignore', 'pipe', 'ignore', leaseFd] });
-  const closed = new Promise<number | null>((resolve) => { reader.on('close', resolve); reader.on('error', () => resolve(null)); });
-  try {
-    for await (const part of reader.stdout!) yield part as Buffer;
-    if ((await closed) !== 0) throw new Error('A piece of the film could not be read.');
-  } finally {
-    reader.stdout!.destroy();
-    reader.kill('SIGKILL');
-    await closed;
-  }
-}
-
-/** The whole film: its pieces in order, each on this computer only while it is laid, and its sound. */
-export async function joinFilm({ pieces, ...asked }: FilmAsked & { pieces: ReadonlyArray<() => Promise<FilmFile & { letGo(): void }>> }): Promise<{ size: EditExportPlan; film: Buffer }> {
+/** The whole film: its pieces in order, each here only while it is laid, and its sound. A piece is what `makeFilmPiece` gave, and never on the disk: the film fills that. */
+export async function joinFilm({ pieces, ...asked }: FilmAsked & { pieces: ReadonlyArray<() => Promise<Uint8Array>> }): Promise<{ size: EditExportPlan; film: Buffer }> {
   const { settings, files, mayGoOn, writerWaitMs = WRITER_WAIT_MS } = asked;
   const { heard, size } = await planFilm(asked);
   const mix = await mixFilm(heard, files, settings.loud !== false, () => goOn(mayGoOn));
@@ -307,15 +338,10 @@ export async function joinFilm({ pieces, ...asked }: FilmAsked & { pieces: Reado
       '-map', '0:v', '-c:v', 'copy', ...(mix ? ['-map', '1:a', '-c:a', 'aac', '-b:a', String(size.soundBits)] : []),
     ], path.join(workspace.mediaDirectory, 'film.mp4'), maxBytes, workspace.readerLeaseFd, writerWaitMs);
     const layPictures = async () => {
-      for (const piece of pieces) {
-        const file = await piece();
-        try {
-          for await (const part of picturesOfPiece(file)) {
-            goOn(mayGoOn);
-            await writer.writePictures(part);
-          }
-        } finally {
-          file.letGo();
+      for (const bring of pieces) {
+        for await (const part of packedPictures(await writer.owes(bring))) {
+          goOn(mayGoOn);
+          await writer.writePictures(part);
         }
       }
       writer.endPictures();

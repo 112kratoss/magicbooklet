@@ -3,10 +3,11 @@ import 'server-only';
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { createCanvas } from '@napi-rs/canvas';
-import { ALL_FORMATS, EncodedPacketSink, FilePathSource, Input } from 'mediabunny';
+import { EncodedPacketSink, FilePathSource, Input } from 'mediabunny';
 
 import sharp from '@/lib/image-decoder';
-import { LOCAL_VIDEO_INPUT_OPTIONS, REFERENCE_MEDIA_DEMUXERS } from '@/lib/media-demuxers';
+import { LOCAL_VIDEO_INPUT_OPTIONS, REFERENCE_MEDIA_DEMUXERS, VIDEO_DEMUXERS } from '@/lib/media-demuxers';
+import { FILM_FILE_FORMATS } from '@/lib/video-edit-film-sources';
 import type { EditPicture } from '@/lib/video-edit-paint';
 import { createSoundReader, twoChannels } from '@/lib/video-edit-sound';
 import { getFfmpegPath } from '@/lib/video-poster';
@@ -26,24 +27,27 @@ export interface FilmFile {
 /** ffmpeg takes a few hundredths of a second over a picture. One that is stuck would hold the film until the platform ends the whole function. */
 const READER_WAIT_MS = 30_000;
 
-const open = (path: string): Input => new Input({ source: new FilePathSource(path), formats: ALL_FORMATS });
+/** Something in the film that only its creator's own computer can make, or that is more than there is room for here: known once its files were opened. */
+export class FilmRefusedByFiles extends Error {
+  constructor(readonly why: 'not_made_here' | 'too_heavy', message: string) {
+    super(message);
+    this.name = 'FilmRefusedByFiles';
+  }
+}
+
+/**
+ * ffmpeg keeps some pictures for every thread it decodes with, and takes as many threads as the machine has:
+ * with two, a clip of 1080p takes some 140 MB for 240, and no more time: its pictures are drawn one by one.
+ */
+const DECODER_THREADS = ['-filter_threads', '1', '-threads', '2'] as const;
+
+const open = (path: string): Input => new Input({ source: new FilePathSource(path), formats: FILM_FILE_FORMATS });
 
 /** How long a file is, as a browser says it. */
 export async function fileSeconds({ path }: FilmFile): Promise<number> {
   const input = open(path);
   try {
     return await input.computeDuration();
-  } finally {
-    input.dispose();
-  }
-}
-
-/** How many pictures a second a clip has, on the average. 0 where it cannot be told. */
-export async function filePicturesASecond({ path }: FilmFile): Promise<number> {
-  const input = open(path);
-  try {
-    const track = await input.getPrimaryVideoTrack();
-    return (await track?.computePacketStats(100, { metadataOnly: true }))?.averagePacketRate ?? 0;
   } finally {
     input.dispose();
   }
@@ -75,9 +79,17 @@ function pictureOf(pixels: Uint8Array, width: number, height: number): EditPictu
   return asPicture(canvas, width, height);
 }
 
-/** Reads what a program says on its way out, by parts as they come, and never waits on one that is stuck. */
-function readerOf(args: string[], { leaseFd }: FilmFile): { parts(): Promise<Buffer | null>; close(): Promise<void>; ended(): Promise<string | null> } {
-  const reader: ChildProcess = spawn(getFfmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args, 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe', leaseFd] });
+/**
+ * Reads what an ffmpeg gives, by parts as they come, and never waits on one that is stuck. `input` is what it
+ * reads on its own input; a file it reads from the scratch space comes with the lease its workspace holds.
+ */
+function readerOf(args: string[], { leaseFd, input }: { leaseFd?: number; input?: Uint8Array }): { parts(): Promise<Buffer | null>; close(): Promise<void>; ended(): Promise<{ failed: string | null; said: string }> } {
+  const reader: ChildProcess = spawn(getFfmpegPath(), ['-hide_banner', ...(input ? [] : ['-nostdin']), '-loglevel', 'error', ...args, 'pipe:1'], { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe', ...(leaseFd === undefined ? [] : [leaseFd])] });
+  if (input) {
+    // One that ends early closes it under whoever writes: its own words say why.
+    reader.stdin!.on('error', () => {});
+    reader.stdin!.end(input);
+  }
   let said = '';
   reader.stderr!.on('data', (chunk: Buffer) => { said = (said + chunk.toString('utf8')).slice(-2000); });
   let broken: Error | null = null;
@@ -94,10 +106,10 @@ function readerOf(args: string[], { leaseFd }: FilmFile): { parts(): Promise<Buf
         clearTimeout(timer);
       }
     },
-    /** What went wrong, once everything was read. Null where nothing did. */
+    /** What went wrong, once everything was read, null where nothing did; and what it said, which may be of a picture it left out. */
     async ended() {
       const code = await closed;
-      return broken?.message ?? (code === 0 ? null : said || `ffmpeg exited with code ${code}`);
+      return { failed: broken?.message ?? (code === 0 ? null : said || `ffmpeg exited with code ${code}`), said };
     },
     async close() {
       // What is left of it is read by nobody: until its pipe is let go, it is never told to have ended.
@@ -123,6 +135,9 @@ async function clipFacts({ path }: FilmFile): Promise<ClipFacts> {
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error('A clip has no pictures.');
+    // ffmpeg's own decoder leaves out what a see-through clip says of itself, and colours brighter than a screen's come out washed.
+    if (await track.hasHighDynamicRange()) throw new FilmRefusedByFiles('not_made_here', 'A clip of the film is in HDR.');
+    if (await track.canBeTransparent()) throw new FilmRefusedByFiles('not_made_here', 'A clip of the film is see-through.');
     const times: number[] = [];
     for await (const packet of new EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true })) times.push(packet.timestamp);
     if (times.length === 0) throw new Error('A clip has no pictures.');
@@ -151,6 +166,8 @@ export function pictureOnAt(times: readonly number[], moment: number): number {
 export interface ClipPictures {
   /** The picture at the next of the moments. It is drawn over by the one after it. */
   next(): Promise<EditPicture>;
+  /** How large its pictures are, in points. */
+  points: number;
   close(): Promise<void>;
 }
 
@@ -160,9 +177,10 @@ export async function readClip(file: FilmFile, moments: readonly number[]): Prom
   const wanted = moments.map((moment) => pictureOnAt(times, moment));
   const first = wanted[0];
   const reader = readerOf([
-    // Half way between two pictures, so that a moment written a little off is never the other one.
-    ...(first === 0 ? [] : ['-ss', ((times[first - 1] + times[first]) / 2).toFixed(6)]),
-    ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', file.path, '-map', '0:v:0', '-an', '-fps_mode', 'passthrough',
+    // Half way between two pictures, so that a moment written a little off is never the other one. By the
+    // file's own times: without being told so, ffmpeg counts from where a file that begins later than 0 begins.
+    ...(first === 0 ? [] : ['-seek_timestamp', '1', '-ss', ((times[first - 1] + times[first]) / 2).toFixed(6)]),
+    ...DECODER_THREADS, ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', file.path, '-map', '0:v:0', '-an', '-fps_mode', 'passthrough',
     '-vf', `scale=${width}:${height}:in_color_matrix=${matrix}:in_range=${fullRange ? 'full' : 'tv'}:out_range=full:flags=bilinear+accurate_rnd+full_chroma_int,format=rgba`,
     '-f', 'rawvideo',
   ], file);
@@ -186,12 +204,17 @@ export async function readClip(file: FilmFile, moments: readonly number[]): Prom
     return true;
   };
   return {
+    points: width * height,
     async next() {
       const index = wanted[Math.min(turn++, wanted.length - 1)];
       const before = at;
       while (at < index && (await read()));
-      // A clip that ends sooner than it says stands on its last picture, as it does on the page.
-      if (at < first) throw new Error(`A clip could not be read: ${(await reader.ended()) ?? 'it has no picture there'}`);
+      if (at < index) {
+        // A clip that ends sooner than it says stands on its last picture, as it does on the page. One whose
+        // decoder broke off, or that lost pictures on the way, is not that clip: a film of it would stand still.
+        const { failed, said } = await reader.ended();
+        if (failed || said || at < first) throw new Error(`A clip could not be read: ${failed || said || 'it has no picture there'}`);
+      }
       if (at !== before) context.putImageData(picture, 0, 0);
       return asPicture(canvas, width, height);
     },
@@ -213,10 +236,10 @@ export async function readSound(file: FilmFile, from: number, to: number, rate: 
   const { channels } = own;
   // At the same rate every sample is one of the file's: a piece that goes on from another then does so to the sample.
   const samples = createSoundReader({ channels: 2, from: own.rate === rate ? Math.round(from * rate) : from * own.rate, pace: own.rate / rate, length: Math.max(1, Math.round((to - from) * rate)) });
-  // From the file's own beginning, so that its first sample is the one at 0: a sound that begins later has its silence.
+  // By the file's own times and from 0 on, so that its first sample is the one at 0: a sound that begins later has its silence.
   const reader = readerOf([
-    '-protocol_whitelist', 'file', '-format_whitelist', REFERENCE_MEDIA_DEMUXERS, '-i', file.path, '-map', '0:a:0', '-vn', '-t', (to + 0.1).toFixed(3),
-    '-af', 'aresample=async=1:first_pts=0', '-ac', String(channels), '-ar', String(own.rate), '-f', 'f32le',
+    '-copyts', '-protocol_whitelist', 'file', '-format_whitelist', REFERENCE_MEDIA_DEMUXERS, '-i', file.path, '-map', '0:a:0', '-vn',
+    '-af', `aresample=async=1:first_pts=0,atrim=end=${(to + 0.1).toFixed(3)}`, '-ac', String(channels), '-ar', String(own.rate), '-f', 'f32le',
   ], file);
   try {
     const whole = channels * 4;
@@ -231,11 +254,28 @@ export async function readSound(file: FilmFile, from: number, to: number, rate: 
       at += count;
       left = bytes.subarray(count * whole);
     }
-    const wrong = await reader.ended();
-    if (wrong) throw new Error(`A sound could not be read: ${wrong}`);
+    const { failed } = await reader.ended();
+    if (failed) throw new Error(`A sound could not be read: ${failed}`);
     return samples.finish();
   } catch (error) {
     await reader.close();
     throw error;
+  }
+}
+
+/** A piece's pictures as they go one after another, still packed, by parts. It is read as it is given: nothing of it lies on the disk. */
+export async function* packedPictures(piece: Uint8Array): AsyncGenerator<Buffer> {
+  const reader = readerOf(['-protocol_whitelist', 'pipe', '-format_whitelist', VIDEO_DEMUXERS, '-i', 'pipe:0', '-map', '0:v:0', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-f', 'h264'], { input: piece });
+  try {
+    let isEmpty = true;
+    for (let part = await reader.parts(); part; part = await reader.parts()) {
+      isEmpty = false;
+      yield part;
+    }
+    // It is this server's own: one that is not read to its end without a word is broken, and would leave a hole in the film.
+    const { failed, said } = await reader.ended();
+    if (failed || said || isEmpty) throw new Error(`A piece of the film could not be read: ${failed || said || 'there is no picture in it'}`);
+  } finally {
+    await reader.close();
   }
 }

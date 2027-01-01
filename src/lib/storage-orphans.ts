@@ -309,7 +309,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   user_blocks: NO_TEXT,
   user_interest_refresh_state: NO_TEXT,
   user_interest_weights: TELEMETRY,
-  // The video editor: an edit names creations by id. Its exported film is a file or a post, never kept here.
+  // The video editor: an edit names creations by id. Its film is a creation once it is kept, which generations names.
   video_edit_film_requests: VIDEO_EDIT_FILM_REQUEST,
   video_edits: VIDEO_EDIT_DOCUMENT,
   video_edit_versions: VIDEO_EDIT_DOCUMENT,

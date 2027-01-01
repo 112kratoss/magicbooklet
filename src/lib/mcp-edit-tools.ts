@@ -114,13 +114,18 @@ function wholeEdit(edit: StoredVideoEdit, context: McpToolContext, { states, fro
   return { outline: outlineVideoEdit(view), facts: { ...editFacts(edit, context), ...view, untrusted_fields: [...EDIT_CREATOR_WORDS] } };
 }
 
+/** A creation that cannot be used now, by name. `after` says what came of the call. */
+const creationRefusal = (generationId: string, why: keyof typeof CREATION_WORDS, after: string, id: Record<string, unknown>): CallToolResult => toolFailure(
+  why === 'filming' || why === 'storing' ? MCP_ERROR_CODES.NOT_READY : why === 'unread' ? MCP_ERROR_CODES.UNAVAILABLE : why === 'many' ? MCP_ERROR_CODES.INVALID_REQUEST : MCP_ERROR_CODES.NOT_FOUND,
+  `Creation ${generationId} ${CREATION_WORDS[why]} ${after}`,
+  { ...id, generation_id: generationId },
+);
+
 function refusalOf(result: Extract<EditOpsResult, { ok: false }>, context: McpToolContext, given: { editId?: string; docVersion?: number; again?: string } = {}): CallToolResult {
   const id = given.editId ? { edit_id: given.editId } : {};
   if (result.kind === 'service') return serviceRefusal(result.failure, given.editId, given.again);
   if (result.kind === 'library') return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The creator\'s library could not be read right now. Nothing was written: try again in a moment.', id);
-  if (result.kind === 'creation') {
-    return toolFailure(result.why === 'filming' || result.why === 'storing' ? MCP_ERROR_CODES.NOT_READY : result.why === 'unread' ? MCP_ERROR_CODES.UNAVAILABLE : result.why === 'many' ? MCP_ERROR_CODES.INVALID_REQUEST : MCP_ERROR_CODES.NOT_FOUND, `Creation ${result.generationId} ${CREATION_WORDS[result.why]} Nothing was written.`, { ...id, generation_id: result.generationId });
-  }
+  if (result.kind === 'creation') return creationRefusal(result.generationId, result.why, 'Nothing was written.', id);
   if (result.kind === 'operations') {
     return toolFailure('EDIT_OPERATIONS_REFUSED', `Nothing was written. ${result.errors.map(({ index, op, message }) => `ops[${index}]${op ? ` ${op}` : ''}: ${message}`).join(' ')}`, { ...id, operations: result.errors });
   }
@@ -296,7 +301,7 @@ const changeEditTool = defineTool({
   }),
 });
 
-/** As get_generation waits (`mcp-server-service.ts`, whose values a test holds these to). */
+/** As long as get_generation waits at most (`mcp-server-service.ts`; a test holds the two together). */
 export const FILM_WAIT_MAX_SECONDS = 45;
 const FILM_WAIT_SUGGESTED_SECONDS = 30;
 const FILM_POLL_MS = 3_000;
@@ -309,8 +314,10 @@ const filmFacts = (request: VideoEditFilmRequest, context: McpToolContext) => ({
   doc_version: request.docVersion,
   status: request.status,
   settled: request.status === 'done' || request.status === 'failed',
-  percent: request.status === 'done' ? 100 : request.pictures ? Math.floor((request.picturesDone / request.pictures) * 100) : 0,
-  edit_url: editUrl(context, request.editId),
+  // Of its pictures: once they are all made there is the sound, and the film is still to be kept.
+  percent: request.status === 'done' ? 100 : request.pictures ? Math.min(99, Math.floor((request.picturesDone / request.pictures) * 100)) : 0,
+  // Of an edit that was deleted since there is no page.
+  ...(request.editId === null ? {} : { edit_url: editUrl(context, request.editId) }),
 });
 
 /** Why there is no film, and what an agent does about it. */
@@ -318,10 +325,13 @@ const NO_FILM_WORDS: Record<FilmRunFailure | (typeof FILM_LAPSES)[number], (url:
   day_used: (url) => `This server has made all the films it makes in a UTC day. The person can export it at ${url}.`,
   no_room: () => 'There was no room to keep it: too many of this creator\'s uploads are open. Stage the files already sent with upload_input, then ask again. One that was never finished keeps its place until it is collected, which can take a day.',
   not_made_here: (url) => `Something in this edit can only be made in the editor. The person can export it at ${url}.`,
+  too_heavy: (url) => `Its clips are too large, or too many of them are on the screen at once, for this server. The person can export it at ${url}.`,
   file_missing: () => 'A creation in the edit has no file any more, or one that cannot be used. get_edit names them all, and list_creations has those that are there; take the missing one out or put another in, then ask again.',
   too_long: (url) => `It took longer than there is time for. Ask for it at a smaller size, or have the person export it at ${url}.`,
   make_failed: (url) => `It could not be made. Ask once more; if it fails again, the person can export it at ${url}.`,
   store_failed: (url) => `It was made and could not be stored. Ask once more; if it fails again, the person can export it at ${url}.`,
+  storage_away: () => 'Its files could not be read or stored just now, several times in a row. Ask again in a few minutes.',
+  edit_deleted: () => 'Its edit was deleted while it was being made.',
   not_begun: () => 'This server did not get to it in ten minutes. Ask again and keep calling get_film while it waits.',
   maker_gone: (url) => `It was begun and given up several times. Ask for it at a smaller size, or have the person export it at ${url}.`,
 };
@@ -347,7 +357,7 @@ const makeFilmTool = defineTool({
     const id = { edit_id: editId, edit_url: url };
     const asked = await context.services.requestVideoEditFilm({ supabase: context.createUserSupabase(), serviceClient: context.createAdminSupabase(), userId: context.userId, editId, side, fps, captions, requestKey });
     if (asked.ok) {
-      const { request, replayed, size } = asked;
+      const { request, replayed } = asked;
       if (request.status === 'waiting') context.services.wakeFilmRunAfter({ requestId: request.id, runAfterResponse: context.runAfterResponse });
       const facts = filmFacts(request, context);
       return toolSuccess(
@@ -356,7 +366,7 @@ const makeFilmTool = defineTool({
           `Call get_film with film_request_id ${request.id} and wait_seconds ${FILM_WAIT_SUGGESTED_SECONDS}, and again until it is settled.`,
         ].join('\n'),
         // Of a request that is answered again the edit may have changed since, and its size with it.
-        { ...facts, ...(replayed ? {} : { width: size.width, height: size.height, fps: size.fps, length_seconds: size.seconds }), idempotent_replay: replayed },
+        { ...facts, ...(asked.replayed ? {} : { width: asked.size.width, height: asked.size.height, fps: asked.size.fps, length_seconds: asked.size.seconds }), idempotent_replay: replayed },
       );
     }
     switch (asked.kind) {
@@ -368,11 +378,13 @@ const makeFilmTool = defineTool({
           `This server cannot make this film as the editor would, so none was asked for. ${asked.why.map((why) => FILM_REFUSAL_WORDS[why]).join(' ')}${asked.why.includes('nothing') ? '' : ` The person can export it at ${url}.`}`,
           { ...id, doc_version: asked.docVersion, reasons: asked.why },
         );
+      case 'creation':
+        return creationRefusal(asked.generationId, asked.why, 'The film shows it or lets it be heard, so none was asked for.', id);
       case 'off':
         return toolFailure('FILM_NOT_MADE_HERE', `This server makes no films at present. The person can export it at ${url}.`, { ...id, reasons: ['off'] });
       case 'busy': {
         const open = filmFacts(asked.request, context);
-        return toolFailure('FILM_BUSY', `Another film of this creator's is still being made (${open.film_request_id}, edit ${open.edit_id}): one at a time. Wait for it with get_film, then ask again.`, open);
+        return toolFailure('FILM_BUSY', `Another film of this creator's is still being made (${open.film_request_id}${open.edit_id ? `, edit ${open.edit_id}` : ''}): one at a time. Wait for it with get_film, then ask again.`, open);
       }
       case 'keyReused':
         return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'This idempotency_key already asked for another film. Leave it out, or make a new one.', id);
@@ -412,7 +424,7 @@ const getFilmTool = defineTool({
       const read = await services.readVideoEditFilm({ serviceClient, userId: context.userId, requestId });
       if (!read.ok) {
         return read.status === 404
-          ? toolFailure(MCP_ERROR_CODES.NOT_FOUND, 'No such film request is the creator\'s: it was never made, or its edit was deleted. make_film makes one.', { film_request_id: requestId })
+          ? toolFailure(MCP_ERROR_CODES.NOT_FOUND, 'No such film request is the creator\'s. make_film makes one.', { film_request_id: requestId })
           : toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The request could not be read right now. Try again in a moment.', { film_request_id: requestId });
       }
       request = read.request;
@@ -428,11 +440,11 @@ const getFilmTool = defineTool({
 
     const facts = filmFacts(request, context);
     if (!facts.settled) {
-      return toolSuccess(`${facts.percent > 0 ? `The film is being made; ${facts.percent}% is finished.` : request.status === 'making' ? 'The film is being made.' : 'The film waits its turn.'} Call get_film again with wait_seconds ${FILM_WAIT_SUGGESTED_SECONDS}.`, facts);
+      return toolSuccess(`${facts.percent === 99 ? 'The film\'s pictures are all but made; its sound and the whole of it come last.' : facts.percent > 0 ? `The film is being made; ${facts.percent}% of its pictures are finished.` : request.status === 'making' ? 'The film is being made.' : 'The film waits its turn.'} Call get_film again with wait_seconds ${FILM_WAIT_SUGGESTED_SECONDS}.`, facts);
     }
     if (request.status === 'failed') {
       const words = NO_FILM_WORDS[request.errorCode as keyof typeof NO_FILM_WORDS] ?? NO_FILM_WORDS.make_failed;
-      return toolSuccess(`There is no film. ${words(facts.edit_url)}`, { ...facts, reason: request.errorCode });
+      return toolSuccess(`There is no film. ${words(editUrl(context, request.editId ?? ''))}`, { ...facts, reason: request.errorCode });
     }
     if (!request.filmId) return toolSuccess('The film was made, and the creator has deleted it since. make_film makes another.', { ...facts, reason: 'film_deleted' });
     return toolSuccess(

@@ -393,7 +393,9 @@ describe('making a film', () => {
     Object.assign(h.context.services, { requestVideoEditFilm, readVideoEditFilm, wakeFilmRunAfter, sleep, now: () => now });
     return { ...h, requestVideoEditFilm, readVideoEditFilm, wakeFilmRunAfter, sleep };
   }
-  const asked = (over: Partial<VideoEditFilmRequest> = {}, replayed = false): VideoEditFilmAsk => ({ ok: true, request: film(over), replayed, size: planEditExport('16:9', 11, { side: 720, fps: 30 }) });
+  const asked = (over: Partial<VideoEditFilmRequest> = {}, replayed = false): VideoEditFilmAsk => (
+    replayed ? { ok: true, request: film(over), replayed: true } : { ok: true, request: film(over), replayed: false, size: planEditExport('16:9', 11, { side: 720, fps: 30 }) }
+  );
 
   it('asks for the edit’s film as it was told to, wakes a run behind the answer, and says how to wait', async () => {
     const h = filming({ ask: asked() });
@@ -426,6 +428,8 @@ describe('making a film', () => {
     const cases: Array<[Extract<VideoEditFilmAsk, { ok: false }>, string, RegExp]> = [
       [{ ok: false, kind: 'off' }, 'FILM_NOT_MADE_HERE', /export it at/u],
       [{ ok: false, kind: 'busy', request: film({ status: 'making' }) }, 'FILM_BUSY', /one at a time/u],
+      [{ ok: false, kind: 'creation', generationId: FILM, why: 'filming' }, 'NOT_READY', /is not finished yet.*none was asked for/u],
+      [{ ok: false, kind: 'creation', generationId: FILM, why: 'gone' }, 'NOT_FOUND', /has no file any more/u],
       [{ ok: false, kind: 'keyReused' }, 'INVALID_REQUEST', /another film/u],
       [{ ok: false, kind: 'moving' }, 'EDIT_VERSION_CONFLICT', /Try again/u],
       [{ ok: false, kind: 'limit', limit: 20 }, 'RATE_LIMITED', /20 films/u],
@@ -456,8 +460,13 @@ describe('making a film', () => {
     const slow = filming({ reads: [film({ status: 'making', pictures: 300, picturesDone: 126 })] });
     const going = await slow.call('get_film', { film_request_id: REQUEST, wait_seconds: 9 });
     expect(going.data).toMatchObject({ settled: false, percent: 42 });
-    expect(going.text).toMatch(/42% is finished\. Call get_film again/u);
+    expect(going.text).toMatch(/42% of its pictures are finished\. Call get_film again/u);
     expect(slow.sleep).toHaveBeenCalledTimes(3);
+
+    // All its pictures are not all of it.
+    const last = await filming({ reads: [film({ status: 'making', pictures: 300, picturesDone: 300 })] }).call('get_film', { film_request_id: REQUEST });
+    expect(last.data).toMatchObject({ settled: false, percent: 99 });
+    expect(last.text).toMatch(/its sound and the whole of it come last/u);
   });
 
   it('says why there is none, for every end a film can have', async () => {
@@ -471,6 +480,10 @@ describe('making a film', () => {
       said.add(text);
     }
     expect(said.size).toBe(FILM_RUN_FAILURES.length + FILM_LAPSES.length);
+    // Of an edit that was deleted there is no page to send anybody to.
+    const deleted = await filming({ reads: [film({ status: 'failed', errorCode: 'edit_deleted', editId: null })] }).call('get_film', { film_request_id: REQUEST });
+    expect(deleted.data).toMatchObject({ edit_id: null, reason: 'edit_deleted' });
+    expect([JSON.stringify(deleted.data).includes('create-edit'), deleted.text.includes('create-edit')]).toEqual([false, false]);
     expect((await filming({ reads: [film({ status: 'failed', errorCode: 'a_word_from_a_later_build' })] }).call('get_film', { film_request_id: REQUEST })).text).toMatch(/could not be made/u);
     expect((await filming({ reads: [film({ status: 'done' })] }).call('get_film', { film_request_id: REQUEST })).data).toMatchObject({ settled: true, reason: 'film_deleted' });
     expect((await filming({ reads: [404] }).call('get_film', { film_request_id: REQUEST })).data.error.code).toBe('NOT_FOUND');

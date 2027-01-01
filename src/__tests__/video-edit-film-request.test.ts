@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MediaEditInputError, withOwnedStoredMedia } from '@/lib/media-edit';
 import { StagingCapacityError } from '@/lib/staging-workspace';
-import { VIDEO_EDIT_FILM_LIMITS, readVideoEditFilm, requestVideoEditFilm, wakeFilmRunAfter } from '@/lib/video-edit-film-request-service';
-import { FilmFileMissing, openFilmFiles } from '@/lib/video-edit-film-storage';
+import { VIDEO_EDIT_FILM_LIMITS, readVideoEditFilm, requestVideoEditFilm, wakeFilmRun, wakeFilmRunAfter } from '@/lib/video-edit-film-request-service';
+import { FilmFileMissing, FilmStorageAway, type FilmCreations, type FilmCreationState } from '@/lib/video-edit-film-sources';
+import { openFilmFiles } from '@/lib/video-edit-film-storage';
 import { stockSource, type VideoEditDoc, type VideoEditSource } from '@/lib/video-edit-doc';
 
 import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
@@ -23,12 +24,21 @@ const TIMES = { created_at: '2026-12-31T08:00:00+00:00', updated_at: '2026-12-31
 
 const row = (over: Record<string, unknown> = {}) => ({ id: REQUEST, user_id: USER, edit_id: EDIT, doc_version: 4, side: 1080, fps: 30, captions: true, status: 'waiting', pictures: null, pictures_done: 0, pieces: [], tries: 0, film_id: null, error_code: null, created_at: TIMES.created_at, waiting_since: TIMES.created_at, ...over });
 
-function asking({ doc = editOf(5, 6) as VideoEditDoc, answers = [{ status: 'requested', request: row() }] as unknown[], missing = false } = {}) {
+/** The creations of a film as the library has them: all there, unless a test says otherwise of one. */
+const creationsThere = ({ states = {}, rate = 30 }: { states?: Record<string, FilmCreationState>; rate?: number | 'away' } = {}) => vi.fn(async (): Promise<FilmCreations> => ({
+  stateOf: (id) => states[id] ?? 'ready',
+  fileOf: () => ({ link: 'x', userId: USER, kind: 'video' }),
+  secondsOf: async () => 5,
+  picturesASecondOf: async () => { if (rate === 'away') throw new FilmStorageAway('away'); return rate; },
+}));
+
+function asking({ doc = editOf(5, 6) as VideoEditDoc, answers = [{ status: 'requested', request: row() }] as unknown[], missing = false, creations = creationsThere(), asked = null as Record<string, unknown> | null } = {}) {
   let version = 3;
   const user = fakeSupabase({ tables: { video_edits: () => ({ data: missing ? [] : [{ id: EDIT, title: 'x', doc_version: (version += 1), summary: { shots: 2, seconds: 11, cover: null }, ...TIMES, doc }] }) } });
-  const service = fakeSupabase({ rpc: { request_video_edit_film: () => { const next = answers.shift(); return next === 'fails' ? { error: { message: 'boom' } } : { data: next }; } } });
-  const ask = (over: Partial<Parameters<typeof requestVideoEditFilm>[0]> = {}) => requestVideoEditFilm({ supabase: user.client, serviceClient: service.client, userId: USER, editId: EDIT, env: {}, canWake: () => true, ...over });
-  return { ask, service, user };
+  const removed: string[][] = [];
+  const service = fakeSupabase({ tables: { video_edit_film_requests: () => ({ data: asked ? [asked] : [] }) }, rpc: { read_video_edit_film: () => ({ data: { status: 'read', request: asked } }), request_video_edit_film: () => { const next = answers.shift(); return next === 'fails' ? { error: { message: 'boom' } } : { data: next }; } } });
+  const ask = (over: Partial<Parameters<typeof requestVideoEditFilm>[0]> = {}) => requestVideoEditFilm({ supabase: user.client, serviceClient: Object.assign(service.client, { storage: { from: () => ({ remove: async (paths: string[]) => { removed.push(paths); return { error: null }; } }) } }) as never, userId: USER, editId: EDIT, env: {}, canWake: () => true, readCreations: creations as never, ...over });
+  return { ask, service, user, creations, removed };
 }
 
 describe('asking for a film', () => {
@@ -42,6 +52,45 @@ describe('asking for a film', () => {
     expect(cut.service.rpcCalls[0]!.args).toMatchObject({ p_side: 720, p_fps: 24, p_captions: false });
     // A key of its own where none was given: two asks are two.
     expect(cut.service.rpcCalls[0]!.args.p_request_key).toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  it('is cut by what its first clip was filmed at where no page has said so yet', async () => {
+    for (const [rate, fps] of [[24, 24], [23.976, 24], [59.94, 60], [0, 30], ['away', 30]] as const) {
+      const a = asking({ creations: creationsThere({ rate }) });
+      expect(await a.ask(), String(rate)).toMatchObject({ ok: true, size: { fps } });
+      expect(a.service.rpcCalls[0]!.args.p_fps, String(rate)).toBe(fps);
+    }
+    // Said by whoever asks, or by the edit, the clip is not read for it.
+    const told = asking({ creations: creationsThere({ rate: 24 }) });
+    await told.ask({ fps: 60 });
+    expect(told.service.rpcCalls[0]!.args.p_fps).toBe(60);
+  });
+
+  it('asks for no film of a clip that has no file now, and says which', async () => {
+    const doc = editOf(5, 6);
+    const last = doc.shots[1]!.source.id;
+    for (const why of ['filming', 'storing', 'failed', 'gone', 'missing'] as const) {
+      const a = asking({ doc: doc as VideoEditDoc, creations: creationsThere({ states: { [last]: why } }) });
+      expect(await a.ask(), why).toEqual({ ok: false, kind: 'creation', generationId: last, why });
+      expect(a.service.rpcCalls, why).toEqual([]);
+    }
+    const away = asking();
+    away.creations.mockRejectedValue(new FilmStorageAway('away'));
+    expect(await away.ask()).toMatchObject({ kind: 'service', failure: { status: 500 } });
+  });
+
+  it('answers a repeat with the film it asked for, whatever became of the edit since', async () => {
+    const words = { ...editOf(5), texts: [{ id: 't', shotId: editOf(5).shots[0]!.id, at: 0, seconds: 1, words: 'New' }] } as unknown as VideoEditDoc;
+    const a = asking({ doc: words, asked: row({ status: 'making', request_key: KEY }) });
+    expect(await a.ask({ requestKey: KEY })).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST, status: 'making' } });
+    expect(a.user.tableCalls).toEqual([]);
+    for (const other of [{ side: 720 as const }, { captions: false }, { fps: 24 as const }, { editId: REQUEST }]) expect(await a.ask({ requestKey: KEY, ...other })).toEqual({ ok: false, kind: 'keyReused' });
+  });
+
+  it('clears away what earlier films of the account left lying', async () => {
+    const a = asking({ answers: [{ status: 'requested', request: row(), left: ['one.mp4', 'two.mp4'] }] });
+    await a.ask();
+    expect(a.removed).toEqual([['one.mp4', 'two.mp4']]);
   });
 
   it('refuses by name what only the editor can make, before anything is asked for', async () => {
@@ -96,8 +145,13 @@ describe('reading and waking a film', () => {
     expect(wake).toHaveBeenCalledTimes(2);
     await behind[1]!();
     expect(wake).toHaveBeenCalledTimes(2);
-    wakeFilmRunAfter({ requestId: REQUEST, runAfterResponse: (task) => behind.push(task), wake: async () => { throw new Error('boom'); } });
-    await expect(behind[2]!()).resolves.toBeUndefined();
+    wakeFilmRunAfter({ requestId: REQUEST, runAfterResponse: (task) => behind.push(task), wake });
+    await behind[2]!();
+    // A refused one is sent again, and given up after the third.
+    const waits: number[] = [];
+    const refused = vi.fn(async () => { throw new Error('boom'); });
+    await wakeFilmRun(REQUEST, refused, async (ms) => { waits.push(ms); });
+    expect([refused.mock.calls.length, waits]).toEqual([3, [1_000, 4_000]]);
   });
 });
 
@@ -108,10 +162,14 @@ describe('the files of a film', () => {
   let brought: string[];
   let sizes: Record<string, number>;
   let full: () => boolean;
+  /** How many times Storage does not answer before it does. */
+  let away: number;
+  const GUEST = '00000000-0000-4000-9000-000000000009';
   beforeEach(() => {
-    here = []; brought = []; sizes = {}; full = () => false;
+    here = []; brought = []; sizes = {}; full = () => false; away = 0;
     vi.mocked(withOwnedStoredMedia).mockReset().mockImplementation((async ({ link, kind, userId }: { link: string; kind: string; userId: string }, work: (input: { path: string; leaseFd: number; bytes: number }) => Promise<unknown>) => {
-      expect(userId).toBe(USER);
+      expect(userId).toBe(link === 'guests' ? GUEST : USER);
+      if (away > 0) { away -= 1; throw new Error('The clip could not be linked for staging: 503'); }
       if (link === 'gone') throw new MediaEditInputError('unreadable', 'This clip is no longer in your files.');
       if (full()) throw new StagingCapacityError();
       here.push(link);
@@ -120,15 +178,17 @@ describe('the files of a film', () => {
     }) as never);
   });
   const creation = (n: number): VideoEditSource => ({ kind: 'creation', id: creationId(n) }) as VideoEditSource;
-  const open = async (rows: Array<{ n: number; url?: string | null; status?: string; category?: string }>) => {
+  const open = async (rows: Array<{ n: number; url?: string | null; status?: string; category?: string; owner?: string; removed?: string }>) => {
     const doc = { ...editOf(5), shots: rows.map(({ n }) => ({ ...editOf(5).shots[0]!, id: `s${n}`, source: creation(n) })) } as VideoEditDoc;
-    const db = fakeSupabase({ tables: { generations: () => ({ data: rows.map(({ n, url = `clip-${n}`, status = 'succeeded', category = 'video' }) => ({ id: creationId(n), output_url: url, status, category })) }) } });
-    return { db, files: await openFilmFiles({ serviceClient: db.client, userId: USER, doc }) };
+    const db = fakeSupabase({ tables: { profiles: () => ({ data: [{ id: GUEST }] }), generations: () => ({ data: rows.map(({ n, url = `clip-${n}`, status = 'succeeded', category = 'video', owner = USER, removed = null }) => ({ id: creationId(n), user_id: owner, output_url: url, status, category, moderation_removed_at: removed })) }) } });
+    const waits: number[] = [];
+    return { db, waits, files: await openFilmFiles({ serviceClient: db.client, userId: USER, doc, pause: async (ms) => { waits.push(ms); } }) };
   };
 
   it('are the account’s own creations and no one else’s, each brought once for as long as it is held', async () => {
     const { db, files } = await open([{ n: 1 }, { n: 2, category: 'image' }]);
-    expect(db.tableCalls[0]!.filters).toEqual([['user_id', USER], ['id', [creationId(1), creationId(2)]]]);
+    // The account's, and those it made as a guest before it was one.
+    expect(db.tableCalls.at(-1)!.filters).toEqual([['user_id', [USER, GUEST]], ['id', [creationId(1), creationId(2)]]]);
     const [one, same] = await Promise.all([files.hold(creation(1)), files.hold(creation(1))]);
     expect(one.path).toBe(same.path);
     await files.hold(creation(2));
@@ -163,10 +223,42 @@ describe('the files of a film', () => {
   });
 
   it('are refused where one is missing, unfinished or only on its creator’s computer', async () => {
-    const { files } = await open([{ n: 1, url: 'gone' }, { n: 2, url: null }, { n: 3, status: 'failed' }]);
-    for (const n of [1, 2, 3, 9]) await expect(files.hold(creation(n)), String(n)).rejects.toMatchObject({ name: 'FilmFileMissing', generationId: creationId(n) });
+    const { files } = await open([{ n: 1, url: 'gone' }, { n: 2, url: null }, { n: 3, status: 'failed' }, { n: 4, removed: '2026-12-30T00:00:00Z' }]);
+    // One an operator removed is not shown to anybody, and no film brings it back.
+    for (const n of [1, 2, 3, 4, 9]) await expect(files.hold(creation(n)), String(n)).rejects.toMatchObject({ name: 'FilmFileMissing', generationId: creationId(n) });
     await expect(files.hold({ kind: 'file', id: creationId(5) } as VideoEditSource)).rejects.toBeInstanceOf(FilmFileMissing);
     await files.close();
+  });
+
+  it('are brought from the folder of the guest the creator was, and again where Storage did not answer', async () => {
+    const { files, waits } = await open([{ n: 1, url: 'guests', owner: GUEST }, { n: 2 }]);
+    (await files.hold(creation(1))).letGo();
+    away = 2;
+    (await files.hold(creation(2))).letGo();
+    expect([brought, waits]).toEqual([['video:guests', 'video:clip-2'], [1_000, 4_000]]);
+    await files.close();
+    // And where it stays away, that is no word about the clip.
+    const gone = await open([{ n: 3 }]);
+    away = 3;
+    await expect(gone.files.hold(creation(3))).rejects.toBeInstanceOf(FilmStorageAway);
+    await gone.files.close();
+  });
+
+  it('are let go of by a film that ends while one is still on its way', async () => {
+    const { files } = await open([{ n: 1 }, { n: 2 }]);
+    let arrive!: () => void;
+    const late = new Promise<void>((resolve) => { arrive = resolve; });
+    const ofStorage = vi.mocked(withOwnedStoredMedia).getMockImplementation()!;
+    vi.mocked(withOwnedStoredMedia).mockImplementation((async (...given: Parameters<typeof ofStorage>) => { await late; return ofStorage(...given); }) as never);
+    files.coming!(creation(1));
+    await vi.waitFor(() => expect(withOwnedStoredMedia).toHaveBeenCalledOnce());
+    const closing = files.close();
+    arrive();
+    await closing;
+    expect([brought, here]).toEqual([['video:clip-1'], []]);
+    // And nothing is brought for a film that is over.
+    await expect(files.hold(creation(2))).rejects.toThrow('over');
+    expect(here).toEqual([]);
   });
 
   it('are made here for the editor’s own sounds, which are nobody’s creation', async () => {

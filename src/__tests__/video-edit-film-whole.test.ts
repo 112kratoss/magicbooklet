@@ -89,16 +89,17 @@ it('is made in two runs from the creator’s stored clips, with its sound, and l
     Object.assign(row, { status: args.p_film_id ? 'done' : `failed: ${args.p_error_code}` });
     return { data: { status: 'finished' }, error: null };
   };
-  const rows = [1, 2].map((n) => ({ id: creationId(n), output_url: `generated_videos/${USER}/${n === 1 ? 'red' : 'blue'}.mp4`, status: 'succeeded', category: 'video' }));
+  const rows = [1, 2].map((n) => ({ id: creationId(n), output_url: `generated_videos/${USER}/${n === 1 ? 'red' : 'blue'}.mp4`, status: 'succeeded', category: 'video', user_id: USER, moderation_removed_at: null }));
   const from = (table: string) => {
-    const query = { select: () => query, eq: () => query, in: async () => ({ data: rows, error: null }), maybeSingle: async () => ({ data: { user_id: USER }, error: null }) };
-    expect(['video_edit_film_requests', 'generations']).toContain(table);
+    const query = { select: () => query, eq: () => (table === 'profiles' ? Promise.resolve({ data: [], error: null }) : query), in: (column: string) => (column === 'user_id' ? query : Promise.resolve({ data: rows, error: null })), maybeSingle: async () => ({ data: { user_id: USER }, error: null }) };
+    expect(['video_edit_film_requests', 'generations', 'profiles']).toContain(table);
     return query;
   };
   const storage = {
     from: () => ({
       createSignedUrl: async (file: string) => ({ data: { signedUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${encodeURIComponent(file)}` }, error: null }),
       upload: async (to: string, blob: Blob) => { stored.set(to, Buffer.from(await blob.arrayBuffer())); return { error: null }; },
+      download: async (file: string) => ({ data: new Blob([new Uint8Array(stored.get(file)!)]), error: null }),
       remove: async (paths: string[]) => { for (const one of paths) stored.delete(one); return { error: null }; },
     }),
   };
@@ -116,12 +117,15 @@ it('is made in two runs from the creator’s stored clips, with its sound, and l
   expect(await run(40)).toEqual({ outcome: 'handed_on', picturesDone: 40, pictures: 96 });
   expect(row.pieces).toHaveLength(1);
   expect(stored.has(row.pieces[0]!)).toBe(true);
+  // Each clip is measured from afar, and brought only where it is shown: 40 pictures are all of the red one.
+  const brought = () => vi.mocked(withOwnedStoredMedia).mock.calls.map(([{ link }]) => link.split('/').at(-1));
+  expect(new Set(reads).size).toBe(2);
+  expect(brought()).toEqual(['red.mp4']);
   expect(await run(Infinity)).toMatchObject({ outcome: 'made', filmId: FILM, pictures: 96 });
   expect(row.status).toBe('done');
   expect(stored.size).toBe(2);
-  // Each clip was measured from afar and brought only when it was needed: the blue one never in the first run.
-  expect(new Set(reads).size).toBe(2);
-  expect(vi.mocked(withOwnedStoredMedia).mock.calls[0]![0].link).toContain('red.mp4');
+  // The second run shows the end of the red one and the blue one, and reads both once for their sound: no file twice.
+  expect(brought().slice(1)).toEqual(['red.mp4', 'blue.mp4']);
 
   const kept = path.join(directory, 'film.mp4');
   await writeFile(kept, film!);

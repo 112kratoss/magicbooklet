@@ -14,7 +14,8 @@ export type FilmRefusal = (typeof FILM_REFUSALS)[number];
 
 /**
  * The most a film can be here, in pictures times their size: 9,000 pictures of 1920x1080, which is five
- * minutes at 30 a second and over six at 24. At 720p and 30 a second an edit's own limit comes first. One
+ * minutes at 30 a second and over six at 24. A wider shape has more to draw for the same shorter side, and
+ * comes to it sooner: 21:9 at 1080 in under four. At 720p and 30 a second an edit's own limit comes first. One
  * run after another makes it, so this bounds what a film may cost and not whether there is time for it: a
  * 1080p picture took 60 ms of one processor on the computer this was written on (2026-12-31).
  */

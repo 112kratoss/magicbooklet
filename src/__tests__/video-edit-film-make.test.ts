@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -86,7 +86,7 @@ async function make(doc: VideoEditDoc, { every = Infinity, ...more }: Partial<Fi
     await writeFile(kept, made.piece);
     pieces.push(kept);
   }
-  const { size, film } = await joinFilm({ ...asked, pieces: pieces.map((kept) => async () => holdPath(kept)) });
+  const { size, film } = await joinFilm({ ...asked, pieces: pieces.map((kept) => async () => new Uint8Array(await readFile(kept))) });
   return { size, film, pieces: pieces.length };
 }
 /** A film's file, decoded: every picture whole, or every sample. */

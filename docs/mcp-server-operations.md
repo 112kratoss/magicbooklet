@@ -1352,6 +1352,12 @@ credit, publishes or deletes an edit.
   (`FILM_NOT_MADE_HERE` with `reasons`; `video-edit-film-refusals.ts`): words and captions, which are drawn
   in the fonts of the person's own computer; colour looks; voice effects; anything played backwards; a file
   that never left that computer; and a film of more than 9,000 pictures of 1080p, five minutes at 30 a second.
+  A creation with no file now is named (`NOT_READY` while it is made or stored, `NOT_FOUND` where it failed or
+  was removed), of those the film shows or lets be heard. What only the files can say ends the request with
+  the same advice: a clip in HDR or see-through (`not_made_here`), and more on the screen at once than there
+  is memory for (`too_heavy`: seven clips of 1080p, or two at 4K).
+- **It is cut by its first clip's rate** where the edit does not say one, as the page would cut it: an edit an
+  agent made and nobody opened has none yet, and a clip of 24 pictures a second stays at 24.
 - **It is made in runs.** `make_film` writes one row of `video_edit_film_requests`, with a copy of the edit as
   it was asked for, and wakes `/api/cron/video-edit-film?request=<id>` behind its answer (the cron's bearer;
   five minutes; no scheduled job). A run claims the request, says so again every 45 seconds, and makes
@@ -1360,13 +1366,21 @@ credit, publishes or deletes an edit.
   the pieces end to end, adds the sound, and keeps the film by the page's own "Save to Studio" service under
   the request's id, so a run that was never heard is followed by one that finds the film it made. A run not
   heard of for two minutes is taken to be gone and the next goes on from the last piece, three times over;
-  a request no run takes in ten minutes ends `not_begun`. `get_film` wakes a run again where none came.
+  one that was only slow goes on with its own where nobody took its place. A run that Storage or the database
+  did not answer, after three tries of its own, gives the request back (`given_back`), and the next is woken
+  twenty seconds later: three in a row end it `storage_away`. A request no run takes in ten minutes ends
+  `not_begun`. `get_film` wakes a run again where none came.
   Nothing runs on a clock: what has lapsed is settled by whichever function looks next.
+- **Nothing is left of a film that was not made.** Its pieces are removed by the run that ends it, by
+  `get_film` when it reads that it failed, and by the account's next `make_film`. Those of an account that
+  asks for none again wait for the sweep of files nothing names (`npm run ops:storage-orphans`). Deleting an
+  edit ends the film that is being made of it (`edit_deleted`); the request stays, and counts for the day.
 - **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
   `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
   further ten, and every look into the library counts as the creator's own do
   (`OWNER_GENERATIONS_READ_RATE_LIMIT`). Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
-  a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost.
+  a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost: at most about 2
+  dollars of processor and 4 of reading the clips out of Storage.
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
   from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 
@@ -1489,7 +1503,8 @@ creator's own open studio, as before the server drew any. A drawing under way is
 
 `EDIT_SERVER_FILMS_DISABLED=1`, set the same way, switches off only the films of video edits ("Video edits",
 above): `make_film` answers that this server makes none at present and points at the editor's own Export, and
-no run is begun. One under way is finished, and one that waits ends `not_begun`. Use it when
+no run is begun. A run under way is finished; a film that needs another run after it ends `not_begun`, as one
+that waits does. Use it when
 `video_edit_film_run` lines show failures or times that grow, or to stop their cost.
 
 ## Reading the logs

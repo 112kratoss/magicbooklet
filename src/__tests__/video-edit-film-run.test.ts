@@ -6,7 +6,11 @@ import { routeIdentityPolicy } from '@/lib/route-identity-policy';
 import { FilmStopped, type joinFilm, type makeFilmPiece } from '@/lib/video-edit-film-make';
 import { getVideoEditFilmRouteResponse } from '@/lib/video-edit-film-route-adapter-service';
 import { FILM_RUN_ENDS_MS, VIDEO_EDIT_FILM_DAY_LIMIT, runVideoEditFilm } from '@/lib/video-edit-film-run-service';
-import { FilmFileMissing, type StoredFilmFiles } from '@/lib/video-edit-film-storage';
+import { videoEditFilmId } from '@/lib/video-edit-film-service';
+import { FilmFileMissing, FilmStorageAway } from '@/lib/video-edit-film-sources';
+import type { StoredFilmFiles } from '@/lib/video-edit-film-storage';
+import { FilmRefusedByFiles } from '@/lib/video-edit-film-files';
+import { StagingCapacityError } from '@/lib/staging-workspace';
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
 
 import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
@@ -23,30 +27,43 @@ const FRAMES = 330;
 type Row = Record<string, unknown> & { status: string; pieces: string[]; pictures_done: number; pictures: number | null; tries: number; claim_token: string | null };
 
 /** The queue as the database keeps it, for one request; what lies in Storage; and a clock moved by the work. */
-function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request = {}, room = true, dayUsed = false, stage, save, fails = {} }: {
+function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request = {}, room = true, dayUsed = false, stage, save, fails = {}, lost = {}, library = [] }: {
   doc?: VideoEditDoc; msAPicture?: number; request?: Partial<Row>; room?: boolean; dayUsed?: boolean;
-  stage?: unknown; save?: unknown; fails?: Record<string, number>;
+  stage?: unknown; save?: unknown;
+  /** How many calls of a name fail before they are heard, and how many are heard and lose their answer. */
+  fails?: Record<string, number>; lost?: Record<string, number>;
+  /** The creations there are by id. */
+  library?: string[];
 } = {}) {
   const row: Row = { id: REQUEST, user_id: USER, edit_id: EDIT, doc_version: 4, side: 1080, fps: 30, captions: true, doc, status: 'waiting', pictures: null, pictures_done: 0, pieces: [], tries: 0, claim_token: null, film_id: null, error_code: null, ...request };
   const stored = new Map<string, number>();
   let clock = 0;
-  const left = { ...fails };
+  const [failing, losing] = [{ ...fails }, { ...lost }];
+  const next = (counts: Record<string, number>, name: string) => (counts[name] ?? 0) > 0 && (counts[name] -= 1) >= 0;
+  const BROKEN = { error: { message: 'connection reset' } };
   const answer = (name: string, act: (args: Record<string, unknown>) => unknown) => (args: Record<string, unknown>) => {
-    if ((left[name] ?? 0) > 0) { left[name] -= 1; return { error: { message: 'connection reset' } }; }
-    return { data: act(args) };
+    if (next(failing, name)) return BROKEN;
+    const data = act(args);
+    return next(losing, name) ? BROKEN : { data };
   };
   const db = fakeSupabase({
-    tables: { video_edit_film_requests: () => ({ data: [{ user_id: USER }] }) },
+    tables: {
+      video_edit_film_requests: () => ({ data: [{ user_id: USER, status: row.status, pieces: [...row.pieces] }] }),
+      generations: ({ filters }) => ({ data: library.filter((id) => filters.some(([, value]) => value === id)).map((id) => ({ id })) }),
+    },
     rpc: {
-      claim_video_edit_film: answer('claim', ({ p_claim_token: token }) => {
-        if (row.status === 'done' || row.status === 'failed') return { status: 'over' };
-        if (row.status === 'making' && row.claim_token !== token) return { status: 'taken' };
-        if (row.status === 'waiting') row.tries += 1;
+      claim_video_edit_film: answer('claim', ({ p_claim_token: token, p_renew: renew }) => {
+        if (row.status === 'done' || row.status === 'failed') return { status: 'over', request: { ...row, pieces: [...row.pieces] } };
+        if ((row.status === 'making' || renew) && row.claim_token !== token) return { status: 'taken' };
+        if (row.status === 'waiting' && !renew) row.tries += 1;
         Object.assign(row, { status: 'making', claim_token: token });
         return { status: 'claimed', request: { ...row, pieces: [...row.pieces] } };
       }),
-      hand_on_video_edit_film: answer('hand_on', ({ p_claim_token: token, p_piece: piece, p_pictures_done: done, p_pictures: pictures }) => {
+      hand_on_video_edit_film: answer('hand_on', ({ p_claim_token: token, p_pictures_from: came, p_piece: piece, p_pictures_done: done, p_pictures: pictures }) => {
+        if (row.pieces.includes(piece as string)) return { status: 'handed_on' };
         if (row.status !== 'making' || row.claim_token !== token) return { status: 'not_claimed' };
+        if (piece === null) { Object.assign(row, { status: 'waiting', claim_token: null }); return { status: 'handed_on' }; }
+        expect(came).toBe(row.pictures_done);
         Object.assign(row, { status: 'waiting', claim_token: null, tries: 0, pieces: [...row.pieces, piece as string], pictures_done: done as number, pictures: pictures as number });
         return { status: 'handed_on' };
       }),
@@ -59,7 +76,7 @@ function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request 
   });
   const storage = {
     from: () => ({
-      upload: async (to: string, blob: Blob) => { stored.set(to, blob.size); return { error: null }; },
+      upload: async (to: string, blob: Blob) => { if (next(failing, 'upload')) return BROKEN; stored.set(to, blob.size); return { error: null }; },
       remove: async (paths: string[]) => { for (const one of paths) stored.delete(one); return { error: null }; },
     }),
   };
@@ -76,7 +93,7 @@ function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request 
     return { size, piece: Buffer.alloc(100 + next - from), next };
   });
   const joined: number[] = [];
-  const join = vi.fn<typeof joinFilm>(async ({ pieces }) => { joined.push(pieces.length); clock += 5_000; return { size, film: Buffer.alloc(900) }; });
+  const join = vi.fn<typeof joinFilm>(async ({ pieces }) => { for (const piece of pieces) await piece(); joined.push(pieces.length); clock += 5_000; return { size, film: Buffer.alloc(900) }; });
   const stageBytes = vi.fn(async () => (stage ?? { ok: true, uploadId: 'u', descriptor: { storagePath: `${USER}/film.mp4` } }) as never);
   const saveFilm = vi.fn(async () => (save ?? { ok: true, status: 201, body: { film: { id: FILM } } }) as never);
   const woken: string[] = [];
@@ -85,15 +102,17 @@ function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request 
     return {} as never;
   });
   const hasRoom = vi.fn(async () => room);
+  const readPiece = vi.fn(async (_: unknown, piece: string) => { expect(stored.has(piece)).toBe(true); if (next(failing, 'download')) throw new FilmStorageAway('away'); return new Uint8Array(1); });
+  const waits: number[] = [];
   const run = (over: Partial<Parameters<typeof runVideoEditFilm>[0]> = {}) => {
     clock += 1_000_000;
     return runVideoEditFilm({
-      serviceClient: Object.assign(db.client, { storage }) as never, requestId: REQUEST, env: {}, now: () => clock, pause: async (ms) => { clock += ms; },
-      wake: async (id) => { woken.push(id); }, enforceRateLimit: enforceRateLimit as never, hasRoom, openFiles, makePiece, join, stage: stageBytes, save: saveFilm, ...over,
+      serviceClient: Object.assign(db.client, { storage }) as never, requestId: REQUEST, env: {}, now: () => clock, pause: async (ms) => { waits.push(ms); clock += ms; },
+      wake: async (id) => { woken.push(id); }, enforceRateLimit: enforceRateLimit as never, hasRoom, openFiles, makePiece, join, readPiece, stage: stageBytes, save: saveFilm, ...over,
     });
   };
   const told = (name: string) => db.rpcCalls.filter((call) => call.name === name).map(({ args }) => args);
-  return { run, row, stored, woken, openFiles, files, makePiece, join, joined, stageBytes, saveFilm, enforceRateLimit, hasRoom, told, db };
+  return { run, row, stored, waits, readPiece, woken, openFiles, files, makePiece, join, joined, stageBytes, saveFilm, enforceRateLimit, hasRoom, told, db };
 }
 
 describe('one run of a film', () => {
@@ -164,7 +183,11 @@ describe('one run of a film', () => {
       [{}, (s) => s.makePiece.mockRejectedValue(new FilmStopped('out_of_time')), 'too_long'],
       [{}, (s) => s.openFiles.mockRejectedValue(new FilmFileMissing(FILM, 'gone')), 'file_missing'],
       [{ stage: { ok: false, code: 'UPLOAD_BYTES_LIMIT' } }, () => {}, 'no_room'],
-      [{ stage: { ok: false, code: 'UNAVAILABLE' } }, () => {}, 'store_failed'],
+      [{ stage: { ok: false, code: 'UNSUPPORTED_MEDIA' } }, () => {}, 'store_failed'],
+      [{ save: { ok: false, status: 404, body: { code: 'EDIT_NOT_FOUND', error: 'x' } } }, () => {}, 'edit_deleted'],
+      [{}, (s) => s.makePiece.mockRejectedValue(new FilmRefusedByFiles('not_made_here', 'HDR')), 'not_made_here'],
+      [{}, (s) => s.makePiece.mockRejectedValue(new FilmRefusedByFiles('too_heavy', 'four at 4K')), 'too_heavy'],
+      [{}, (s) => s.makePiece.mockRejectedValue(new StagingCapacityError()), 'too_heavy'],
       [{ save: { ok: false, status: 409, body: { code: 'EDIT_FILM_INVALID', error: 'x' } } }, () => {}, 'store_failed'],
     ];
     for (const [over, break_, failure] of cases) {
@@ -182,6 +205,90 @@ describe('one run of a film', () => {
     s.saveFilm.mockResolvedValueOnce({ ok: false, status: 500, body: { code: 'EDIT_STORAGE_FAILED' } } as never);
     expect(await s.run()).toMatchObject({ outcome: 'made' });
     expect([s.saveFilm.mock.calls.length, s.makePiece.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it('keeps a piece whose hand-on was heard and whose answer was lost', async () => {
+    const s = server({ msAPicture: 1_500, lost: { hand_on: 1 } });
+    expect(await s.run()).toMatchObject({ outcome: 'handed_on', picturesDone: 127 });
+    expect([...s.stored.keys()]).toEqual(s.row.pieces);
+    expect(s.row.pieces).toHaveLength(1);
+    // Never heard at all: the piece stays where it is, and the next run finds out.
+    const deaf = server({ msAPicture: 1_500, lost: { hand_on: 4 } });
+    expect(await deaf.run()).toEqual({ outcome: 'lost' });
+    expect([...deaf.stored.keys()]).toEqual(deaf.row.pieces);
+  });
+
+  it('goes on past a Storage that does not answer for a moment, and gives the film back where it stays away', async () => {
+    const s = server({ msAPicture: 1_500, fails: { upload: 2 } });
+    expect(await s.run()).toMatchObject({ outcome: 'handed_on' });
+    expect(s.makePiece).toHaveBeenCalledOnce();
+
+    const away = server({ request: { pieces: [`${USER}/one.mp4`], pictures: FRAMES, pictures_done: 200 }, fails: { download: 4 } });
+    away.stored.set(`${USER}/one.mp4`, 9);
+    expect(await away.run()).toEqual({ outcome: 'given_back', failure: 'storage_away' });
+    // Nothing that was made is lost, and the next run is woken after a while.
+    expect(away.row).toMatchObject({ status: 'waiting', pieces: [`${USER}/one.mp4`], pictures_done: 200, tries: 1 });
+    expect([away.stored.size, away.woken, away.waits.at(-1)]).toEqual([1, [REQUEST], 20_000]);
+    expect(await away.run()).toMatchObject({ outcome: 'made' });
+
+    // Three in a row, and it is said.
+    const gone = server();
+    gone.openFiles.mockRejectedValue(new FilmStorageAway('away'));
+    expect([await gone.run(), await gone.run(), await gone.run()].map(({ outcome }) => outcome)).toEqual(['given_back', 'given_back', 'failed']);
+    expect(gone.row).toMatchObject({ status: 'failed', error_code: 'storage_away' });
+    expect(gone.enforceRateLimit).toHaveBeenCalledOnce();
+  });
+
+  it('tries a save again that still holds its own upload, and gives the film back before it loses it', async () => {
+    const busy = { ok: false, status: 409, body: { code: 'EDIT_FILM_BEING_SAVED', error: 'x' } } as never;
+    const s = server();
+    s.saveFilm.mockResolvedValueOnce({ ok: false, status: 500, body: { code: 'EDIT_STORAGE_FAILED' } } as never).mockResolvedValueOnce(busy);
+    expect(await s.run()).toMatchObject({ outcome: 'made' });
+    expect(s.saveFilm).toHaveBeenCalledTimes(3);
+
+    const held = server({ save: busy });
+    held.stored.set(`${USER}/film.mp4`, 900);
+    expect(await held.run()).toEqual({ outcome: 'given_back', failure: 'store_failed' });
+    // The upload somebody holds goes, or it would keep its place in the account's own.
+    expect(held.stored.size).toBe(0);
+    const unstaged = server({ stage: { ok: false, code: 'UPLOAD_FAILED' } });
+    expect(await unstaged.run()).toEqual({ outcome: 'given_back', failure: 'store_failed' });
+  });
+
+  it('finds the film of a run that kept it and died before it said so, and makes no other', async () => {
+    const kept = videoEditFilmId(USER, REQUEST);
+    const s = server({ library: [kept], request: { tries: 1, pieces: [`${USER}/one.mp4`], pictures: FRAMES, pictures_done: 200 } });
+    s.stored.set(`${USER}/one.mp4`, 9);
+    expect(await s.run()).toMatchObject({ outcome: 'made', filmId: kept });
+    expect(s.row).toMatchObject({ status: 'done', film_id: kept });
+    expect([s.openFiles.mock.calls.length, s.stageBytes.mock.calls.length, s.stored.size]).toEqual([0, 0, 0]);
+  });
+
+  it('begins no film that the day could not count, which the next run would take to be counted', async () => {
+    const s = server();
+    s.enforceRateLimit.mockRejectedValueOnce(new Error('connection reset'));
+    expect(await s.run()).toMatchObject({ outcome: 'made' });
+    expect(s.enforceRateLimit).toHaveBeenCalledTimes(2);
+    const uncounted = server();
+    uncounted.enforceRateLimit.mockRejectedValue(new Error('connection reset'));
+    expect(await uncounted.run()).toEqual({ outcome: 'failed', failure: 'storage_away' });
+    expect([uncounted.row.status, uncounted.makePiece.mock.calls.length]).toEqual(['failed', 0]);
+  });
+
+  it('clears everything where the edit was deleted while it was made, whoever finds out', async () => {
+    const piece = `${USER}/one.mp4`;
+    const s = server({ request: { pieces: [piece], pictures: FRAMES, pictures_done: 100 }, msAPicture: 1_500 });
+    s.stored.set(piece, 9);
+    s.makePiece.mockImplementationOnce(async () => {
+      Object.assign(s.row, { status: 'failed', error_code: 'edit_deleted' });
+      return { size: { frames: FRAMES } as never, piece: Buffer.alloc(9), next: 200 };
+    });
+    expect(await s.run()).toEqual({ outcome: 'lost' });
+    expect([s.stored.size, s.row.error_code]).toEqual([0, 'edit_deleted']);
+    // Between two runs: the one that was woken finds it over.
+    s.stored.set(piece, 9);
+    expect(await s.run()).toEqual({ outcome: 'over' });
+    expect(s.stored.size).toBe(0);
   });
 
   it('leaves a film that is another run’s, over or gone, and one while this process makes another', async () => {
@@ -202,6 +309,17 @@ describe('one run of a film', () => {
     expect(second.row.status).toBe('waiting');
     // One past the route's end is over, whatever became of it.
     expect(await second.run({ now: () => 1_000_000 + FILM_RUN_ENDS_MS })).toMatchObject({ outcome: 'made' });
+    // And one that was turned away is woken for once this process is free.
+    const third = server();
+    const late = server();
+    late.makePiece.mockImplementationOnce(() => new Promise((_, stop) => { end2 = () => stop(new FilmStopped('lost')); }));
+    let end2!: () => void;
+    const other = late.run({ now: () => 9_000_000 });
+    await vi.waitFor(() => expect(late.makePiece).toHaveBeenCalled());
+    expect(await third.run({ requestId: FILM, now: () => 9_000_000 })).toEqual({ outcome: 'busy' });
+    end2();
+    await other;
+    expect(late.woken).toEqual([FILM]);
     end();
     expect(await making).toEqual({ outcome: 'lost' });
   });

@@ -22,6 +22,11 @@ export const EDIT_EXPORT_DEFAULTS: EditExportSettings & { side: EditExportSide }
 const MOST_BYTES = 235_000_000;
 const SOUND_BITS = 192_000;
 
+/** The rate a film is cut by for a clip of so many pictures a second: the nearest a film can have. Null where the clip does not say. */
+export const rateOfClip = (picturesASecond: number): VideoEditRate | null => (
+  picturesASecond > 1 ? VIDEO_EDIT_RATES.reduce((best, known) => (Math.abs(known - picturesASecond) < Math.abs(best - picturesASecond) ? known : best)) : null
+);
+
 const even = (value: number): number => Math.round(value / 2) * 2;
 
 export interface EditExportPlan {

@@ -1,7 +1,7 @@
 /**
  * What is heard in a film, and how each sound lies in its mix: the rules alone, with no file read and
  * nothing played. The page mixes by them with the browser's own mixer (video-edit-media.ts) and the
- * server sample by sample (video-edit-film-sound.ts), so a film sounds the same whoever makes it.
+ * server sample by sample (`mixFilm` in video-edit-film-make.ts), so a film sounds the same whoever makes it.
  */
 import type { VideoEditSoundEffect, VideoEditSource } from './video-edit-doc';
 import { gainToWeb, LAID_AROUND_S, limitSound, loudnessOf } from './video-edit-sound';
