@@ -159,6 +159,14 @@ describe('staging workspace inherited locks', () => {
     for (const directory of directories.slice(128)) await expect(lstat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
   }, 30_000);
 
+  it('lets workspaces be made and removed at the same moment: what is being removed is in nobody’s way', async () => {
+    const turns = Array.from({ length: 8 }, async () => {
+      for (let turn = 0; turn < 25; turn += 1) await (await createStagingWorkspace(1024)).cleanup();
+    });
+    await Promise.all(turns);
+    expect((await readdir(path.join(tmpdir(), STAGING_ROOT_NAME))).filter((name) => name.startsWith('item'))).toEqual([]);
+  }, 30_000);
+
   it('caps successful reclamation while fresh processes make progress through larger abandoned sets', async () => {
     const { child } = await manyOwners(140);
     const exit = once(child, 'exit'); child.kill('SIGKILL'); await exit;

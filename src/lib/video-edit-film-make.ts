@@ -151,7 +151,8 @@ export function bytesBrought({ plan, heard, weight: { bytesOf, keeps } }: { plan
  * may be in its fifth run: one that cannot be shown here, and more at once than there is memory for.
  */
 export function refuseWhatCannotBeShown(plan: VideoEditPlan, looksOf: NonNullable<FilmFiles['looksOf']>): void {
-  const pictures = [...plan.shots.map(({ shot }) => shot), ...plan.layers.map(({ item }) => item)].filter(({ media }) => media === 'clip');
+  // What lies over the film's very end may have no picture of it left.
+  const pictures = [...plan.shots.map(({ shot, start, end }) => ({ ...shot, start, end })), ...plan.layers.map(({ item, start, end }) => ({ ...item, start, end }))].filter(({ media, start, end }) => media === 'clip' && end > start);
   for (const { source } of pictures) {
     const why = looksOf(source)?.notShownHere;
     if (why) throw new FilmRefusedByFiles('not_made_here', why);

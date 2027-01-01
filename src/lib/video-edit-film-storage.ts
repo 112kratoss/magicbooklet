@@ -87,14 +87,16 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
     // Asked of it once it has come: one that is still on its way has no end yet.
     await one.file.then(() => one.end(), () => {});
   };
-  /** Of what nobody holds, no more than this may lie here. The one not asked for the longest goes first. */
+  /** Of what nobody holds, no more than this may lie here. The one not asked for the longest goes first, and last what was brought ahead: its turn is still to come. */
   const makeRoom = async (most: number) => {
-    const idle = [...kept].filter(([, { holders }]) => holders === 0).sort(([, one], [, other]) => one.usedAt - other.usedAt);
+    const isAhead = (key: string) => Number(ahead.has(key));
+    const idle = [...kept].filter(([, { holders }]) => holders === 0).sort(([key, one], [otherKey, other]) => isAhead(key) - isAhead(otherKey) || one.usedAt - other.usedAt);
     let lying = idle.reduce((sum, [, { bytes }]) => sum + bytes, 0);
     for (const [key, one] of idle) {
       if (lying <= most) return;
       lying -= one.bytes;
-      await drop(key, one);
+      // While the one before it was removed, somebody may have taken this one, or have removed it.
+      if (one.holders === 0 && kept.get(key) === one) await drop(key, one);
     }
   };
   let turn = 0;

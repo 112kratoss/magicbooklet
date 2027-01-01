@@ -14,61 +14,79 @@ import { creationId, editOf } from './video-edit-test-support';
 
 const MB = 1_000_000;
 const USER = '00000000-0000-4000-9000-000000000001';
-const disk = vi.hoisted(() => ({ room: 0, taken: 0, most: 0, each: 0, brought: [] as string[], refused: 0 }));
+const disk = vi.hoisted(() => ({ room: 0, taken: 0, sizeOf: (() => 0) as (link: string) => number, brought: [] as string[], here: new Set<string>(), refused: 0 }));
+const empty = (room: number, sizeOf: (link: string) => number) => Object.assign(disk, { room, taken: 0, sizeOf, brought: [], here: new Set(), refused: 0 });
 
 vi.mock('@/lib/media-edit', async (original) => ({
   ...(await original<object>()),
   // As it is done: room for the whole of a file is taken before the first byte of it comes, and given back once it is done with.
   withOwnedStoredMedia: async ({ link }: { link: string }, work: (input: unknown) => Promise<unknown>) => {
     await new Promise((go) => { setTimeout(go, 1); });
-    if (disk.taken + disk.each > disk.room) {
+    const bytes = disk.sizeOf(link);
+    if (disk.taken + bytes > disk.room) {
       disk.refused += 1;
       throw new StagingCapacityError();
     }
-    disk.most = Math.max(disk.most, disk.taken += disk.each);
+    disk.taken += bytes;
     try {
       await new Promise((go) => { setTimeout(go, 5); });
       disk.brought.push(link);
-      return await work({ path: link, leaseFd: 0, bytes: disk.each });
+      disk.here.add(link);
+      return await work({ path: link, leaseFd: 0, bytes });
     } finally {
-      disk.taken -= disk.each;
+      disk.here.delete(link);
+      await new Promise((go) => { setTimeout(go, 2); });
+      disk.taken -= bytes;
     }
   },
 }));
 vi.mock('@/lib/video-edit-film-files', async (original) => ({
   ...(await original<object>()),
-  readSound: async () => { await new Promise((go) => { setTimeout(go, 8); }); return null; },
+  // A decoder that is started a moment after it was given its file, and reads it for a while.
+  readSound: async ({ path }: { path: string }) => {
+    for (let looks = 0; looks < 3; looks += 1) {
+      if (!disk.here.has(path)) throw new Error('The file was removed while it was read.');
+      await new Promise((go) => { setTimeout(go, 3); });
+    }
+    return null;
+  },
 }));
 vi.mock('@/lib/video-edit-film-sources', async (original) => {
   const real = await original<typeof import('@/lib/video-edit-film-sources')>();
   return { ...real, readFilmCreations: vi.fn(real.readFilmCreations) };
 });
 
-/** The sounds of a film of six clips, one after another, each of this many bytes. */
-async function mixOfSix(each: number) {
-  Object.assign(disk, { room: 480 * MB, taken: 0, most: 0, each, brought: [], refused: 0 });
+/** The sounds of a film of clips of so many megabytes, one after another. */
+async function mixOf(...sizes: number[]) {
+  const sizeOf = (link: string) => sizes[sizes.findIndex((_, n) => creationId(n + 1) === link)] * MB;
+  empty(480 * MB, sizeOf);
   vi.mocked(readFilmCreations).mockResolvedValueOnce({
     stateOf: () => 'ready', fileOf: (id) => ({ link: id, userId: USER, kind: 'video' }), picturesASecondOf: async () => 30,
-    measure: async () => ({ seconds: 5, bytes: each, points: 1, notShownHere: null }),
+    measure: async (id) => ({ seconds: 5, bytes: sizeOf(id), points: 1, notShownHere: null }),
   });
-  const doc = editOf(5, 5, 5, 5, 5, 5);
+  const doc = editOf(...sizes.map(() => 5));
   const files = await openFilmFiles({ serviceClient: {} as never, userId: USER, doc, pause: async () => {} });
   await Promise.all(doc.shots.map(({ source }) => files.secondsOf(source)));
   await mixFilm(planVideoEdit(doc), files, true);
   await files.close();
   return [...disk.brought].sort();
 }
-const SIX = Array.from({ length: 6 }, (_, n) => creationId(n + 1));
+const first = (count: number) => Array.from({ length: count }, (_, n) => creationId(n + 1));
 
 describe('the sounds of a film on a small disk', () => {
   it.each([10, 50, 70, 90, 120, 200])('are each brought once where a file is %i MB, and never for want of room', async (size) => {
-    expect(await mixOfSix(size * MB)).toEqual(SIX);
+    expect(await mixOf(...Array.from({ length: 6 }, () => size))).toEqual(first(6));
     expect(disk.taken).toBe(0);
     expect(disk.refused).toBe(0);
   });
 
+  it.each([[10, 200, 20, 20, 20, 20, 20], [200, 20, 20, 20, 20, 20, 20], [100, 10, 100, 10, 100, 10, 100]])('are never removed while they are read or before their turn, whatever they weigh: %i, %i, %i MB and on', async (...sizes) => {
+    expect(await mixOf(...sizes)).toEqual(first(sizes.length));
+    expect([disk.taken, disk.refused]).toEqual([0, 0]);
+  });
+
   it('wait for what is on its way where that is the room there is', async () => {
-    Object.assign(disk, { room: 150 * MB, taken: 0, each: 100 * MB, brought: [], refused: 0 });
+    empty(150 * MB, () => 100 * MB);
     const doc = editOf(5, 5);
     vi.mocked(readFilmCreations).mockResolvedValueOnce({ stateOf: () => 'ready', fileOf: (id) => ({ link: id, userId: USER, kind: 'video' }), picturesASecondOf: async () => 30, measure: async () => ({ seconds: 5, bytes: 100 * MB, points: 1, notShownHere: null }) });
     const files = await openFilmFiles({ serviceClient: {} as never, userId: USER, doc, pause: async () => {} });

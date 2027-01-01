@@ -221,6 +221,9 @@ describe('a film made here', () => {
     const crowded = of(addLayer(of(addLayer(doc, 5, clip(4, 0.5))), 5, clip(5, 0.5)));
     const K4 = { points: 3840 * 2160 };
     await expect(makeFilmPiece({ doc: crowded, files: looks({ [id(3)]: K4, [id(4)]: K4, [id(5)]: K4 }), ...asked })).rejects.toMatchObject({ why: 'too_heavy' });
+    // One that begins where the film ends has no picture in it.
+    const past = { ...crowded, layers: crowded.layers.slice(0, 1).map((layer) => ({ ...layer, at: 1.999 })) };
+    await expect(makeFilmPiece({ doc: past, files: looks({ [id(4)]: { notShownHere: 'A clip of the film is in HDR.' } }), ...asked })).rejects.toThrow('A file was asked for.');
     // Three at 4K one after another are never there together.
     await expect(makeFilmPiece({ doc, files: looks({ [id(1)]: K4, [id(2)]: K4, [id(3)]: K4 }), ...asked })).rejects.toThrow('A file was asked for.');
   }, 30_000);
@@ -273,7 +276,7 @@ describe('a film made here', () => {
     const doc = of(addShots(createVideoEditDoc('Slow', '16:9'), [clip(1, 2)], 0));
     const files = filesOf({ [id(1)]: 'moving.mp4' });
     const { piece } = await makeFilmPiece({ doc, files, ...asked });
-    const { film } = await joinFilm({ doc, files, ...asked, writerWaitMs: 200, pieces: [async () => { await new Promise((resolve) => setTimeout(resolve, 900)); return piece; }] });
+    const { film } = await joinFilm({ doc, files, ...asked, writerWaitMs: 2_000, pieces: [async () => { await new Promise((resolve) => setTimeout(resolve, 3_000)); return piece; }] });
     expect(film.length).toBeGreaterThan(piece.length);
   }, 30_000);
 

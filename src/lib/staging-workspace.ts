@@ -70,6 +70,8 @@ async function openRegular(file: string) {
   const handle = await open(file, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
+    // Removed between the two by whoever it was of: not there, like one that was gone before it was asked for.
+    if (stat.isFile() && stat.nlink === 0) throw Object.assign(new Error('Staging workspace file was removed.'), { code: 'ENOENT' });
     if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.()) {
       throw new Error('Unsafe staging workspace file.');
     }
@@ -309,6 +311,22 @@ export async function createStagingWorkspace(
   let cleanupPromise: Promise<void> | undefined;
   let released = false;
   let sealPromise: Promise<void> | undefined;
+  /** Removes it, or finds it removed. False: its lease is held. */
+  const remove = async (): Promise<boolean> => {
+    // Even explicit owner cleanup must not remove a live child's source.
+    if (await reclaim(directory, false)) return true;
+    try {
+      // A prior attempt may have removed the lease, then failed to remove
+      // the empty directory (for example, its parent lost write permission).
+      // Only this original owner can finish that exact empty inode.
+      if (!sameFile(identity, await lstat(directory)) || (await readdir(directory)).length > 0) return false;
+      await rmdir(directory);
+      return true;
+    } catch (error) {
+      if (code(error) === 'ENOENT') return true;
+      throw error;
+    }
+  };
   return {
     directory,
     readerLeaseFd,
@@ -328,17 +346,15 @@ export async function createStagingWorkspace(
           await lease.close();
           released = true;
         }
-        // Even explicit owner cleanup must not remove a live child's source.
-        if (!await reclaim(directory, false)) {
-          // A prior attempt may have removed the lease, then failed to remove
-          // the empty directory (for example, its parent lost write permission).
-          // Only this original owner can finish that exact empty inode.
-          if (sameFile(identity, await lstat(directory)) && (await readdir(directory)).length === 0) {
-            await rmdir(directory);
-            return;
-          }
-          throw Object.assign(new Error('Staging workspace still has an active reader.'), { code: 'EBUSY' });
-        }
+        if (await remove()) return;
+        // The lease is this owner's no more, so a sweep for somebody's new workspace may be holding it, to
+        // remove this one as an abandoned one. None runs while the root is locked here: what is still held
+        // then has a reader.
+        const removed = await withAdmission(root, remove).catch((error: unknown) => {
+          if (error instanceof StagingCapacityError) return false;
+          throw error;
+        });
+        if (!removed) throw Object.assign(new Error('Staging workspace still has an active reader.'), { code: 'EBUSY' });
       })().catch((error: unknown) => { cleanupPromise = undefined; throw error; });
       await cleanupPromise;
     },
