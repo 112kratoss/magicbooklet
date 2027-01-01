@@ -2,6 +2,7 @@
  * An open edit: its document, what is selected, and every change with its way back. Outside React, so
  * the player, the timeline and the panels hear one thing. Nothing but `change` writes the document.
  */
+import { samePlainData } from './same-plain-data';
 import type { VideoEditDoc } from './video-edit-doc';
 import type { VideoEditChange, VideoEditRefusal } from './video-edit-ops';
 
@@ -60,19 +61,11 @@ export function selectionIn(doc: VideoEditDoc, selection: EditSelection): EditSe
   }
 }
 
-/** Whether two states of an edit hold the same. What a change did not touch is the same object in both, so only the rest is read. */
-function holdsTheSame(one: VideoEditDoc, other: VideoEditDoc): boolean {
-  const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
-  const fields = new Set([...Object.keys(one), ...Object.keys(other)]) as Set<keyof VideoEditDoc>;
-  return [...fields].every((field) => {
-    const [a, b] = [one[field], other[field]];
-    return Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((item, index) => same(item, b[index])) : same(a, b);
-  });
-}
-
 export function createEditStudio(first: VideoEditDoc): EditStudio {
   let past: VideoEditDoc[] = [];
   let future: VideoEditDoc[] = [];
+  /** What could be done again when the gesture began: one that ends where it began leaves that as well. */
+  let ahead: VideoEditDoc[] = [];
   let gesture: string | null = null;
   /** The gesture that was told it cannot go on. A hand held against a limit is told once. */
   let told: string | null = null;
@@ -105,18 +98,22 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
         return false;
       }
       // A press for what is there already is no step: Undo would take back nothing that can be seen.
-      if (holdsTheSame(change.doc, state.doc)) {
+      if (samePlainData(change.doc, state.doc)) {
         if (options.select !== undefined) show({ selection: options.select });
         return true;
       }
-      if (same && holdsTheSame(change.doc, from)) {
+      if (same && samePlainData(change.doc, from)) {
         // Back where the hand began: there is nothing to go back from.
         past = past.slice(0, -1);
+        future = ahead;
         gesture = null;
         show({ doc: from, selection: options.select });
         return true;
       }
-      if (!same) past = [...past, state.doc].slice(-STEPS);
+      if (!same) {
+        past = [...past, state.doc].slice(-STEPS);
+        ahead = future;
+      }
       future = [];
       gesture = options.gesture ?? null;
       const made = selectionOf(change.made[change.made.length - 1]);
@@ -135,6 +132,7 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
       // Told to the steps behind as well: going back must not bring the old length again.
       past = past.map(make);
       future = future.map(make);
+      ahead = ahead.map(make);
       show({ doc, refused: state.refused });
     },
     replace(doc) {
