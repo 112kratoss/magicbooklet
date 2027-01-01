@@ -106,8 +106,8 @@ const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor
 /** The studio's one file that imports the encoder and muxer. The video editor has one of its own (video-edit-lazy-boundary.test.ts). */
 const EXPORTER = 'lib/layout-export.ts';
 const EDITOR_MEDIA = 'lib/video-edit-media.ts';
-/** And two of the server's, which read a film's files where it is made. No page can hold them: they are `server-only`. */
-const EDITOR_FILM_READERS = ['lib/video-edit-film-files.ts', 'lib/video-edit-film-storage.ts'];
+/** And two of the server's, which read a film's files: as it is asked for, and where it is made. No page can hold them: they are `server-only`. */
+const EDITOR_FILM_READERS = ['lib/video-edit-film-files.ts', 'lib/video-edit-film-sources.ts'];
 
 const isStudioFile = (file: string): boolean =>
   relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
