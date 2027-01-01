@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import type { RemixSourceBundle } from '@/lib/remix-source';
-import { FILM_BEGINS_ON, FILM_LAST_PICTURE, filmKept, filmReferencesSent, filmWordsOf, type FilmReference } from '@/lib/video-edit-film-references';
+import { FILM_BEGINS_ON, FILM_LAST_PICTURE, filmKept, filmReferencesSent, filmWordsOf, filmWordsTold, type FilmReference } from '@/lib/video-edit-film-references';
 import { aspectOfSides, filmModels, filmNamesUnsent, filmReferencesOf, filmRoom, filmRun, qualityKept, qualityOf, type FilmAsk } from '@/lib/video-edit-filming';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { suggestCreationPostTitle } from '../../ugc-mobile/lib/post-publish-policy/post-publish-policy';
 
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
 const model = (id: string, kind: 'take' | 'next' = 'take') => filmModels(catalog.models, kind).find((one) => one.id === id)!;
@@ -60,6 +61,37 @@ describe('what a clip was filmed with', () => {
     const kept = filmKept(bundle({ startFrame: { kind: 'image', url: 'https://media.example.supabase.co/start.png', storagePath: 'generation_inputs/user-1/start.png' } }, { seedanceAssets: { images } }));
     expect(kept.references.map(({ assetId }) => assetId)).toEqual(['asset-one', undefined]);
     expect(kept.start).toEqual({ url: 'https://media.example.supabase.co/start.png', storagePath: 'generation_inputs/user-1/start.png', sourceGenerationId: null });
+  });
+});
+
+describe('a prepared picture', () => {
+  const images = [{ assetId: 'asset-one', status: 'active' }, { assetId: 'asset-two', status: 'active' }];
+
+  it('is never another person’s: with one picture missing, none goes as what it was prepared as', () => {
+    const [, second] = bundle().inputs.video!.elements;
+    const kept = filmKept({ ...bundle({ elements: [second] }, { seedanceAssets: { images } }), restoreIssues: ['input-media-not-kept:image'] });
+    expect(kept.references).toEqual([picture(2)]);
+    expect(filmKept(bundle({ elements: [second] }, { seedanceAssets: { images } })).references).toEqual([picture(2)]);
+    // One that is there and cannot be signed still has its place.
+    const elements = bundle().inputs.video!.elements.map((element, at) => (at === 0 ? { ...element, url: null } : element));
+    expect(filmKept(bundle({ elements }, { seedanceAssets: { images } })).references).toEqual([{ ...picture(2), assetId: 'asset-two' }]);
+  });
+});
+
+describe('the picture a clip began on', () => {
+  it('is said to be gone where it cannot be had, or may not have been kept', () => {
+    expect(filmKept(bundle())).toMatchObject({ byPictures: true, start: null, startLost: false });
+    expect(filmKept({ ...bundle({ startFrame: { kind: 'image', url: null } }), restoreIssues: ['video-start-frame'] })).toMatchObject({ start: null, startLost: true });
+    expect(filmKept({ ...bundle({ referenceMode: 'frames', elements: [] }, { referenceMode: 'frames' }), restoreIssues: ['input-media-not-kept:image'] })).toMatchObject({ byPictures: false, lost: 0, startLost: true });
+  });
+});
+
+describe('what the editor says after somebody’s words', () => {
+  it('never names the clip, however short the words are', () => {
+    const title = (words: string) => suggestCreationPostTitle({ prompt: filmWordsTold(words), model: 'happywan', category: 'video', promptPrivate: false }).title;
+    expect(title('He lands.')).toBe('He lands');
+    expect(title('Jump.')).toBe('Jump');
+    expect(title('He lands on the roof and runs.')).toBe('He lands on the roof and runs');
   });
 });
 
