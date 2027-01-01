@@ -102,9 +102,11 @@ const CREATION_WORDS: Record<Extract<EditOpsResult, { kind: 'creation' }>['why']
   gone: 'has no file any more.',
   unread: 'could not be read, so its length is not known. Try again in a moment; if it stays so, its file is none an edit can use.',
   many: `is one clip too many for one call: at most ${EDIT_AGENT_MEASURES_PER_CALL} clips that are new to an edit. Send the rest in the next call.`,
+  crowd: 'is one creation more than an edit can hold in all. Name fewer.',
 };
 
-const UNCHECKED_WORDS = 'Not every clip and sound here could be checked against its file just now: a length may be a guess, and one that cannot be played may not say so. get_edit checks them again.';
+const UNCHECKED_WORDS = 'Not every clip and sound here could be checked against its file just now: a length may be a guess, and one that cannot be played may not say so. get_edit tries them again.';
+const UNCHECKED_REASON = 'Not every length could be checked against its file just now, so one that is named here may be a guess.';
 
 /** The edit as an answer shows it: whole, or the part that was asked for or that fits. */
 function wholeEdit(edit: StoredVideoEdit, context: McpToolContext, { states, unchecked, from, to }: { states?: ReadonlyMap<string, EditCreationState>; unchecked: boolean; from?: number; to?: number }) {
@@ -120,10 +122,10 @@ function refusalOf(result: Extract<EditOpsResult, { ok: false }>, context: McpTo
   if (result.kind === 'service') return serviceRefusal(result.failure, given.editId, given.again);
   if (result.kind === 'library') return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The creator\'s library could not be read right now. Nothing was written: try again in a moment.', id);
   if (result.kind === 'creation') {
-    return toolFailure(result.why === 'filming' || result.why === 'storing' ? MCP_ERROR_CODES.NOT_READY : result.why === 'unread' ? MCP_ERROR_CODES.UNAVAILABLE : result.why === 'many' ? MCP_ERROR_CODES.INVALID_REQUEST : MCP_ERROR_CODES.NOT_FOUND, `Creation ${result.generationId} ${CREATION_WORDS[result.why]} Nothing was written.`, { ...id, generation_id: result.generationId });
+    return toolFailure(result.why === 'filming' || result.why === 'storing' ? MCP_ERROR_CODES.NOT_READY : result.why === 'unread' ? MCP_ERROR_CODES.UNAVAILABLE : result.why === 'many' || result.why === 'crowd' ? MCP_ERROR_CODES.INVALID_REQUEST : MCP_ERROR_CODES.NOT_FOUND, `Creation ${result.generationId} ${CREATION_WORDS[result.why]} Nothing was written.`, { ...id, generation_id: result.generationId });
   }
   if (result.kind === 'operations') {
-    return toolFailure('EDIT_OPERATIONS_REFUSED', `Nothing was written. ${result.errors.map(({ index, op, message }) => `ops[${index}]${op ? ` ${op}` : ''}: ${message}`).join(' ')}`, { ...id, operations: result.errors });
+    return toolFailure('EDIT_OPERATIONS_REFUSED', `Nothing was written. ${result.errors.map(({ index, op, message }) => `ops[${index}]${op ? ` ${op}` : ''}: ${message}`).join(' ')}${result.unchecked ? ` ${UNCHECKED_REASON}` : ''}`, { ...id, operations: result.errors, ...(result.unchecked ? { some_unchecked: true } : {}) });
   }
   const { outline, facts } = wholeEdit(result.edit, context, { unchecked: result.unchecked });
   return toolFailure(
@@ -151,6 +153,7 @@ const readsOf = (context: McpToolContext, limit: EditLimit): EditMediaReads => (
     for (let counted = FILES_A_COUNT; counted < files; counted += FILES_A_COUNT) await count(context, limit);
   },
   readFacts: (url) => context.services.readMediaFacts(url),
+  measured: context.services.measuredMedia,
 });
 
 const listEditsTool = defineTool({
