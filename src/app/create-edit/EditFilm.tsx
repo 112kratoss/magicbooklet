@@ -436,7 +436,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
               <button key={id} type="button" className="ui-focus-ring" style={FILM_ALONG_TILE_STYLE} aria-pressed={goes} aria-label={name} title={goes ? words.leaveOut(name) : words.putBack(name)} disabled={!goes && !without.includes(id)} onClick={() => turn(id)}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- a signed link to the creator's own picture, good for an hour */}
                 <img src={url} alt="" style={{ ...FILM_ALONG_PICTURE_STYLE, opacity: goes ? 1 : 0.35 }} />
-                <span style={{ ...FILM_ALONG_NAME_STYLE, textDecoration: goes ? 'none' : 'line-through' }}>{handle}</span>
+                {goes ? <span style={FILM_ALONG_NAME_STYLE}>{handle}</span> : <s style={FILM_ALONG_NAME_STYLE}>{handle}</s>}
               </button>
             );
           })}
