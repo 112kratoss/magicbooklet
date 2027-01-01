@@ -112,14 +112,14 @@ export const FILM_CARD_STYLE: CSSProperties = { display: 'flex', flexDirection: 
 export const FILM_CHIP_STYLE: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '0.5rem', alignSelf: 'flex-start', maxWidth: '100%', minHeight: '2.25rem', padding: '0.25rem 0.75rem', borderRadius: '999px', border: '1px solid var(--ui-border-default)', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-secondary)', fontSize: '0.8125rem', lineHeight: '1.125rem', textAlign: 'left' };
 export const FILM_TRIO_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' };
 export const FILM_EDGE_STYLE: CSSProperties = { aspectRatio: '1', borderRadius: 'var(--ui-radius-md)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)' };
-/** The pictures that go along with a run, small enough that ten stand in two lines. */
-export const FILM_ALONG_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' };
+/** The pictures that go along with a run. Three in a row: the names are told apart by their ends, and "@element_10" has to be there whole. */
+export const FILM_ALONG_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(4.75rem, 1fr))', gap: '0.375rem' };
 export const FILM_ALONG_PICTURE_STYLE: CSSProperties = { width: '2.75rem', height: '2.75rem', borderRadius: 'var(--ui-radius-md)', objectFit: 'cover', backgroundColor: 'var(--ui-surface-inset)' };
-export const FILM_ALONG_TILE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.125rem', width: '3.75rem', padding: 0, border: 0, background: 'none', borderRadius: 'var(--ui-radius-md)' };
+export const FILM_ALONG_TILE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.125rem', minWidth: 0, padding: 0, border: 0, background: 'none', borderRadius: 'var(--ui-radius-md)' };
 export const FILM_ALONG_NAME_STYLE: CSSProperties = { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.6875rem', color: 'var(--ui-text-secondary)' };
 export const FILM_NEW_STYLE: CSSProperties = { ...FILM_EDGE_STYLE, border: '1.5px dashed var(--ui-primary)', color: 'var(--ui-primary-strong)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '0.75rem', textAlign: 'center' };
-/** What it costs and the press for it stay in sight however long the form is. */
-export const FILM_PRESS_STYLE: CSSProperties = { position: 'sticky', bottom: '-1rem', zIndex: 2, display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0 -1rem', padding: '0.75rem 1rem 1rem', backgroundColor: 'var(--ui-surface-1)' };
+/** What it costs and the press for it stay in sight however long the form is. What goes on underneath fades into it: with a hard edge a field's name stood there as if it had no field. */
+export const FILM_PRESS_STYLE: CSSProperties = { position: 'sticky', bottom: '-1rem', zIndex: 2, display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0 -1rem', padding: '0.75rem 1rem 1rem', backgroundColor: 'var(--ui-surface-1)', borderTop: '1px solid var(--ui-border-default)', boxShadow: '0 -1rem 1rem -0.25rem var(--ui-surface-1)' };
 export const TAKE_TILE_STYLE: CSSProperties = { position: 'relative', width: '100%', aspectRatio: '1', borderRadius: 'var(--ui-radius-md)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)', border: 0, padding: 0 };
 /** Small to look at, and a finger's width to press. */
 export const TAKE_DROP_STYLE: CSSProperties = { position: 'absolute', top: 0, right: 0, width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--ui-radius-md)', color: 'var(--ui-text-primary)' };

@@ -310,7 +310,7 @@ test.describe("Layout Studio's list of layouts", () => {
     await saveEvidence(page, '21-layouts-empty');
 
     await fresh.getByRole('link', { name: 'Blank layout' }).click();
-    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/, COLD_PAGE);
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Untitled layout');
     await expect(page.locator('[data-layout-studio-save]')).toHaveText('New layout');
@@ -339,7 +339,7 @@ test.describe("Layout Studio's list of layouts", () => {
 
     // And it is in the list.
     await page.getByRole('link', { name: 'Your layouts' }).click();
-    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toHaveCount(1, COLD_PAGE);
     await expect(rows(page).first()).toContainText('Untitled layout');
   });
 

@@ -60,6 +60,16 @@ export function selectionIn(doc: VideoEditDoc, selection: EditSelection): EditSe
   }
 }
 
+/** Whether two states of an edit hold the same. What a change did not touch is the same object in both, so only the rest is read. */
+function holdsTheSame(one: VideoEditDoc, other: VideoEditDoc): boolean {
+  const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const fields = new Set([...Object.keys(one), ...Object.keys(other)]) as Set<keyof VideoEditDoc>;
+  return [...fields].every((field) => {
+    const [a, b] = [one[field], other[field]];
+    return Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((item, index) => same(item, b[index])) : same(a, b);
+  });
+}
+
 export function createEditStudio(first: VideoEditDoc): EditStudio {
   let past: VideoEditDoc[] = [];
   let future: VideoEditDoc[] = [];
@@ -94,11 +104,12 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
         show({ refused: { why: change.why, count: refusals } });
         return false;
       }
-      if (change.doc === state.doc) {
+      // A press for what is there already is no step: Undo would take back nothing that can be seen.
+      if (holdsTheSame(change.doc, state.doc)) {
         if (options.select !== undefined) show({ selection: options.select });
         return true;
       }
-      if (same && change.doc === from) {
+      if (same && holdsTheSame(change.doc, from)) {
         // Back where the hand began: there is nothing to go back from.
         past = past.slice(0, -1);
         gesture = null;
