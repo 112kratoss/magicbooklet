@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { editCommandFor, keyIsTheFields } from '@/lib/video-edit-keys';
-import { rulerMarks, shotSays, stackBars } from '@/lib/video-edit-lanes';
+import { endReach, rulerMarks, seamReach, shotSays, stackBars } from '@/lib/video-edit-lanes';
+import { fitRow, planVideoEdit } from '@/lib/video-edit-time';
+
+import { editOf } from './video-edit-test-support';
 
 const press = (key: string, held: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => editCommandFor({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...held });
 
@@ -59,6 +62,26 @@ describe('the strips by the row', () => {
     // A snowflake and the arrow of one played backwards take room as well.
     expect(say(84, 1)).toBe('number');
     expect(shotSays('7 · 2 s', '7', 0, 13)).toBe('number');
+  });
+
+  it('leaves half of every shot to be pressed, however near each other they stand', () => {
+    // With room between them the "+" keeps to it, and is never harder to press than that room is wide.
+    expect([seamReach(10.5, 15), seamReach(44, 200)]).toEqual([10.5, 44]);
+    // With little it reaches into both, up to 8 pixels in all, and not past a fourth of the narrower one.
+    expect(seamReach(5.7, 40)).toBe(8);
+    for (const shots of [23, 40, 80, 100, 250]) {
+      const view = fitRow(planVideoEdit(editOf(...Array.from({ length: shots }, (_, index) => 0.4 + (index % 7) * 0.5))), 889);
+      const reach = seamReach(view.seam, view.least);
+      expect(reach).toBeGreaterThanOrEqual(view.seam);
+      // One "+" at each side of it, each half in the room and half out.
+      expect(view.least - (reach - view.seam)).toBeGreaterThanOrEqual(view.least / 2 - 1e-9);
+    }
+  });
+
+  it('leaves half of a thing to take hold of it by, between the two ends it is trimmed by', () => {
+    expect([200, 56, 40, 16, 12, 3].map((width) => endReach(width, 14))).toEqual([14, 14, 10, 4, 3, 0]);
+    expect([endReach(40, 5), endReach(8, 5)]).toEqual([5, 2]);
+    for (let width = 1; width < 90; width += 1) expect(width - endReach(width, 14) * 2).toBeGreaterThanOrEqual(width / 2);
   });
 
   it('marks whole seconds, far enough apart to read', () => {

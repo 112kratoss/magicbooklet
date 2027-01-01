@@ -167,10 +167,10 @@ export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, b
 export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary-on)' };
 export const ROW_SEAM_STYLE: CSSProperties = { position: 'absolute', top: 0, height: `${ROW_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'center' };
 export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
-/** Between two shots too near each other for a round button: a mark the whole height of the shots can be pressed on, with the round one over it under a hand. */
+/** Between two shots too near each other for a round button: a mark the whole height of the shots can be pressed on, with the round one over it under a hand. That one is only to be seen, or it would take the presses meant for the shots beside it. */
 export const ROW_SEAM_SLIM_STYLE: CSSProperties = { position: 'relative', flexShrink: 0, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--ui-radius-pill)' };
 export const ROW_SEAM_MARK_STYLE: CSSProperties = { height: '28px', borderRadius: 'var(--ui-radius-pill)' };
-export const ROW_SEAM_OVER_STYLE: CSSProperties = { ...ROW_SEAM_BUTTON_STYLE, position: 'absolute', left: '50%', top: '50%', width: '24px', height: '24px', transform: 'translate(-50%, -50%)' };
+export const ROW_SEAM_OVER_STYLE: CSSProperties = { ...ROW_SEAM_BUTTON_STYLE, position: 'absolute', left: '50%', top: '50%', width: '24px', height: '24px', transform: 'translate(-50%, -50%)', pointerEvents: 'none' };
 export const ROW_END_TILE_STYLE: CSSProperties = {
   position: 'absolute',
   top: 0,

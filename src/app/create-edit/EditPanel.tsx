@@ -14,6 +14,7 @@ import {
   duplicateItem, joinForAll, joinShortensFilm, moveHung, removeItems, setJoin, setLayer, setSound, setText, splitSoundAt, textStyleForAll, trimItem, turnSound,
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
+import { sameFilmPlace } from '@/lib/video-edit-filming-run';
 import type { RowPlace } from '@/lib/video-edit-row-place';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
@@ -21,7 +22,7 @@ import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, us
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
 import { filmFormOf, filmPlace, FilmForm, FilmNews, FilmRow, GapRow, gapFormIsOpen, Unanswered, useFilmDesk } from './EditFilm';
-import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, times, useEditWork } from './EditFields';
+import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, stayInPanel, times, useEditWork } from './EditFields';
 import EditFilmPanel from './EditFilmPanel';
 import { UnansweredSound } from './EditMake';
 import { OwnSoundPanel, ShotPanel, type ShotTab } from './EditShotPanel';
@@ -70,11 +71,11 @@ function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: Plac
         </>
       ) : null}
       {shots.some(({ index, shot: { join: other } }) => index > 0 && (other.kind !== join.kind || other.seconds !== join.seconds)) ? (
-        <Button variant="secondary" onClick={() => void studio.change((doc) => joinForAll(doc, join), { select: { kind: 'join', id: shot.id } })}>{words.join.everywhere}</Button>
+        <Button variant="secondary" onClick={() => { if (studio.change((doc) => joinForAll(doc, join), { select: { kind: 'join', id: shot.id } })) stayInPanel(); }}>{words.join.everywhere}</Button>
       ) : null}
       <FilmRow icon={Plus} label={words.join.addHere} about={words.join.addAbout} onOpen={() => onAdd({ after: before.shot.id, index: before.index })} />
       <GapRow icon={Sparkles} place={gap} shot={before.shot} next={shot} onOpen={() => setOpen(gap)} />
-      <FilmNews isHere={(place) => gapFormIsOpen(place, shot.id)} />
+      <FilmNews isHere={(place) => sameFilmPlace(place, gap)} />
     </div>
   );
 }
@@ -305,7 +306,7 @@ export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd:
   const inForm = isJoin ? gapFormIsOpen(open, shot.shot.id) : selection?.kind === 'shot' && shot !== undefined && filmFormOf(open, shot, plan) !== null;
   return (
     // Another thing chosen is another panel: it starts at its top.
-    <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} style={EDIT_PANEL_STYLE} data-edit-side>
+    <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} tabIndex={-1} className="ui-focus-ring" style={EDIT_PANEL_STYLE} data-edit-side>
       {trouble?.why === 'unsure' && !inForm ? <div style={{ ...FILM_CARD_STYLE, marginBottom: '0.75rem' }}><Unanswered /></div> : null}
       <UnansweredSound />
       {isJoin ? <JoinPanel placed={shot} before={plan.shots[shot.index - 1]} onAdd={onAdd} />

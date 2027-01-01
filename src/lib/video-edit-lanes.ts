@@ -29,6 +29,15 @@ export function rulerMarks(length: number, pixelsPerSecond: number, apart = 72):
   return marks;
 }
 
+/** The least the "+" between two shots can be pressed on, where the two have that much to give. */
+const SEAM_REACH = 8;
+
+/** How wide the "+" in this much room between two shots can be pressed. Where the room is small it reaches into both, by a fourth of the narrower one at most: each has one at either side, and keeps half of itself. */
+export const seamReach = (seam: number, narrower: number): number => Math.max(seam, Math.min(SEAM_REACH, seam + narrower / 2));
+
+/** How far into a thing each of the two ends reaches that it is trimmed by: a fourth of it at most, so half is left to take hold of the thing itself. */
+export const endReach = (width: number, most: number): number => Math.min(most, Math.floor(width / 4));
+
 /** How wide a letter of a shot's label is, about, and one of its digits; and what stands around the words, with the shot's own edges. */
 const LETTER = 5.4;
 const DIGIT = 7;

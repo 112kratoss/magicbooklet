@@ -7,7 +7,7 @@ import ffmpegPath from 'ffmpeg-static';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 
 import { createVideoEditDoc } from '../../src/lib/video-edit-doc';
-import { addShots, trimShot } from '../../src/lib/video-edit-ops';
+import { addShots, addText, trimShot, VIDEO_EDIT_CAPTION } from '../../src/lib/video-edit-ops';
 import { VIDEO_EDIT_WORDS } from '../../src/lib/video-edit-words';
 
 import { EDITOR_COLD_PAGE, editorCreationId, signInToEditor, standInForEditor, type EditorStandIn } from './support/video-edit-stand-in';
@@ -57,6 +57,31 @@ async function openWith(page: Page, ...ids: string[]) {
   await expect(page).toHaveURL(/\/create-edit\?id=/);
   await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(ids.length, EDITOR_COLD_PAGE);
 }
+
+/** An edit of one clip used again and again, each time for as long as is said, open and loaded. `said`: words that stand on each of them for so many seconds. */
+async function openFilm(page: Page, lengths: number[], said = 0) {
+  let film = createVideoEditDoc('Long');
+  for (const long of lengths) {
+    // One at a time: all of them whole would be longer than a film may be.
+    const added = addShots(film, [{ media: 'clip', source: { kind: 'creation', id: FIRST }, seconds: 8 }]);
+    const cut = added.ok ? trimShot(added.doc, added.doc.shots.at(-1)!.id, { out: long }) : added;
+    if (!cut.ok) throw new Error(cut.why);
+    film = cut.doc;
+  }
+  let from = 0;
+  for (const long of said ? lengths : []) {
+    const worded = addText(film, from, 'Now', { ...VIDEO_EDIT_CAPTION, seconds: said });
+    if (!worded.ok) throw new Error(worded.why);
+    film = worded.doc;
+    from += long;
+  }
+  const at = '2026-12-31T00:00:00.000Z';
+  server.edits.push({ id: editorCreationId(900), versions: [], docVersion: 1, doc: film as unknown as EditorStandIn['edits'][number]['doc'], createdAt: at, updatedAt: at });
+  await page.goto(`/create-edit?id=${editorCreationId(900)}`);
+  await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(lengths.length, EDITOR_COLD_PAGE);
+}
+/** As many shots as a film somebody made here had, most of them short. */
+const LONG_FILM = [7.5, 1.2, 0.9, 2.4, 1.6, 3.1, 0.7, 1.1, 2.2, 4.5, 1.3, 0.8, 2.7, 1.9, 1, 3.6, 0.6, 1.4, 2.1, 5.2, 1.7, 2.8];
 
 /** What stands on the film at a place, as one number a colour. */
 const seen = (page: Page, across: number, down: number) => page.locator('[data-edit-film]').evaluate((canvas: HTMLCanvasElement, [x, y]) => (
@@ -1008,6 +1033,18 @@ test('keeps what is wanted now and then under More, whose keys are its own', asy
   await expect(shots(page)).toHaveCount(2);
   await expect(shots(page).first()).toHaveAttribute('aria-pressed', 'true');
 
+  // Seen from near, the row goes after the film as it plays. That takes nothing from under the menu.
+  for (let press = 0; press < 14; press += 1) await page.keyboard.press('+');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  const gone = () => page.locator('[data-edit-scroller]').evaluate((element) => element.scrollLeft);
+  const from = await gone();
+  await expect.poll(gone, { timeout: 20_000 }).toBeGreaterThan(from);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+
   const [picture] = await Promise.all([page.waitForEvent('download'), more(page, 'Save this picture')]);
   expect(picture.suggestedFilename()).toMatch(/^Untitled edit \d+\.png$/u);
   await more(page, 'See all pictures');
@@ -1018,16 +1055,8 @@ test('keeps what is wanted now and then under More, whose keys are its own', asy
 });
 
 test('shows a film of many shots whole, with no word on it cut off', async ({ page }) => {
-  // As many shots as a film somebody made here had, most of them short. Until 2026-12-31 half of that one was in sight, and 21 of its 22 labels were cut.
-  const lengths = [7.5, 1.2, 0.9, 2.4, 1.6, 3.1, 0.7, 1.1, 2.2, 4.5, 1.3, 0.8, 2.7, 1.9, 1, 3.6, 0.6, 1.4, 2.1, 5.2, 1.7, 2.8];
-  let film = addShots(createVideoEditDoc('Long'), lengths.map(() => ({ media: 'clip', source: { kind: 'creation', id: FIRST }, seconds: 8 })));
-  for (const [index, long] of lengths.entries()) if (film.ok) film = trimShot(film.doc, film.doc.shots[index]!.id, { out: long });
-  if (!film.ok) throw new Error(film.why);
-  const at = '2026-12-31T00:00:00.000Z';
-  server.edits.push({ id: editorCreationId(900), versions: [], docVersion: 1, doc: film.doc as unknown as EditorStandIn['edits'][number]['doc'], createdAt: at, updatedAt: at });
-  await page.goto(`/create-edit?id=${editorCreationId(900)}`);
-  await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(lengths.length, EDITOR_COLD_PAGE);
-
+  // Until 2026-12-31 half of this one was in sight, and 21 of its 22 labels were cut.
+  await openFilm(page, LONG_FILM);
   const row = page.locator('[data-edit-scroller]');
   const past = () => row.evaluate((element) => element.scrollWidth - element.clientWidth);
   const cut = () => shots(page).evaluateAll((tiles) => tiles.flatMap((tile) => [...tile.querySelectorAll('span')]).filter((said) => said.textContent && said.scrollWidth > said.clientWidth + 1).length);
@@ -1045,6 +1074,67 @@ test('shows a film of many shots whole, with no word on it cut off', async ({ pa
   expect(await cut()).toBe(0);
   await page.getByRole('button', { name: 'Show all of it' }).click();
   await expect.poll(past).toBe(0);
+});
+
+test('leaves every shot of a very long film room to be pressed, and to be moved', async ({ page }) => {
+  await openFilm(page, Array.from({ length: 80 }, (_, index) => 0.5 + (index % 5) * 0.6), 0.3);
+  // What a press in the middle of each would land on, if not on itself.
+  const covered = (what: string) => page.locator(what).evaluateAll((all) => all.filter((one) => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    return !one.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }).length);
+  expect(await covered('[data-edit-shot]')).toBe(0);
+  expect(await covered('[data-edit-seam]')).toBe(0);
+  // Nor does one of the words on them lie over the next.
+  await expect(page.locator('[data-edit-bar-item]')).toHaveCount(80);
+  expect(await page.locator('[data-edit-bar-item]').evaluateAll((all) => {
+    const bars = all.map((one) => one.getBoundingClientRect());
+    return bars.filter((bar) => bars.some((other) => other !== bar && other.top === bar.top && other.left > bar.left && other.left < bar.right - 0.5)).length;
+  })).toBe(0);
+
+  // One of the shortest, chosen and then taken hold of: it is moved, and no shot is made shorter.
+  const ids = () => shots(page).evaluateAll((all) => all.map((one) => one.getAttribute('data-edit-shot')));
+  const long = () => stored().shots.map((shot) => Number(shot.out) - Number(shot.in));
+  const [before, total] = [await ids(), long().reduce((sum, one) => sum + one, 0)];
+  await shots(page).nth(30).click();
+  await expect(page.getByRole('heading', { name: 'Shot 31', exact: true })).toBeVisible();
+  const { x, y, width, height } = (await shots(page).nth(30).boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 60, y + height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await ids()).indexOf(before[30]!)).toBeGreaterThan(31);
+  await expect.poll(() => stored().shots[30]!.id).toBe(before[31]);
+  expect(long().reduce((sum, one) => sum + one, 0)).toBeCloseTo(total, 2);
+});
+
+test('holds the row still under the hand that trims a shot, seen whole and from nearer', async ({ page }) => {
+  await openFilm(page, LONG_FILM);
+  /** Pulls the end of a shot 30 pixels in, and answers where its beginning stood before, and stands once it is let go. */
+  const trim = async (index: number): Promise<[number, number]> => {
+    const shot = shots(page).nth(index);
+    await shot.click();
+    const before = (await shot.boundingBox())!;
+    const end = (await page.locator('[data-edit-trim="out"]').boundingBox())!;
+    const [x, y] = [end.x + end.width / 2, end.y + end.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 30, y, { steps: 5 });
+    // Its beginning stays where it is on the screen, and its end is where the hand is.
+    await expect.poll(async () => Math.abs((await shot.boundingBox())!.width - (before.width - 30))).toBeLessThanOrEqual(2);
+    expect(Math.abs((await shot.boundingBox())!.x - before.x)).toBeLessThanOrEqual(1);
+    await page.mouse.up();
+    await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    return [before.x, (await shot.boundingBox())!.x];
+  };
+  await trim(19);
+  // Seen whole, all of it is in the width again once it is let go.
+  expect(await page.locator('[data-edit-scroller]').evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press('+');
+  // By the far end of a row that is scrolled as far as it goes, and in the middle of it, where being let go moves nothing either.
+  await trim(19);
+  const [stood, stands] = await trim(9);
+  expect(Math.abs(stands - stood)).toBeLessThanOrEqual(1);
 });
 
 test('adds clips after the shot that is chosen, and says so', async ({ page }) => {

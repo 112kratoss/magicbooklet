@@ -11,7 +11,7 @@ import type { CatalogGenerationRequestPayload } from '@/lib/generation-model-ada
 import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
 import { useWebGenerationModelCatalog, webCatalogStartRequest } from '@/lib/generation-model-client';
 import { useCreatorQuote } from '@/lib/use-creator-quote';
-import type { VideoEditAspect, VideoEditShot } from '@/lib/video-edit-doc';
+import type { VideoEditAspect, VideoEditDoc, VideoEditShot } from '@/lib/video-edit-doc';
 import { FILM_MODEL_FIRST, filmModels, filmRun, nearestLength, takeNote, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
 import { sameFilmPlace, type FilmPlace, type FilmState } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
@@ -22,7 +22,7 @@ import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource } from '@/lib/use-video-edit';
 import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
 
-import { EditIconButton, EditSelect, EditSwitch, EditTrouble } from './EditFields';
+import { EditIconButton, EditSelect, EditSwitch, EditTrouble, stayInPanel } from './EditFields';
 import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.ai;
@@ -69,9 +69,11 @@ const draftKey = ({ kind, shotId, insteadOf }: FilmPlace): string => insteadOf ?
 
 /** Whether the form between two shots is open, by the second of the two: what is filmed there comes to stand before that one, in place of the first. */
 export const gapFormIsOpen = (open: FilmPlace | null, nextId: string | null): boolean => open?.kind === 'gap' && open.insteadOf === undefined && open.nextId === nextId;
-const isSameForm = (open: FilmPlace | null, place: FilmPlace): boolean => (
-  place.kind === 'gap' && place.insteadOf === undefined ? gapFormIsOpen(open, place.nextId) : sameFilmPlace(open, place)
-);
+/** Where a form that stays open goes on once its shot has come. Between two shots that is behind the new one, which stands right behind the first of them. */
+const placeBehind = (place: FilmPlace, { shots }: VideoEditDoc): FilmPlace => {
+  const at = place.kind === 'gap' && place.insteadOf === undefined ? shots.findIndex(({ id }) => id === place.shotId) : -1;
+  return at < 0 ? place : { ...place, shotId: shots[at + 1].id };
+};
 
 const DeskContext = createContext<FilmDesk | null>(null);
 export function useFilmDesk(): FilmDesk {
@@ -115,6 +117,7 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<FilmPlace | null>(null);
   const [drafts] = useState(() => new Map<string, Draft>());
   const [sent] = useState(() => new Map<string, Draft | undefined>());
+  const { studio } = useEditRoom();
   const { aspect } = useEditDoc();
   const models = useMemo(() => catalog.catalog?.models ?? [], [catalog.catalog]);
   const revision = catalog.catalog?.revision ?? null;
@@ -135,13 +138,17 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     sending: (place) => void sent.set(draftKey(place), drafts.get(draftKey(place))),
     done(place, isHandIn = false) {
       const key = draftKey(place);
-      if (isHandIn || drafts.get(key) !== sent.get(key)) {
-        pushToast({ tone: 'success', message: words.goesOn });
-        return false;
-      }
+      const draft = drafts.get(key);
       drafts.delete(key);
-      setOpen((now) => (isSameForm(now, place) ? null : now));
-      return true;
+      if (!isHandIn && draft === sent.get(key)) {
+        setOpen((now) => (sameFilmPlace(now, place) ? null : now));
+        return true;
+      }
+      pushToast({ tone: 'success', message: words.goesOn });
+      const { shotId } = placeBehind(place, studio.getState().doc);
+      if (draft) drafts.set(draftKey({ ...place, shotId }), draft);
+      setOpen((now) => (now && sameFilmPlace(now, place) ? { ...now, shotId } : now));
+      return false;
     },
     draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
     keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
@@ -273,11 +280,13 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const [showSettings, setShowSettings] = useState(false);
   const [asked, setAsked] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
+  // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
+  const here = trouble && (trouble.why === 'unsure' || sameFilmPlace(trouble.place, place)) ? trouble : null;
   const change = (patch: Partial<Draft>) => {
     const now = { ...draft, ...patch };
     setDraft(now);
     desk.keepDraft(place, now);
-    if (trouble) filming.forget();
+    if (here) filming.forget();
   };
   useEffect(() => {
     field.current?.focus({ preventScroll: true });
@@ -307,8 +316,6 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const price = useFilmPrice(priced, desk.retry);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
-  // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
-  const here = trouble && (trouble.why === 'unsure' || sameFilmPlace(trouble.place, place)) ? trouble : null;
   const busy = starting !== null;
   const mine = sameFilmPlace(starting, place);
   const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
@@ -347,9 +354,10 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
           label={words.cancel}
           small
           onClick={() => {
-            // What went wrong was read here, and is not said again where the form was opened.
-            filming.forget();
+            // What went wrong was read here, and is not said again where the form was opened. Of another shot it is still to be read.
+            if (here) filming.forget();
             desk.setOpen(null);
+            stayInPanel();
           }}
         />
       </div>

@@ -518,6 +518,7 @@ export const VIDEO_EDIT_WORDS = {
     againAbout: 'Opens what you asked for, to send once more',
     notReady: 'The shot beside it is not ready, so there is no picture to start from yet.',
     notHere: 'This shot is not here, so there is no picture to start from.',
+    notFilmedYet: 'There is no picture to start from until this shot is filmed.',
     gapRow: 'Films what is missing',
     gapTitle: 'Film the part between',
     gapAbout: 'It starts on the last picture of one shot and ends on the first picture of the next.',

@@ -13,13 +13,28 @@ export const signed = (value: number) => (value > 0 ? `+${Math.round(value)}` : 
 export const times = (value: number) => `${Math.round(value * 100) / 100}×`;
 export const optionsOf = <T extends string>(values: readonly T[], names: Record<T, string>) => values.map((value) => ({ value, label: names[value] }));
 
+/** For a button of the panel that takes itself away as it is pressed: whoever pressed it with a key is still in the panel, and does not begin again at the top of the page. */
+export const stayInPanel = (): void => void requestAnimationFrame(() => {
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-edit-side]')?.focus({ preventScroll: true });
+});
+
 /** What the panel is about. `onClose`: chooses nothing, so the panel is about the whole film again. */
 export function PanelTitle({ title, about, onClose }: { title: string; about?: string; onClose?: () => void }) {
   return (
     <div style={EDIT_BETWEEN_STYLE}>
       <Text as="h2" variant="cardTitle" className="min-w-0 flex-1">{title}</Text>
       {about ? <Text as="span" variant="bodySm">{about}</Text> : null}
-      {onClose ? <EditIconButton icon={X} label={VIDEO_EDIT_WORDS.panel.close} small onClick={onClose} /> : null}
+      {onClose ? (
+        <EditIconButton
+          icon={X}
+          label={VIDEO_EDIT_WORDS.panel.close}
+          small
+          onClick={() => {
+            onClose();
+            stayInPanel();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

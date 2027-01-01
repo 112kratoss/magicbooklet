@@ -16,7 +16,7 @@ import {
   chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
 } from '@/lib/video-edit-ops';
 import { takeOutShot } from '@/lib/video-edit-row-place';
-import { asSeen } from '@/lib/video-edit-sources';
+import { asSeen, type EditSourceState } from '@/lib/video-edit-sources';
 import { stillTrims } from '@/lib/video-edit-still';
 import { framePlaceAt, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
@@ -154,7 +154,7 @@ export function ShotPanel({ placed, tab, onTab, onReplace }: { placed: PlacedSho
         {here === 'edit' ? <EditTab shot={shot} onReplace={onReplace} />
           : here === 'sound' ? <OwnSoundFields placed={placed} />
             : here === 'look' ? <LookTab placed={placed} before={earlier} />
-              : <FilmTab shot={shot} isThere={source.state === 'ready' || source.state === 'loading'} />}
+              : <FilmTab shot={shot} state={source.state} />}
       </div>
     </div>
   );
@@ -211,19 +211,19 @@ function LookTab({ placed, before }: { placed: PlacedShot; before: PlacedShot | 
 }
 
 /** What can be filmed from it, and the takes there are. */
-function FilmTab({ shot, isThere }: { shot: VideoEditShot; isThere: boolean }) {
+function FilmTab({ shot, state }: { shot: VideoEditShot; state: EditSourceState['state'] }) {
   const desk = useFilmDesk();
   const isClip = shot.media === 'clip';
   return (
     <>
-      {isThere ? (
+      {state === 'ready' || state === 'loading' ? (
         <div style={EDIT_TIGHT_STACK_STYLE}>
           <Text as="h3" variant="label">{words.shot.film}</Text>
           {isClip && shot.source.kind === 'creation' ? <TakeRow shot={shot} onOpen={() => desk.setOpen(filmPlace('take', shot.id))} /> : null}
           <FilmRow label={isClip ? words.ai.continueIt : words.ai.bring} about={isClip ? words.ai.continueAbout : words.ai.bringAbout} cost={desk.nextCost} onOpen={() => desk.setOpen(filmPlace('next', shot.id))} />
           {isClip && shot.source.kind === 'file' ? <Text variant="bodySm">{words.ai.newTakeNone}</Text> : null}
         </div>
-      ) : <Text variant="bodySm">{words.ai.notHere}</Text>}
+      ) : <Text variant="bodySm">{state === 'filming' ? words.ai.notFilmedYet : words.ai.notHere}</Text>}
       {isClip && shot.takes.length > 1 ? (
         <div style={EDIT_TIGHT_STACK_STYLE}>
           <Text as="h3" variant="label">{words.shot.takes}</Text>
