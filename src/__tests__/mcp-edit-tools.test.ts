@@ -11,7 +11,7 @@ import {
 import { EDIT_AGENT_OP_NAMES } from '@/lib/video-edit-agent-ops';
 import { VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { addCaptions } from '@/lib/video-edit-moments';
-import { addShots } from '@/lib/video-edit-ops';
+import { addShots, addSound } from '@/lib/video-edit-ops';
 
 import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
 import { clip, creationId, editOf, made } from './video-edit-test-support';
@@ -152,7 +152,30 @@ describe('reading', () => {
     expect(run.enforce).toHaveBeenCalledWith(expect.anything(), { ...OWNER_GENERATIONS_READ_RATE_LIMIT, key: USER });
     // Neither a library that cannot be read nor its limit keeps an edit from its creator.
     for (const given of [{ libraryFails: true }, { limited: OWNER_GENERATIONS_READ_RATE_LIMIT.scope }]) {
-      expect((await harness(given).call('get_edit', { edit_id: EDIT })).data).toMatchObject({ shots: [{ out: 5 }, { out: 6 }] });
+      const stored = await harness(given).call('get_edit', { edit_id: EDIT });
+      expect(stored.data).toMatchObject({ shots: [{ out: 5 }, { out: 6 }], some_unchecked: true });
+      expect(stored.text).toMatch(/could be checked against its file/u);
+    }
+    expect(data).not.toHaveProperty('some_unchecked');
+    // A file that cannot be read leaves a guess, and that is said as well.
+    expect((await harness({ lengths: { 1: 5.04, 2: null } }).call('get_edit', { edit_id: EDIT })).data).toMatchObject({ length_seconds: 11.04, some_unchecked: true });
+  });
+
+  it('measures every guess there is, sounds first, and not only the first dozen', async () => {
+    const sound = { role: 'voice' as const, source: { kind: 'creation' as const, id: creationId(50) }, name: 'A voice', seconds: 4.8 };
+    const clips = Array.from({ length: 70 }, (_, index) => clip(index + 100, 8));
+    const lengths = { ...Object.fromEntries(clips.map((_, index) => [index + 100, 8])), 50: 6.8 };
+    const rows = [...clips.map((_, index) => videoRow(index + 100)), videoRow(50, { category: 'audio' })];
+    for (const [count, unchecked] of [[12, undefined], [70, true]] as const) {
+      const doc = made(addSound(made(addShots(createVideoEditDoc(), clips.slice(0, count))), 1, sound));
+      const run = harness({ doc, rows, lengths });
+      const { data } = await run.call('get_edit', { edit_id: EDIT });
+      expect(data.sounds).toMatchObject([{ sound_seconds: 6.8 }]);
+      expect(data.some_unchecked, String(count)).toBe(unchecked);
+      expect(run.measure).toHaveBeenCalledTimes(Math.min(60, count + 1));
+      const changed = await run.call('change_edit', change({ ops: [{ op: 'set_shot', shot_id: doc.shots[0].id, light: 5 }] }));
+      expect(changed.data.sounds).toMatchObject([{ sound_seconds: 6.8 }]);
+      expect(changed.data.some_unchecked, String(count)).toBe(unchecked);
     }
   });
 
@@ -252,6 +275,13 @@ describe('making an edit', () => {
     expect(scopes.filter((scope) => scope === OWNER_GENERATIONS_READ_RATE_LIMIT.scope)).toHaveLength(1);
     expect((await harness({ rows, lengths, limited: OWNER_GENERATIONS_READ_RATE_LIMIT.scope }).call('create_edit', many)).data.error).toMatchObject({ code: 'RATE_LIMITED' });
     expect((await harness({ libraryFails: true }).call('create_edit', many)).data.error).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/Nothing was written/u) });
+  });
+
+  it('reads nothing for a batch that names more creations than an edit can hold', async () => {
+    const run = harness();
+    const { data } = await run.call('create_edit', { ops: Array.from({ length: 20 }, (_, at) => ({ op: 'add_clips', clips: Array.from({ length: 50 }, (__, n) => ({ generation_id: creationId(1000 + at * 50 + n) })) })) });
+    expect(data.error).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(run.library).not.toHaveBeenCalled();
   });
 
   it('measures no more files at once than it should, for however many calls', async () => {

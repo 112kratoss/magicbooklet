@@ -5,7 +5,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { didAgentLeaveEditAt } from '@/lib/agent-tool-calls';
 import { logBackendError } from '@/lib/backend-logger';
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
-import { createVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { createFairTurns } from '@/lib/fair-turns';
+import { createVideoEditDoc, VIDEO_EDIT_LIMITS, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { applyEditAgentOps, creationsOfEditOps, readEditAgentOps, type EditAgentMedia, type EditAgentOp, type EditAgentOpError } from '@/lib/video-edit-agent-ops';
 import type { EditCreationState } from '@/lib/video-edit-agent-view';
 import { readEditCreation, type EditCreation } from '@/lib/video-edit-library';
@@ -37,6 +38,8 @@ export type EditOpsResult =
       replayed: boolean;
       /** Whether the edit as it was can be gone back to in the editor. Null: there was nothing to put by. */
       kept: boolean | null;
+      /** Some of its lengths may be guesses still: their files could not be read, or are too many for one call. */
+      unchecked: boolean;
     }
   | { ok: false; kind: 'operations'; errors: EditAgentOpError[] }
   /** A creation the batch names that an edit cannot take, and why. Nothing was written. */
@@ -44,7 +47,7 @@ export type EditOpsResult =
   /** The creator's library could not be read. Nothing was written. */
   | { ok: false; kind: 'library' }
   /** The edit has moved on from the version named. Nothing was written; here is what it holds. */
-  | { ok: false; kind: 'conflict'; edit: StoredVideoEdit }
+  | { ok: false; kind: 'conflict'; edit: StoredVideoEdit; unchecked: boolean }
   | { ok: false; kind: 'service'; failure: Failure };
 
 export interface EditMediaFacts {
@@ -67,25 +70,13 @@ const IDS_A_READ = 50;
 const MEASURED_AT_ONCE = 6;
 /** Files measured for one call: each is a request to Storage, and the whole must answer within a minute. */
 export const EDIT_AGENT_MEASURES_PER_CALL = 60;
-/** Of an edit's own creations, how many that may stand at a guess are measured beside what a call brings in. */
-const SETTLED_PER_CALL = 12;
+/** All that an edit can hold, so nobody needs to name more creations than that in one call. */
+const NAMED_PER_CALL = VIDEO_EDIT_LIMITS.shots + VIDEO_EDIT_LIMITS.layers + VIDEO_EDIT_LIMITS.sounds;
 
 const refusedBy = (failure: Failure): EditOpsResult => ({ ok: false, kind: 'service', failure });
 
-/** Files measured at once by this server, whichever calls they are for: one request may carry twenty calls. */
-let measuring = 0;
-const waiting: Array<() => void> = [];
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  if (measuring >= MEASURED_AT_ONCE) await new Promise<void>((go) => waiting.push(go));
-  else measuring += 1;
-  try {
-    return await work();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else measuring -= 1;
-  }
-}
+/** Files measured at once by this server, whichever calls they are for: one request may carry twenty calls. Each account has its turn. */
+const inTurn = createFairTurns(MEASURED_AT_ONCE);
 
 type Row = { creation: EditCreation; row: Record<string, unknown> };
 class LibraryUnread extends Error {}
@@ -108,10 +99,10 @@ async function readRows(ids: readonly string[], { readCreations }: EditMediaRead
 }
 
 const NO_FACTS: EditMediaFacts = { seconds: null, width: null, height: null };
-async function readAllFacts(ids: readonly string[], rows: ReadonlyMap<string, Row>, { countFiles, readFacts }: EditMediaReads): Promise<Map<string, EditMediaFacts>> {
+async function readAllFacts(userId: string, ids: readonly string[], rows: ReadonlyMap<string, Row>, { countFiles, readFacts }: EditMediaReads): Promise<Map<string, EditMediaFacts>> {
   if (ids.length === 0) return new Map();
   await countFiles(ids.length);
-  return new Map(await Promise.all(ids.map(async (id): Promise<[string, EditMediaFacts]> => [id, await inTurn(() => readFacts(rows.get(id)!.creation.url!)).catch((error: unknown) => {
+  return new Map(await Promise.all(ids.map(async (id): Promise<[string, EditMediaFacts]> => [id, await inTurn(userId, () => readFacts(rows.get(id)!.creation.url!)).catch((error: unknown) => {
     logBackendError('failed_to_measure_clip_for_edit', { error, generationId: id });
     return NO_FACTS;
   })])));
@@ -125,30 +116,38 @@ async function readAllFacts(ids: readonly string[], rows: ReadonlyMap<string, Ro
 const mayBeAGuess = (long: number): boolean => Math.abs(long * 10 - Math.round(long * 10)) < 1e-6;
 const isPlayed = (item: { long: number; media?: string }): boolean => item.media !== 'picture' && item.long > 0;
 
-/** The creations of an edit whose length may be a guess, those a batch speaks of first. */
+/** The creations of an edit whose length may be a guess: those a batch speaks of first, then sounds, which are guessed most. As many as one call may measure. */
 function guessedIn(doc: VideoEditDoc, ops: readonly EditAgentOp[] = []): string[] {
   const named = new Set(ops.flatMap((op) => ('shot_id' in op ? [op.shot_id] : 'sound_id' in op ? [op.sound_id] : [])));
-  const items = [...doc.shots, ...doc.layers, ...doc.sounds].filter((item) => item.source.kind === 'creation' && isPlayed(item) && mayBeAGuess(item.long));
-  return [...new Set([...items.filter((item) => named.has(item.id)), ...items].map(({ source }) => source.id.toLowerCase()))].slice(0, SETTLED_PER_CALL);
+  const items = [...doc.sounds, ...doc.layers, ...doc.shots].filter((item) => item.source.kind === 'creation' && isPlayed(item) && mayBeAGuess(item.long));
+  return [...new Set([...items.filter((item) => named.has(item.id)), ...items].map(({ source }) => source.id.toLowerCase()))];
 }
+
+/** Whether one that can be played stands at a guess still. */
+const staysGuessed = (guessed: readonly string[], rows: ReadonlyMap<string, Row>, facts: ReadonlyMap<string, EditMediaFacts>): boolean => guessed.some((id, at) => {
+  if (facts.get(id)?.seconds) return false;
+  const found = rows.get(id);
+  return found ? found.creation.state === 'ready' : at >= EDIT_AGENT_MEASURES_PER_CALL;
+});
 
 /** An edit with what its files say of themselves, as the editor corrects it when it has them. */
 const withRealLengths = (doc: VideoEditDoc, facts: ReadonlyMap<string, EditMediaFacts>): VideoEditDoc => (
   settleSources(doc, (key) => facts.get(key.replace(/\/back$/u, '').toLowerCase())?.seconds ?? null)
 );
 
-type MediaFound = { ok: true; doc: VideoEditDoc; media: Map<string, EditAgentMedia> } | Extract<EditOpsResult, { kind: 'creation' | 'library' }>;
+type MediaFound = { ok: true; doc: VideoEditDoc; media: Map<string, EditAgentMedia>; unchecked: boolean } | Extract<EditOpsResult, { kind: 'creation' | 'library' }>;
 
 /** What the creations a batch names are, and how long each really is: a model asked for five seconds gives 5.04. */
-async function findMedia(doc: VideoEditDoc, ops: readonly EditAgentOp[], reads: EditMediaReads): Promise<MediaFound> {
+async function findMedia(userId: string, doc: VideoEditDoc, ops: readonly EditAgentOp[], reads: EditMediaReads): Promise<MediaFound> {
   const no = (generationId: string, why: Extract<EditOpsResult, { kind: 'creation' }>['why']): MediaFound => ({ ok: false, kind: 'creation', generationId, why });
   const wanted = creationsOfEditOps(ops);
+  if (wanted.length > NAMED_PER_CALL) return no(wanted[NAMED_PER_CALL], 'many');
   const guessed = guessedIn(doc, ops);
   const known = new Map([...doc.shots, ...doc.layers, ...doc.sounds].filter((item) => item.source.kind === 'creation' && isPlayed(item)).map(({ source, long }) => [source.id.toLowerCase(), long]));
   let rows: Map<string, Row>;
   let facts: Map<string, EditMediaFacts>;
   try {
-    rows = await readRows([...new Set([...wanted, ...guessed])], reads);
+    rows = await readRows([...new Set([...wanted, ...guessed.slice(0, EDIT_AGENT_MEASURES_PER_CALL)])], reads);
     for (const id of wanted) {
       const found = rows.get(id);
       if (!found) return no(id, 'missing');
@@ -162,10 +161,10 @@ async function findMedia(doc: VideoEditDoc, ops: readonly EditAgentOp[], reads: 
       || (doc.shots.length === 0 && id === wanted[0] && rows.get(id)!.creation.kind !== 'sound' && !isSized(id))
     ));
     if (brought.length > EDIT_AGENT_MEASURES_PER_CALL) return no(brought[EDIT_AGENT_MEASURES_PER_CALL], 'many');
-    facts = await readAllFacts([...new Set([...brought, ...guessed.filter((id) => rows.get(id)?.creation.state === 'ready')])], rows, reads);
+    facts = await readAllFacts(userId, [...new Set([...brought, ...guessed.filter((id) => rows.get(id)?.creation.state === 'ready')])].slice(0, EDIT_AGENT_MEASURES_PER_CALL), rows, reads);
   } catch (error) {
     // A change that brings nothing in goes on with the lengths as they are stored.
-    if (wanted.length === 0) return { ok: true, doc, media: new Map() };
+    if (wanted.length === 0) return { ok: true, doc, media: new Map(), unchecked: guessed.length > 0 };
     if (error instanceof LibraryUnread) return { ok: false, kind: 'library' };
     throw error;
   }
@@ -178,7 +177,7 @@ async function findMedia(doc: VideoEditDoc, ops: readonly EditAgentOp[], reads: 
     const size = sizeIn(row) ?? sizeIn({ media: facts.get(id) });
     media.set(id, { kind: creation.kind, name: creation.name, seconds, ...size });
   }
-  return { ok: true, doc: withRealLengths(doc, facts), media };
+  return { ok: true, doc: withRealLengths(doc, facts), media, unchecked: staysGuessed(guessed, rows, facts) };
 }
 
 function sizeIn(row: Record<string, unknown>): { width: number; height: number } | null {
@@ -188,14 +187,14 @@ function sizeIn(row: Record<string, unknown>): { width: number; height: number }
 
 /**
  * An edit for somebody who reads it and has no page that plays it: with its clips' real lengths, and which
- * of them are not there to be played. Where the library cannot be read it is given as it is stored.
+ * of them are not there to be played. Where that cannot be checked it is given as it is stored, and said so.
  */
 export async function readEditForAgent({ supabase, userId, editId, reads }: {
   supabase: SupabaseClient;
   userId: string;
   editId: string;
   reads: EditMediaReads;
-}): Promise<{ ok: true; edit: StoredVideoEdit; states: Map<string, EditCreationState> } | Failure> {
+}): Promise<{ ok: true; edit: StoredVideoEdit; states: Map<string, EditCreationState>; unchecked: boolean } | Failure> {
   const stored = await readVideoEdit({ supabase, userId, editId });
   if (!stored.ok) return stored;
   const { edit } = stored.body;
@@ -207,11 +206,12 @@ export async function readEditForAgent({ supabase, userId, editId, reads }: {
       const state = rows.get(id)?.creation.state ?? 'gone';
       if (state !== 'ready') states.set(id, state);
     }
-    const facts = await readAllFacts(guessedIn(edit.doc).filter((id) => rows.get(id)?.creation.state === 'ready'), rows, reads);
-    return { ok: true, edit: { ...edit, doc: withRealLengths(edit.doc, facts) }, states };
+    const guessed = guessedIn(edit.doc);
+    const facts = await readAllFacts(userId, guessed.filter((id) => rows.get(id)?.creation.state === 'ready').slice(0, EDIT_AGENT_MEASURES_PER_CALL), rows, reads);
+    return { ok: true, edit: { ...edit, doc: withRealLengths(edit.doc, facts) }, states, unchecked: staysGuessed(guessed, rows, facts) };
   } catch (error) {
     if (!(error instanceof LibraryUnread) && !(error instanceof BackendRateLimitError)) throw error;
-    return { ok: true, edit, states };
+    return { ok: true, edit, states, unchecked: ids.length > 0 };
   }
 }
 
@@ -229,8 +229,8 @@ export async function createEditFromOps({ serviceClient, userId, createKey, titl
   if (!read.ok) return { ok: false, kind: 'operations', errors: read.errors };
   // Asked before any clip is looked up: a repeat is answered with its edit whatever has become of its clips since.
   const standing = read.ops.length > 0 ? await standingAnswerToCreate({ serviceClient, userId, createKey }) : null;
-  if (standing) return standing.ok ? { ok: true, edit: standing.edit, applied: [], refs: {}, replayed: true, kept: null } : refusedBy(standing);
-  const found = await findMedia(createVideoEditDoc(), read.ops, reads);
+  if (standing) return standing.ok ? { ok: true, edit: standing.edit, applied: [], refs: {}, replayed: true, kept: null, unchecked: guessedIn(standing.edit.doc).length > 0 } : refusedBy(standing);
+  const found = await findMedia(userId, createVideoEditDoc(), read.ops, reads);
   if (!found.ok) return found;
   const change = applyEditAgentOps(found.doc, read.ops, found.media);
   if (!change.ok) return { ok: false, kind: 'operations', errors: change.errors };
@@ -238,7 +238,7 @@ export async function createEditFromOps({ serviceClient, userId, createKey, titl
   if (!created.ok) return refusedBy(created);
   const replayed = created.body.replayed === true;
   // A repeat is answered with the edit as it is stored, which this batch may not describe.
-  return { ok: true, edit: created.body.edit, applied: replayed ? [] : change.applied, refs: replayed ? {} : change.refs, replayed, kept: null };
+  return { ok: true, edit: created.body.edit, applied: replayed ? [] : change.applied, refs: replayed ? {} : change.refs, replayed, kept: null, unchecked: replayed ? guessedIn(created.body.edit.doc).length > 0 : found.unchecked };
 }
 
 /** Applies a batch to an edit at the version its caller saw, and saves the result. */
@@ -257,14 +257,14 @@ export async function changeEditWithOps({ supabase, serviceClient, userId, editI
   const stored = await readVideoEdit({ supabase, userId, editId });
   if (!stored.ok) return refusedBy(stored);
   const { edit } = stored.body;
-  if (edit.docVersion !== docVersion) return { ok: false, kind: 'conflict', edit };
+  if (edit.docVersion !== docVersion) return { ok: false, kind: 'conflict', edit, unchecked: guessedIn(edit.doc).length > 0 };
 
-  const found = await findMedia(edit.doc, read.ops, reads);
+  const found = await findMedia(userId, edit.doc, read.ops, reads);
   if (!found.ok) return found;
   const change = applyEditAgentOps(found.doc, read.ops, found.media);
   if (!change.ok) return { ok: false, kind: 'operations', errors: change.errors };
   if (change.doc === found.doc && (title === undefined || title.trim() === edit.title)) {
-    return { ok: true, edit: { ...edit, doc: found.doc }, applied: change.applied, refs: change.refs, replayed: false, kept: null };
+    return { ok: true, edit: { ...edit, doc: found.doc }, applied: change.applied, refs: change.refs, replayed: false, kept: null, unchecked: found.unchecked };
   }
 
   // Before anything is put by: an answer that says nothing was written has to be so.
@@ -287,7 +287,7 @@ export async function changeEditWithOps({ supabase, serviceClient, userId, editI
     if (saved.body.code !== 'EDIT_VERSION_CONFLICT') return refusedBy(saved);
     // Somebody saved between the read above and this save: answer with what they left.
     const now = await readVideoEdit({ supabase, userId, editId });
-    return now.ok ? { ok: false, kind: 'conflict', edit: now.body.edit } : refusedBy(now);
+    return now.ok ? { ok: false, kind: 'conflict', edit: now.body.edit, unchecked: guessedIn(now.body.edit.doc).length > 0 } : refusedBy(now);
   }
-  return { ok: true, edit: { ...saved.body.edit, doc: { ...change.doc, name: saved.body.edit.title } }, applied: change.applied, refs: change.refs, replayed: false, kept };
+  return { ok: true, edit: { ...saved.body.edit, doc: { ...change.doc, name: saved.body.edit.title } }, applied: change.applied, refs: change.refs, replayed: false, kept, unchecked: found.unchecked };
 }
