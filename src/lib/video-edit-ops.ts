@@ -838,8 +838,8 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       ...layer,
       volume: within(patch.volume, 0, L.volumeMax, layer.volume),
       muted: patch.muted ?? layer.muted,
-      x: within(patch.x, -0.5, 1.5, layer.x),
-      y: within(patch.y, -0.5, 1.5, layer.y),
+      x: within(patch.x, 0.5 - L.layerOff, 0.5 + L.layerOff, layer.x),
+      y: within(patch.y, 0.5 - L.layerOff, 0.5 + L.layerOff, layer.y),
       width: within(patch.width, L.layerWidthMin, L.layerWidthMax, layer.width),
       turn: within(patch.turn, -180, 180, layer.turn),
       opacity: within(patch.opacity, 0, 1, layer.opacity),
@@ -855,7 +855,9 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
 /** Shows another part of a clip on top. It comes when it came, and goes when that part has been seen. */
 export function trimLayer(doc: VideoEditDoc, id: string, edge: { in?: number; out?: number }): VideoEditChange {
   const layer = doc.layers.find((candidate) => candidate.id === id);
-  return layer ? yes({ ...doc, layers: swap(doc.layers, { ...layer, ...partWithin(layer, edge, L.shortestS) }) }, id) : no('gone');
+  if (!layer) return no('gone');
+  const next = { ...layer, ...partWithin(layer, edge, L.shortestS) };
+  return next.in === layer.in && next.out === layer.out ? yes(doc, id) : yes({ ...doc, layers: swap(doc.layers, next) }, id);
 }
 
 /** Moves words, or something on top, to a moment of the film: it then hangs from the shot that is there. */

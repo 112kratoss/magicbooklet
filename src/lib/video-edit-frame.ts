@@ -75,12 +75,16 @@ export function placeLayer(layer: Pick<VideoEditLayer, 'x' | 'y' | 'width' | 'tu
 /** Where a thing on top stands to cover a film of this shape (its width over its height): what is left of it in the middle, and as large as it must be. */
 export function fillFrame(natural: Size, crop: VideoEditCrop | undefined, shape: number): Pick<VideoEditLayer, 'x' | 'y' | 'width' | 'turn'> {
   const seen = cropped(crop, natural);
-  // Its middle is kept to a thousandth of the film, so one that is not the film's own is made larger by what that may leave out.
-  const scale = Math.max(shape / seen.width, 1 / seen.height) * (crop ? 1.0015 : 1);
+  const scales = [shape / seen.width, 1 / seen.height];
+  // Kept to a thousandth of the film, and a small film is not quite of its own shape: a clip that is drawn larger or smaller anyway is given
+  // what either may leave out. One of the film's own shape is drawn picture for picture, and stays so.
+  const own = !crop && Math.abs(scales[0] / scales[1] - 1) < 0.001;
+  const width = Math.ceil(((natural.width * Math.max(...scales) * (own ? 1 : 1.002)) / shape) * 1000 - 1e-6) / 1000;
+  const scale = (width * shape) / natural.width;
   return {
     x: 0.5 + ((natural.width / 2 - seen.x - seen.width / 2) * scale) / shape,
     y: 0.5 + (natural.height / 2 - seen.y - seen.height / 2) * scale,
-    width: Math.ceil(((natural.width * scale) / shape) * 1000 - 1e-6) / 1000,
+    width,
     turn: 0,
   };
 }

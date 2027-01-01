@@ -827,6 +827,25 @@ test('covers a part of a shot with a part of another clip, the sound of the shot
   expect(covered[1]).not.toEqual(plain[1]);
   await info.attach('covered', { body: await page.screenshot(), contentType: 'image/png' });
 
+  // However large it is, the buttons under the film are pressed and not the box around it, whose corner stays at the film's.
+  const play = page.locator('[data-edit-stage]').getByRole('button', { name: 'Play', exact: true });
+  const held = page.locator('[data-edit-held]');
+  const pressed = () => play.evaluate((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+  const film = (await page.locator('[data-edit-film]').boundingBox())!;
+  const size = panel.getByRole('slider', { name: 'Size' });
+  await size.fill('1.5');
+  const past = (await held.boundingBox())!;
+  expect([past.x - film.x, past.y - film.y, past.width - film.width, past.height - film.height].every((by) => Math.abs(by) < 1.5)).toBe(true);
+  expect(await pressed()).toBe(true);
+  await panel.getByRole('slider', { name: 'Turn' }).fill('90');
+  expect((await held.boundingBox())!.height).toBeGreaterThan(film.height * 1.4);
+  expect(await pressed()).toBe(true);
+  await panel.getByRole('button', { name: 'Fill the frame' }).click();
+  await expect.poll(() => stored().layers.map(({ width, turn }) => [width, turn])).toEqual([[1, 0]]);
+
   // It is the clip's seventh second that is seen, and not its first.
   await type('Start', '0');
   await expect.poll(async () => (await corners()).join()).not.toBe(covered.join());

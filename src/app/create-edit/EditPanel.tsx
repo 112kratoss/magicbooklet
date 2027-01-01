@@ -16,6 +16,7 @@ import {
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
 import type { RowPlace } from '@/lib/video-edit-row-place';
+import { asSeen } from '@/lib/video-edit-sources';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
@@ -169,9 +170,10 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
   const { item, start } = placed;
   const time = useTimeIn(placed, item.places !== undefined);
   const stands = layerPlaceAt(placed, time);
-  const source = useEditSource(item.source);
+  // A clip this browser cannot draw has no size to go by.
+  const source = asSeen(useEditSource(item.source));
   const { aspect } = useEditDoc();
-  // Known once its file is here: how large it is to cover the film.
+  // Known once its file is here: how large it is to cover the film, and where the middle of it is then.
   const filling = source.state === 'ready' ? fillFrame(source, item.crop, VIDEO_EDIT_ASPECTS[aspect]) : null;
   const set = (patch: LayerPatch, gesture?: string) => void studio.change((doc) => setLayer(doc, item.id, patch), gesture ? { gesture: `${gesture}-${item.id}` } : {});
   const place = (patch: LayerPatch, gesture: string) => void studio.change((doc) => placeAt(doc, item.id, player.getState().time, { layer: patch }), { gesture: `${gesture}-${item.id}` });
@@ -191,8 +193,8 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
       ) : null}
       <Button variant="secondary" icon={Maximize} iconPosition="start" disabled={!filling} onClick={() => { if (filling) place({ ...filling, round: 0 }, 'fill'); done(); }}>{words.layer.fill}</Button>
       <EditSlider label={words.layer.width} value={stands.width} min={0.05} max={Math.max(1.5, filling?.width ?? 0)} step={0.01} show={percent} onChange={(width) => place({ width }, 'width')} onDone={done} />
-      <EditSlider label={words.layer.across} value={stands.x} min={0} max={1} step={0.005} show={percent} onChange={(x) => place({ x }, 'x')} onDone={done} />
-      <EditSlider label={words.layer.down} value={stands.y} min={0} max={1} step={0.005} show={percent} onChange={(y) => place({ y }, 'y')} onDone={done} />
+      <EditSlider label={words.layer.across} value={stands.x} min={Math.min(0, filling?.x ?? 0)} max={Math.max(1, filling?.x ?? 1)} step={0.005} show={percent} onChange={(x) => place({ x }, 'x')} onDone={done} />
+      <EditSlider label={words.layer.down} value={stands.y} min={Math.min(0, filling?.y ?? 0)} max={Math.max(1, filling?.y ?? 1)} step={0.005} show={percent} onChange={(y) => place({ y }, 'y')} onDone={done} />
       <EditSlider label={words.layer.turn} value={stands.turn} min={-180} max={180} step={1} show={(value) => `${Math.round(value)}°`} onChange={(turn) => place({ turn }, 'turn')} onDone={done} />
       <EditSlider label={words.layer.opacity} value={stands.opacity} min={0} max={1} step={0.01} show={percent} onChange={(opacity) => place({ opacity }, 'opacity')} onDone={done} />
       <Moves id={item.id} />

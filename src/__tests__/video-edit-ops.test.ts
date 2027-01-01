@@ -748,6 +748,9 @@ describe('words, things on top and sounds', () => {
     expect(made(trimLayer(doc, id, { in: -4 })).layers[0].in).toBe(0);
     expect(made(trimLayer(doc, id, { in: 90 })).layers[0]).toMatchObject({ in: expect.closeTo(4.97), out: 5 });
     expect(trimLayer(doc, 'gone', { in: 1 })).toEqual({ ok: false, why: 'gone' });
+    // What changes nothing is no step to take back.
+    const whole = made(trimLayer(doc, id, { in: 0, out: 6 }));
+    expect(made(trimLayer(whole, id, { out: 90 }))).toBe(whole);
   });
 
   it('begins at the moment it was told, also just before a cut', () => {
@@ -764,24 +767,32 @@ describe('words, things on top and sounds', () => {
     }
   });
 
-  it('covers a film of any shape with a clip of any shape, and is stored so', () => {
+  it('covers a film of any shape with what is left of a clip of any shape, and is stored so', () => {
     const sizes = [[1920, 1080], [1080, 1920], [1080, 1080], [2560, 1080], [854, 480]];
-    const crops = [undefined, { left: 0, top: 0.125, right: 0, bottom: 0.125 }, { left: 0.4, top: 0, right: 0, bottom: 0.2 }];
+    const crops = [
+      undefined, { left: 0, top: 0.125, right: 0, bottom: 0.125 }, { left: 0.4, top: 0, right: 0, bottom: 0.2 },
+      // The right-hand slice of a wide clip, a letterbox, and as much cut as may be.
+      { left: 0.68, top: 0, right: 0, bottom: 0 }, { left: 0, top: 0.25, right: 0, bottom: 0.25 }, { left: 0, top: 0, right: 0.95, bottom: 0 }, { left: 0.95, top: 0, right: 0, bottom: 0.95 },
+    ];
     for (const [name, shape] of Object.entries(VIDEO_EDIT_ASPECTS)) for (const [width, height] of sizes) for (const crop of crops) {
       let doc = made(addLayer(editOf(10), 2, clip(9, 6)));
       const { id } = doc.layers[0];
       if (crop) doc = made(setLayer(doc, id, { crop }));
-      doc = made(placeAt(doc, id, 3, { layer: { ...fillFrame({ width, height }, crop, shape), round: 0 } }));
+      const fill = { ...fillFrame({ width, height }, crop, shape), round: 0 };
       const stage = { width: shape * 720, height: 720 };
-      const seen = placeSeen(placeLayer(doc.layers[0], { width, height }, stage), { width, height }, doc.layers[0].crop);
-      const said = `${width}x${height} on ${name}, cut ${JSON.stringify(crop)}`;
-      expect(seen.x - seen.width / 2, said).toBeLessThan(0.01);
-      expect(seen.x + seen.width / 2, said).toBeGreaterThan(stage.width - 0.01);
-      expect(seen.y - seen.height / 2, said).toBeLessThan(0.01);
-      expect(seen.y + seen.height / 2, said).toBeGreaterThan(stage.height - 0.01);
-      // No larger than it must be: it ends at the film's edge one way.
-      expect(Math.min(seen.width / stage.width, seen.height / stage.height), said).toBeLessThan(1.003);
-      expect(validateVideoEditDoc(doc), said).toEqual([]);
+      // Both as one that stands still and as one that goes along places.
+      for (const filled of [made(placeAt(doc, id, 3, { layer: fill })), made(putPlace(made(putPlace(doc, id, 2, { x: 0.2 })), id, 3, fill))]) {
+        const layer = { ...filled.layers[0], ...layerPlaceAt(planVideoEdit(filled).layers[0], 3) };
+        const seen = placeSeen(placeLayer(layer, { width, height }, stage), { width, height }, layer.crop);
+        const said = `${width}x${height} on ${name}, cut ${JSON.stringify(crop)}`;
+        expect(seen.x - seen.width / 2, said).toBeLessThan(0.01);
+        expect(seen.x + seen.width / 2, said).toBeGreaterThan(stage.width - 0.01);
+        expect(seen.y - seen.height / 2, said).toBeLessThan(0.01);
+        expect(seen.y + seen.height / 2, said).toBeGreaterThan(stage.height - 0.01);
+        // No larger than it must be: it ends at the film's edge one way.
+        expect(Math.min(seen.width / stage.width, seen.height / stage.height), said).toBeLessThan(1.004);
+        expect(validateVideoEditDoc(filled), said).toEqual([]);
+      }
     }
   });
 
