@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { Camera, Columns2, LayoutGrid, Maximize, Minimize, Pause, Play, Plus, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { Maximize, Minimize, Pause, Play, Plus, Repeat, SkipBack, SkipForward } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
-import { pushToast } from '@/components/feedback-state';
 import { VIDEO_EDIT_ASPECTS, type VideoEditArea, type VideoEditLayer, type VideoEditText } from '@/lib/video-edit-doc';
-import { editFileNameOf } from '@/lib/video-edit-export-plan';
 import { placeLayer, placeSeen, placeShot } from '@/lib/video-edit-frame';
 import { placeAt } from '@/lib/video-edit-moments';
 import { setShot, setText } from '@/lib/video-edit-ops';
@@ -15,13 +13,12 @@ import { asSeen } from '@/lib/video-edit-sources';
 import type { EditSelection } from '@/lib/video-edit-studio';
 import { editClock, filmPicture, framePlaceAt, layerPlaceAt, moveTime, partOf, shotAt, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { fileOfRoom, useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
+import { useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
 import { followPointer } from './edit-drag';
-import { EditIconButton, useEditWork } from './EditFields';
+import { EditIconButton } from './EditFields';
 import EditReference, { type EditCompared } from './EditReference';
 import EditSourceNote from './EditSourceNote';
-import { saveFile } from './edit-save-file';
 import { EDIT_AREA_STYLE, EDIT_BOX_CORNER_STYLE, EDIT_BOX_STYLE, EDIT_CANVAS_STYLE, EDIT_CLOCK_STYLE, EDIT_FILM_STYLE, EDIT_STAGE_NOTE_STYLE, EDIT_STAGE_PAIR_STYLE, EDIT_STAGE_ROOM_BESIDE_STYLE, EDIT_STAGE_ROOM_STYLE, EDIT_STAGE_STYLE, EDIT_TRANSPORT_SIDE_STYLE, EDIT_TRANSPORT_STYLE, EDIT_TRANSPORT_TIGHT_SIDE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.stage;
@@ -180,9 +177,8 @@ function AreaBox({ here, area, width, height }: { here: PlacedShot; area: VideoE
   );
 }
 
-export default function EditStage({ onAdd, onPictures, onCompare, reference }: { onAdd: () => void; onPictures: () => void; onCompare: () => void; reference: EditCompared | null }) {
-  const room = useEditRoom();
-  const { player, studio, media } = room;
+export default function EditStage({ onAdd, reference, onStopComparing }: { onAdd: () => void; reference: EditCompared | null; onStopComparing: () => void }) {
+  const { player, studio } = useEditRoom();
   const doc = useEditDoc();
   const plan = useEditPlan();
   const time = useEditPlayer((state) => state.time);
@@ -197,7 +193,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
   const side = tight ? EDIT_TRANSPORT_TIGHT_SIDE_STYLE : EDIT_TRANSPORT_SIDE_STYLE;
   const [isFull, setFull] = useState(false);
   const [looping, setLooping] = useState(false);
-  const { busy, run } = useEditWork<'keep'>();
   const { rate = 30 } = doc;
 
   useEffect(() => {
@@ -214,14 +209,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
     window.addEventListener('video-edit:loop', turn);
     return () => window.removeEventListener('video-edit:loop', turn);
   }, [player, looping, plan, selection]);
-  const keep = () => run('keep', async () => {
-    player.pause();
-    const at = player.getState().time;
-    const picture = await (await media()).pictureAt(studio.getState().doc, at, fileOfRoom(room), room.siteFamily);
-    if (!picture) throw new Error('Nothing was drawn.');
-    saveFile(picture, editFileNameOf(`${studio.getState().doc.name} ${filmPicture(at, rate)}`, 'png'));
-    pushToast({ tone: 'success', message: words.kept });
-  }, () => pushToast({ tone: 'error', message: words.notKept }));
 
   useEffect(() => {
     player.attach(canvas.current);
@@ -272,7 +259,7 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
           {here ? <ClipNote key={here.shot.id} shotId={here.shot.id} /> : null}
           {waiting && here ? <span className="sr-only" role="status">{words.waiting}</span> : null}
         </div>
-        {reference ? <EditReference key={reference.source.id} reference={reference} onClose={onCompare} /> : null}
+        {reference ? <EditReference key={reference.source.id} reference={reference} onClose={onStopComparing} /> : null}
       </div>
       <div style={EDIT_TRANSPORT_STYLE}>
         <div style={side}><Clock time={time} length={plan.length} rate={rate} tight={tight} /></div>
@@ -289,9 +276,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
           <EditIconButton icon={Repeat} label={words.loop} small={tight} pressed={looping} disabled={empty} onClick={() => window.dispatchEvent(new CustomEvent('video-edit:loop'))} />
         </div>
         <div style={{ ...side, justifyContent: 'flex-end' }}>
-          <EditIconButton icon={Camera} label={words.keep} small={tight} disabled={empty || busy !== null} onClick={keep} />
-          <EditIconButton icon={LayoutGrid} label={words.all} small={tight} disabled={empty} onClick={onPictures} />
-          <EditIconButton icon={Columns2} label={words.compare} small={tight} pressed={reference !== null} disabled={empty} onClick={onCompare} />
           <EditIconButton
             icon={isFull ? Minimize : Maximize}
             label={isFull ? words.leaveFull : words.full}

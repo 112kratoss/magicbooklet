@@ -274,13 +274,15 @@ function EditScreen({ room, userId, shown }: { room: OpenRoom; userId: string; s
         dropped.current = dropped.current.then(bring, bring);
       }}
     >
-      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }} />
-      <EditStage
-        onAdd={() => add('end')}
+      <EditBar
+        onExport={() => setDialog({ is: 'export' })}
+        onKeys={showKeys}
+        onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }}
         onPictures={() => { player.pause(); setDialog({ is: 'pictures' }); }}
-        reference={reference}
+        comparing={reference !== null}
         onCompare={() => (reference ? setReference(null) : choose(() => ({ for: 'compare', show: setReference })))}
       />
+      <EditStage onAdd={() => add('end')} reference={reference} onStopComparing={() => setReference(null)} />
       <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} onReplaceSound={(insteadOf) => choose((time) => ({ for: 'sound', time, insteadOf }))} />
       <EditRow
         onAdd={add}
@@ -422,9 +424,9 @@ function useEditorKeys(room: EditRoom, showKeys: () => void, shown: boolean): vo
       else runCommand(room, command);
       return true;
     };
-    // A choice that was pressed by hand would take the arrows and change itself. They step through the film, so they are heard here first.
+    // A choice or a tab that was pressed by hand would take the arrows and change itself. They step through the film, so they are heard here first.
     const onChoice = (event: KeyboardEvent) => {
-      if (handLed() && event.target instanceof Element && event.target.closest('[role="radiogroup"]') && onKey(event)) event.stopPropagation();
+      if (handLed() && event.target instanceof Element && event.target.closest('[role="radiogroup"], [role="tablist"]') && onKey(event)) event.stopPropagation();
     };
     window.addEventListener('keydown', onChoice, true);
     window.addEventListener('keydown', onKey);

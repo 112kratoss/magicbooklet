@@ -54,6 +54,8 @@ export const EDIT_NAME_STYLE: CSSProperties = {
 
 export const EDIT_DROP_STYLE: CSSProperties = { position: 'fixed', inset: '0.75rem', zIndex: 60, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', borderRadius: 'var(--ui-radius-xl)', border: '2px dashed var(--ui-primary)', backgroundColor: 'rgba(12, 12, 14, 0.78)', color: 'var(--ui-text-primary)', pointerEvents: 'none' };
 
+/** The tabs of the panel, which stay in reach however far down it is scrolled. */
+export const EDIT_TABS_STYLE: CSSProperties = { position: 'sticky', top: 0, zIndex: 2, margin: '-0.25rem -1rem', padding: '0.25rem 1rem', backgroundColor: 'var(--ui-surface-1)' };
 /** The panel at the right, which scrolls by itself. */
 export const EDIT_PANEL_STYLE: CSSProperties = { overflowY: 'auto', padding: '1rem', borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', minHeight: 0 };
 export const EDIT_STAGE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', overflow: 'hidden' };
@@ -157,12 +159,18 @@ export const ROW_LABEL_STYLE: CSSProperties = {
   textOverflow: 'ellipsis',
   pointerEvents: 'none',
 };
+/** Its number alone, in the middle of a shot too narrow for more. */
+export const ROW_NUMBER_STYLE: CSSProperties = { ...ROW_LABEL_STYLE, left: 0, right: 0, width: 'fit-content', maxWidth: undefined, margin: '0 auto', padding: '1px 3px' };
 /** A shot that is not there yet: hatched, and saying what it waits for. */
 export const ROW_FILMING_STYLE: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-primary-strong)', fontSize: '0.75rem', fontWeight: 600, backgroundImage: 'repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 8px, transparent 8px 16px)', pointerEvents: 'none' };
-export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, width: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-primary)', cursor: 'ew-resize', touchAction: 'none', border: 0, padding: 0 };
+export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-primary)', cursor: 'ew-resize', touchAction: 'none', border: 0, padding: 0 };
 export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary-on)' };
 export const ROW_SEAM_STYLE: CSSProperties = { position: 'absolute', top: 0, height: `${ROW_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'center' };
-export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { width: '36px', height: '36px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
+export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
+/** Between two shots too near each other for a round button: a mark the whole height of the shots can be pressed on, with the round one over it under a hand. That one is only to be seen, or it would take the presses meant for the shots beside it. */
+export const ROW_SEAM_SLIM_STYLE: CSSProperties = { position: 'relative', flexShrink: 0, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--ui-radius-pill)' };
+export const ROW_SEAM_MARK_STYLE: CSSProperties = { height: '28px', borderRadius: 'var(--ui-radius-pill)' };
+export const ROW_SEAM_OVER_STYLE: CSSProperties = { ...ROW_SEAM_BUTTON_STYLE, position: 'absolute', left: '50%', top: '50%', width: '24px', height: '24px', transform: 'translate(-50%, -50%)', pointerEvents: 'none' };
 export const ROW_END_TILE_STYLE: CSSProperties = {
   position: 'absolute',
   top: 0,

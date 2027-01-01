@@ -13,8 +13,8 @@ const MENU_GAP_PX = 8;
  * The top of a menu of a known height: under its trigger where it fits there,
  * above it where it would run off the bottom of the window and fits above, and
  * otherwise as low as keeps its last item in the window, never above the top.
- * The menu is fixed and closes at any scroll, so an item below the fold could
- * not be reached at all.
+ * The menu is fixed and closes as its trigger scrolls, so an item below the fold
+ * could not be reached at all.
  */
 export function anchoredMenuTop({
   triggerTop,
@@ -42,8 +42,9 @@ export function anchoredMenuTop({
  * at the body and is positioned from the trigger's rect: under it, or above it
  * near the bottom of the window (`anchoredMenuTop`). The position doubles
  * as the open state. A fixed menu cannot follow its trigger through a scroll
- * or resize, so either closes it; a pointer down outside the trigger or the
- * menu closes it too.
+ * or resize, so either closes it, but for a scroll of something the trigger is
+ * not in, which leaves it where it was; a pointer down outside the trigger or
+ * the menu closes it too.
  */
 export function useAnchoredMenu({
   align = 'start',
@@ -102,12 +103,18 @@ export function useAnchoredMenu({
     if (!isOpen) {
       return;
     }
-    const handleViewportChange = () => close(false);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
+    const handleResize = () => close(false);
+    const handleScroll = ({ target }: Event) => {
+      if (target instanceof Node && !target.contains(triggerRef.current)) {
+        return;
+      }
+      close(false);
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleScroll, true);
     return () => {
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [close, isOpen]);
 
