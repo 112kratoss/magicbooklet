@@ -7,13 +7,14 @@ import {
   DUCKED_VOLUME,
   editClock,
   filmPicture,
-  fitPixelsPerSecond,
+  fitRow,
   framePlaceAt,
   layOutRow,
   layerOpacityAt,
   pictureStep,
   planOnPictures,
   planVideoEdit,
+  rowFrom,
   screenAt,
   shotAt,
   shotVolumeAt,
@@ -21,6 +22,8 @@ import {
   snapTime,
   soundVolumeAt,
   sourceTime,
+  LEAST_SHOT_WIDTH,
+  SEAM_WIDTH,
 } from '@/lib/video-edit-time';
 
 import { creationId, editOf, made, picture } from './video-edit-test-support';
@@ -191,11 +194,52 @@ describe('the row of shots in pixels', () => {
     expect(short.timeAt(22)).toBeCloseTo(0.1);
   });
 
-  it('fits a film to a width, within what can be read', () => {
-    const scale = fitPixelsPerSecond(plan, 1000);
-    expect(layOutRow(plan, scale).width).toBeLessThanOrEqual(1003);
-    expect(fitPixelsPerSecond(planVideoEdit(editOf(1)), 4000)).toBe(80);
-    expect(fitPixelsPerSecond(planVideoEdit(editOf()), 1000)).toBe(40);
+  /** The row as "Show all of it" has it. */
+  const fitted = (film: VideoEditDoc, width: number) => {
+    const all = planVideoEdit(film);
+    const view = fitRow(all, width);
+    return { view, row: layOutRow(all, view.scale, view) };
+  };
+
+  it('fits a short film to a width with a finger’s room between its shots, and no nearer than can be read', () => {
+    const { view, row: whole } = fitted(joined('fade'), 1000);
+    expect(view).toMatchObject({ seam: SEAM_WIDTH, least: LEAST_SHOT_WIDTH });
+    expect(whole.width).toBe(1000);
+    expect(fitRow(planVideoEdit(editOf(1)), 4000).scale).toBe(80);
+    expect(fitRow(planVideoEdit(editOf()), 1000).scale).toBe(40);
+  });
+
+  it.each([
+    ['a long shot among many short ones', [14.5, ...Array.from({ length: 21 }, (_, index) => 0.6 + (index % 5) * 0.7)]],
+    ['a hundred cuts', Array.from({ length: 100 }, (_, index) => 0.4 + (index % 7) * 0.9)],
+    ['as many shots as an edit holds', Array.from({ length: 250 }, (_, index) => 0.5 + (index % 3))],
+    ['three shots of three minutes', [180, 200, 170]],
+  ])('has the whole film in the width, whatever it is made of: %s', (_name, seconds) => {
+    const { row: whole, view } = fitted(editOf(...seconds), 889);
+    expect(whole.tiles).toHaveLength(seconds.length);
+    expect(whole.width).toBeLessThanOrEqual(889);
+    expect(whole.width).toBeGreaterThan(885);
+    // None is lost, none lies on another, and a longer one is never drawn narrower than a shorter one.
+    whole.tiles.forEach(({ x, width }, index) => {
+      expect(width).toBeGreaterThanOrEqual(1);
+      if (index > 0) expect(x).toBeGreaterThanOrEqual(whole.tiles[index - 1].x + whole.tiles[index - 1].width);
+      seconds.forEach((long, other) => {
+        if (long >= seconds[index] + 0.5) expect(whole.tiles[other].width).toBeGreaterThanOrEqual(width - 1);
+      });
+    });
+    expect(view.seam).toBeLessThanOrEqual(SEAM_WIDTH);
+    for (const time of [0, 7.3, 14.9]) expect(Math.abs(whole.timeAt(whole.xAt(time)) - time)).toBeLessThan(0.002 + 1 / view.scale);
+  });
+
+  it('gives the room back as the row is looked at from nearer, and never less than when all of it is seen', () => {
+    const many = fitRow(planVideoEdit(editOf(...Array.from({ length: 22 }, () => 2))), 889);
+    expect(many.seam).toBeLessThan(12);
+    expect(rowFrom(many, many.scale)).toEqual(many);
+    expect(rowFrom(many, many.scale / 2)).toEqual({ ...many, scale: many.scale / 2 });
+    const nearer = rowFrom(many, many.scale * 2);
+    expect(nearer.seam).toBeCloseTo(many.seam * 2);
+    expect(nearer.least).toBeCloseTo(many.least * 2);
+    expect(rowFrom(many, 240)).toEqual({ scale: 240, seam: SEAM_WIDTH, least: LEAST_SHOT_WIDTH });
   });
 
   it('snaps to a cut that is near and to nothing that is not', () => {

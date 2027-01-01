@@ -7,11 +7,11 @@ import { Button, Text } from '@/components/DesignSystem';
 import { nextPlace, type RowPlace } from '@/lib/video-edit-row-place';
 import type { VideoEditLayer, VideoEditSound, VideoEditText } from '@/lib/video-edit-doc';
 import { handLed } from '@/lib/video-edit-keys';
-import { rulerMarks, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
+import { endReach, endReachOut, rulerMarks, seamReach, shotSays, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
 import { levelsInFilm, moveLevel, putLevel } from '@/lib/video-edit-moments';
 import { addText, holdAt, moveHung, moveShot, reachSound, setSound, splitShotAt, trimItem, trimShot, VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE } from '@/lib/video-edit-ops';
 import {
-  beatsOf, editClock, fitPixelsPerSecond, layOutRow, onPicture, shotVolumeAt, snapMarks, snapTime, soundSourceTime, soundTime, soundVolumeAt, sourceTime, SEAM_WIDTH, type PlacedItem, type PlacedShot, type RowTile, type VideoEditRow,
+  beatsOf, editClock, fitRow, layOutRow, onPicture, rowFrom, shotVolumeAt, snapMarks, snapTime, soundSourceTime, soundTime, soundVolumeAt, sourceTime, type PlacedItem, type PlacedShot, type RowTile, type RowView, type VideoEditRow,
 } from '@/lib/video-edit-time';
 import { asSeen } from '@/lib/video-edit-sources';
 import { isHeard, waveBars } from '@/lib/video-edit-wave';
@@ -22,14 +22,29 @@ import { useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, use
 import { followPointer } from './edit-drag';
 import { EditIconButton } from './EditFields';
 import {
-  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, LANE_NAME_ON_WAVE_STYLE, LANE_NAME_STYLE, LEVEL_DOT_MARK_STYLE, LEVEL_DOT_STYLE, LEVEL_LINE_STYLE, OWN_SOUND_HANDLE_STYLE, OWN_SOUND_LABEL_STYLE, OWN_SOUND_REACH_STYLE, OWN_SOUND_STYLE, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_FILMING_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_HEIGHT_WITH_SOUND, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
-  ROW_PLAYHEAD_STYLE, ROW_PLAYHEAD_TOP_STYLE, ROW_RULER_STYLE, ROW_SCROLL_STYLE, ROW_SEAM_BUTTON_STYLE, ROW_SEAM_STYLE, ROW_TILE_RING_STYLE, ROW_TILE_STYLE, ROW_TOOLS_STYLE,
+  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, LANE_NAME_ON_WAVE_STYLE, LANE_NAME_STYLE, LEVEL_DOT_MARK_STYLE, LEVEL_DOT_STYLE, LEVEL_LINE_STYLE, OWN_SOUND_HANDLE_STYLE, OWN_SOUND_LABEL_STYLE, OWN_SOUND_REACH_STYLE, OWN_SOUND_STYLE, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_FILMING_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_HEIGHT_WITH_SOUND, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_NUMBER_STYLE, ROW_PAD,
+  ROW_PLAYHEAD_STYLE, ROW_PLAYHEAD_TOP_STYLE, ROW_RULER_STYLE, ROW_SCROLL_STYLE, ROW_SEAM_BUTTON_STYLE, ROW_SEAM_MARK_STYLE, ROW_SEAM_OVER_STYLE, ROW_SEAM_SLIM_STYLE, ROW_SEAM_STYLE, ROW_TILE_RING_STYLE, ROW_TILE_STYLE, ROW_TOOLS_STYLE,
 } from './edit-styles';
 
 /** A tool keeps its words on one line. */
 const ROW_TOOL = 'shrink-0 whitespace-nowrap';
 const words = VIDEO_EDIT_WORDS.row;
 const SNAP_PIXELS = 8;
+/** The furthest and the nearest the row is looked at, in pixels a second. A film too long for the first is seen whole all the same. */
+const [FURTHEST, NEAREST] = [4, 240];
+/** From these widths on a shot has its state written on it, and the strip under it "Muted" or "No sound". */
+const ROOM_FOR_STATE = 64;
+const ROOM_FOR_SOUND = 72;
+/** A strip has room for the little picture of a sound that is off, and no words. */
+const ROOM_FOR_MARK = 28;
+/** Words, a sound or what lies over the film have their name on their strip from this width on. A narrower one is drawn no wider than it was given room for. */
+const ROOM_FOR_NAME = 36;
+/** The room between two shots a round button needs, and the least a bare plus is drawn in. */
+const ROOM_FOR_ROUND = 28;
+const ROOM_FOR_PLUS = 9;
+/** The corners and the ends of a shot are in keeping with how wide it is drawn. One too narrow for ends a hand can find has none: it is trimmed from nearer, or in the panel. */
+const cornerOf = (width: number): number => Math.min(12, Math.round(width / 4));
+const handleOf = (width: number): number => (width < 16 ? 0 : endReach(width, 14));
 /** Browsers stop drawing on a canvas not much longer than this: what is longer, seen very close, is stretched. */
 const LONGEST_CANVAS = 16_000;
 
@@ -80,11 +95,17 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
   const { state } = asSeen(useEditSource(shot.source));
   const wrong = state === 'failed' ? words.failed : state === 'ready' || state === 'loading' || state === 'filming' ? null : words.notHere;
   const said = state === 'filming' ? words.filming : wrong;
+  const borderRadius = cornerOf(tile.width);
+  const handle = chosen ? handleOf(tile.width) : 0;
+  const whole = `${index + 1} · ${VIDEO_EDIT_WORDS.seconds(end - start)}${shot.speed !== 1 ? ` · ${shot.speed}×` : ''}`;
+  const marks = (shot.media === 'picture' ? 1 : 0) + (shot.source.back ? 1 : 0);
+  const says = shotSays(whole, String(index + 1), marks, tile.width - handle * 2);
+  const written = tile.width >= ROOM_FOR_STATE;
   return (
     <button
       type="button"
       className="ui-focus-ring w-full"
-      style={{ ...ROW_TILE_STYLE, width: tile.width }}
+      style={{ ...ROW_TILE_STYLE, width: tile.width, borderRadius }}
       aria-pressed={chosen}
       aria-label={words.shot(index + 1, end - start, said)}
       title={words.keys}
@@ -98,15 +119,16 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
       }}
     >
       <ShotPictures placed={tile.placed} width={tile.width} />
-      {state === 'filming' ? <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span> : null}
-      {wrong ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{wrong}</span> : null}
-      <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
-        {shot.media === 'picture' ? shot.of === undefined ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : <Snowflake className="mr-1 inline h-3 w-3" aria-label={words.held} /> : null}
-        {shot.source.back ? <Rewind className="mr-1 inline h-3 w-3" aria-label={words.back} /> : null}
-        {index + 1} · {VIDEO_EDIT_WORDS.seconds(end - start)}
-        {shot.speed !== 1 ? ` · ${shot.speed}×` : ''}
-      </span>
-      <span style={{ ...ROW_TILE_RING_STYLE, boxShadow: chosen ? 'inset 0 0 0 2.5px var(--ui-primary)' : 'inset 0 0 0 1px var(--ui-border-subtle)' }} aria-hidden />
+      {state === 'filming' ? <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{written ? words.filming : null}</span> : null}
+      {wrong ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{written ? wrong : null}</span> : null}
+      {says === 'whole' ? (
+        <span style={{ ...ROW_LABEL_STYLE, left: handle + 6, maxWidth: tile.width - handle * 2 - 12 }}>
+          {shot.media === 'picture' ? shot.of === undefined ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : <Snowflake className="mr-1 inline h-3 w-3" aria-label={words.held} /> : null}
+          {shot.source.back ? <Rewind className="mr-1 inline h-3 w-3" aria-label={words.back} /> : null}
+          {whole}
+        </span>
+      ) : says === 'number' ? <span style={ROW_NUMBER_STYLE}>{index + 1}</span> : null}
+      <span style={{ ...ROW_TILE_RING_STYLE, borderRadius, boxShadow: chosen ? 'inset 0 0 0 2.5px var(--ui-primary)' : wrong && !written ? 'inset 0 0 0 1.5px var(--ui-accent-danger)' : 'inset 0 0 0 1px var(--ui-border-subtle)' }} aria-hidden />
     </button>
   );
 }
@@ -208,6 +230,7 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
   const [start, end] = [Math.max(placed.start, placed.from), Math.min(placed.end, placed.to)];
   const left = placed.from > placed.start ? row.xAt(start) - tile.x : 0;
   const width = Math.max(1, (placed.to < placed.end ? row.endAt(end) - tile.x : tile.width) - left);
+  const borderRadius = Math.min(8, cornerOf(width));
   useEditStripsVersion();
   const peaks = strips.peaks(shot.source, shot.in, shot.out);
   const off = shot.muted || shot.volume === 0;
@@ -221,8 +244,15 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
   if (!bars) {
     // Not read yet, or not even filmed: its place is kept. A clip that cannot be shown has none.
     if (!peaks && state !== 'ready' && state !== 'loading' && state !== 'filming') return null;
-    return <div data-edit-own-sound={peaks ? 'none' : 'waits'} style={{ ...OWN_SOUND_STYLE, width, cursor: 'default', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-faint)' }}>{peaks ? words.noSound : null}</div>;
+    return <div data-edit-own-sound={peaks ? 'none' : 'waits'} title={peaks ? words.noSound : undefined} style={{ ...OWN_SOUND_STYLE, width, borderRadius, cursor: 'default', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-faint)' }}>{peaks && width >= ROOM_FOR_SOUND ? words.noSound : null}</div>;
   }
+  const [heardFrom, heardTo] = [row.xAt(placed.from) - tile.x, row.endAt(placed.to) - tile.x];
+  const soundEnd = endReach(heardTo - heardFrom, 7);
+  const [before, after] = [row.tiles[index - 1], row.tiles[index + 1]];
+  const out = {
+    from: before ? endReachOut(tile.x + heardFrom - before.x - before.width, before.width, 7) : 7,
+    to: after ? endReachOut(after.x - tile.x - heardTo, after.width, 7) : 7,
+  };
   const reaches = off ? [] : [
     ...(placed.from < placed.start ? [{ edge: 'from', x: row.xAt(placed.from), end: tile.x }] : []),
     ...(placed.to > placed.end ? [{ edge: 'to', x: tile.x + tile.width, end: row.endAt(placed.to) }] : []),
@@ -236,7 +266,7 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
         aria-label={words.ownSound(index + 1, off)}
         title={words.ownSoundAbout}
         data-edit-own-sound={off ? 'off' : 'on'}
-        style={{ ...OWN_SOUND_STYLE, left, width, backgroundColor: off ? 'var(--ui-surface-inset)' : LANE_COLOURS.sound, color: off ? 'var(--ui-text-secondary)' : undefined, outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
+        style={{ ...OWN_SOUND_STYLE, left, width, borderRadius, padding: width >= ROOM_FOR_SOUND ? OWN_SOUND_STYLE.padding : 0, justifyContent: width >= ROOM_FOR_SOUND ? undefined : 'center', backgroundColor: off ? 'var(--ui-surface-inset)' : LANE_COLOURS.sound, color: off ? 'var(--ui-text-secondary)' : undefined, outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
         onPointerDown={onPointerDown}
         onDoubleClick={(event) => {
           const at = start + ((event.clientX - event.currentTarget.getBoundingClientRect().left) / width) * (end - start);
@@ -247,7 +277,7 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
         }}
       >
         <Wave bars={bars} width={width} ink={off ? 'rgba(255, 255, 255, 0.16)' : 'rgba(103, 214, 167, 0.8)'} />
-        {off ? <span style={OWN_SOUND_LABEL_STYLE}><VolumeX className="h-3 w-3 shrink-0" aria-hidden />{words.muted}</span> : null}
+        {off && width >= ROOM_FOR_MARK ? <span style={OWN_SOUND_LABEL_STYLE}><VolumeX className="h-3 w-3 shrink-0" aria-hidden />{width >= ROOM_FOR_SOUND ? words.muted : null}</span> : null}
       </button>
       {reaches.map(({ edge, x, end: to }) => <div key={edge} style={{ ...OWN_SOUND_REACH_STYLE, left: x - tile.x, width: Math.max(2, to - x) }} data-edit-reach={edge} aria-hidden />)}
       {chosen && !off ? (
@@ -258,7 +288,7 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
               key={edge}
               title={edge === 'from' ? words.soundStart : words.soundEnd}
               data-edit-reach-handle={edge}
-              style={{ ...OWN_SOUND_HANDLE_STYLE, left: (edge === 'from' ? row.xAt(placed.from) : row.endAt(placed.to)) - tile.x }}
+              style={{ ...OWN_SOUND_HANDLE_STYLE, left: edge === 'from' ? heardFrom : heardTo, width: out[edge] + soundEnd, marginLeft: edge === 'from' ? -out.from : -soundEnd }}
               onPointerDown={(event) => onReach(event, edge)}
             >
               <span style={{ ...ROW_HANDLE_GRIP_STYLE, width: '4px', backgroundColor: 'var(--ui-primary)' }} aria-hidden />
@@ -270,17 +300,55 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
   );
 }
 
-/** What a strip is called, with how it stands where its file is not here: still being made, never made, or missing. */
-function SourcedName({ item, name }: { item: VideoEditLayer | VideoEditSound; name: string }) {
+/** The way to put something between two shots. Where they stand too near each other for a round button it is a slim mark, and under a hand, or reached with Tab, the round one comes over it. `narrower`: how wide the narrower of the two is. */
+function Seam({ next: { shot, index }, x, width, narrower, chosen, onChoose }: { next: PlacedShot; x: number; width: number; narrower: number; chosen: boolean; onChoose: () => void }) {
+  const [near, setNear] = useState(false);
+  const joined = shot.join.kind !== 'cut';
+  const ink = chosen ? { borderColor: 'var(--ui-primary)', color: 'var(--ui-primary)' } : joined ? { backgroundColor: 'var(--ui-text-secondary)', color: 'var(--ui-bg-page)' } : {};
+  const slim = width < ROOM_FOR_ROUND;
+  const across = slim ? seamReach(width, narrower) : Math.min(36, width - 4);
+  return (
+    <div style={{ ...ROW_SEAM_STYLE, left: x, width, zIndex: near ? 4 : slim ? 2 : undefined }}>
+      <button
+        type="button"
+        className="ui-focus-ring"
+        style={slim ? { ...ROW_SEAM_SLIM_STYLE, width: across } : { ...ROW_SEAM_BUTTON_STYLE, width: across, height: across, ...ink }}
+        aria-pressed={chosen}
+        aria-label={`${words.seam(index)}${joined ? `, ${VIDEO_EDIT_WORDS.join.kinds[shot.join.kind]}` : ''}`}
+        title={words.seam(index)}
+        data-edit-seam={shot.id}
+        onPointerEnter={() => setNear(true)}
+        onPointerLeave={() => setNear(false)}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) setNear(true);
+        }}
+        onBlur={() => setNear(false)}
+        onClick={onChoose}
+      >
+        {slim ? (
+          // Both are there all the time: a press that begins on one that is then taken away is no press.
+          <>
+            {width >= ROOM_FOR_PLUS && !joined ? <Plus size={Math.min(12, width)} className="shrink-0" color={chosen ? 'var(--ui-primary)' : 'var(--ui-text-secondary)'} aria-hidden />
+              : <span style={{ ...ROW_SEAM_MARK_STYLE, width: Math.max(2, Math.min(4, width - 2)), backgroundColor: chosen ? 'var(--ui-primary)' : joined ? 'var(--ui-text-secondary)' : 'var(--ui-border-strong)' }} aria-hidden />}
+            <span style={{ ...ROW_SEAM_OVER_STYLE, ...ink, visibility: near ? 'visible' : 'hidden' }} aria-hidden><Plus className="h-3 w-3" /></span>
+          </>
+        ) : <Plus className={across < 30 ? 'h-3 w-3' : 'h-4 w-4'} aria-hidden />}
+      </button>
+    </div>
+  );
+}
+
+/** What a strip is called, with how it stands where its file is not here: still being made, never made, or missing. One with no room for that is hatched. */
+function SourcedName({ item, name, named }: { item: VideoEditLayer | VideoEditSound; name: string; named: boolean }) {
   const { state } = useEditSource(item.source);
   const making = state === 'filming';
   const said = making ? words.making : state === 'failed' ? words.notMade : state === 'ready' || state === 'loading' ? null : words.notHere;
   return (
     <>
-      {making ? <span style={ROW_FILMING_STYLE} aria-hidden /> : null}
+      {making || (said && !named) ? <span style={ROW_FILMING_STYLE} aria-hidden /> : null}
       <span
-        className={making ? 'animate-pulse motion-reduce:animate-none' : undefined}
-        style={'role' in item ? { ...LANE_NAME_STYLE, ...LANE_NAME_ON_WAVE_STYLE } : LANE_NAME_STYLE}
+        className={!named ? 'sr-only' : making ? 'animate-pulse motion-reduce:animate-none' : undefined}
+        style={!named ? undefined : 'role' in item ? { ...LANE_NAME_STYLE, ...LANE_NAME_ON_WAVE_STYLE } : LANE_NAME_STYLE}
         data-edit-state={state}
       >
         {said ? <span style={{ color: making ? 'var(--ui-primary-strong)' : 'var(--ui-accent-danger)', fontWeight: 600 }}>{said}{' · '}</span> : null}
@@ -309,8 +377,10 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
   const [room, setRoom] = useState(1000);
   // The tools' names say more than their pictures: on a small laptop the names stay.
   const tight = room < 900;
-  // Null: as close as shows the whole film.
-  const [closeness, setCloseness] = useState<number | null>(null);
+  // Null: as close as shows the whole film. From nearer it is one view until somebody zooms again, whatever is cut, moved or trimmed meanwhile.
+  const [nearer, setNearer] = useState<RowView | null>(null);
+  // The view of the whole film, and how long the row was, from when the end of a shot was taken hold of: it holds still under the hand, and fits again once that is let go.
+  const [held, setHeld] = useState<{ view: RowView; full: number } | null>(null);
   const [drop, setDrop] = useState<{ id: string; to: number; dx: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -324,9 +394,12 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
   }, []);
 
   const endTiles = 116 * (continueTile ? 2 : 1) + 8 * (continueTile ? 2 : 1) + 8;
-  const fit = fitPixelsPerSecond(plan, Math.max(240, room - ROW_PAD * 2 - endTiles));
-  const scale = closeness ?? fit;
-  const row = useMemo(() => layOutRow(plan, scale), [plan, scale]);
+  const fitted = Math.max(240, room - ROW_PAD * 2 - endTiles);
+  const fit = useMemo(() => fitRow(plan, fitted), [plan, fitted]);
+  const view = nearer ?? held?.view ?? fit;
+  const { scale } = view;
+  const furthest = Math.min(FURTHEST, fit.scale);
+  const row = useMemo(() => layOutRow(plan, view.scale, view), [plan, view]);
   const marks = useMemo(() => rulerMarks(plan.length, scale), [plan.length, scale]);
   const playhead = ROW_PAD + row.xAt(time);
   const full = ROW_PAD * 2 + row.width + (plan.shots.length > 0 ? endTiles : 0);
@@ -340,11 +413,11 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
   useEffect(() => {
     const closer = (event: Event) => {
       const by = (event as CustomEvent<number>).detail;
-      setCloseness((now) => Math.min(240, Math.max(4, (now ?? fit) * by)));
+      setNearer((now) => rowFrom(fit, Math.min(NEAREST, Math.max(furthest, (now ?? fit).scale * by))));
     };
     window.addEventListener('video-edit:closeness', closer);
     return () => window.removeEventListener('video-edit:closeness', closer);
-  }, [fit]);
+  }, [fit, furthest]);
 
   const timeAtPointer = (clientX: number): number => {
     const element = scroller.current;
@@ -355,7 +428,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
 
   const bars = (items: readonly Hung[]) => stackBars(items.map((placed) => {
     const x = row.xAt(placed.start);
-    return { item: placed, x, width: Math.max(18, row.endAt(placed.end) - x) };
+    return { item: placed, x, width: Math.max(Math.min(18, view.least), row.endAt(placed.end) - x) };
   }));
   const over = bars([...plan.texts, ...plan.layers]);
   const under = bars(plan.sounds);
@@ -410,10 +483,12 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
     event.stopPropagation();
     const { shot } = tile.placed;
     const long = tile.placed.end - tile.placed.start;
+    const asItIs = { view: fit, full };
     player.pause();
     followPointer(event as ReactPointerEvent<HTMLElement>, {
       slack: 1,
       move: (dx) => {
+        setHeld(asItIs);
         // As long as a whole number of the film's pictures, so the next cut falls on one.
         const part = Math.max(1 / rate, onPicture(long + ((edge === 'in' ? -dx : dx) * long) / tile.width, rate)) * shot.speed;
         studio.change((doc) => trimShot(doc, shot.id, edge === 'in' ? { in: shot.out - part } : { out: shot.in + part }), { gesture: `trim-${shot.id}-${edge}`, select: { kind: 'shot', id: shot.id } });
@@ -422,7 +497,10 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
         const now = studio.getState().doc.shots.find((candidate) => candidate.id === shot.id);
         if (placed && now) player.seek(edge === 'in' ? placed.start : placed.start + (now.out - now.in) / now.speed - 0.02);
       },
-      end: () => studio.settle(),
+      end: () => {
+        setHeld(null);
+        studio.settle();
+      },
     });
   };
 
@@ -492,6 +570,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
         const { item } = bar.item;
         const kind = 'role' in item ? 'sound' as const : 'words' in item ? 'text' as const : 'layer' as const;
         const chosen = selection?.id === item.id;
+        const named = bar.width >= ROOM_FOR_NAME;
         const name = 'words' in item ? (item.accent ? withoutStars(item.words) : item.words) : 'name' in item ? item.name : words.over;
         return (
           <div key={item.id} style={{ position: 'absolute', left: ROW_PAD + bar.x, top: bar.lane * LANE_HEIGHT, width: bar.width }}>
@@ -501,7 +580,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
               aria-pressed={chosen}
               title={name}
               data-edit-bar-item={item.id}
-              style={{ ...LANE_BAR_STYLE, width: '100%', backgroundColor: LANE_COLOURS[kind], outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
+              style={{ ...LANE_BAR_STYLE, width: '100%', padding: named ? LANE_BAR_STYLE.padding : 0, backgroundColor: LANE_COLOURS[kind], outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
               onPointerDown={(event) => dragItem(event, bar)}
               onDoubleClick={(event) => {
                 if (kind !== 'sound') return;
@@ -518,7 +597,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
             >
               {'role' in item ? <SoundShape placed={bar.item as PlacedItem<VideoEditSound>} x={bar.x} width={bar.width} row={row} /> : null}
               <span className="sr-only">{`${VIDEO_EDIT_WORDS[kind].title}: `}</span>
-              {'source' in item ? <SourcedName item={item} name={name} /> : <span style={LANE_NAME_STYLE}>{name}</span>}
+              {'source' in item ? <SourcedName item={item} name={name} named={named} /> : <span className={named ? undefined : 'sr-only'} style={named ? LANE_NAME_STYLE : undefined}>{name}</span>}
             </button>
             {chosen && kind === 'sound' ? <LevelDots id={item.id} x={bar.x} width={bar.width} row={row} /> : null}
             {chosen ? (['start', 'end'] as const).map((edge) => (
@@ -536,7 +615,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                 data-edit-trim={edge}
                 onKeyDown={(event) => trimByKeys(event, bar, edge)}
                 onKeyUp={() => studio.settle()}
-                style={{ position: 'absolute', top: 0, height: LANE_HEIGHT - 4, width: '10px', [edge === 'start' ? 'left' : 'right']: '-5px', cursor: 'ew-resize', touchAction: 'none' }}
+                style={{ position: 'absolute', top: 0, height: LANE_HEIGHT - 4, width: 5 + endReach(bar.width, 5), [edge === 'start' ? 'left' : 'right']: '-5px', cursor: 'ew-resize', touchAction: 'none' }}
                 onPointerDown={(event) => trimBar(event, bar, edge)}
               />
             )) : null}
@@ -566,22 +645,23 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
         <div className="hidden xl:flex">
           <input
             type="range"
-            min={Math.log(4)}
-            max={Math.log(240)}
+            min={Math.log(furthest)}
+            max={Math.log(NEAREST)}
             step={0.01}
             value={Math.log(scale)}
             aria-label={words.zoom}
             title={words.zoom}
             className="ui-focus-ring"
             style={{ width: '7rem', accentColor: 'var(--ui-text-secondary)' }}
-            onChange={(event) => setCloseness(Math.exp(Number(event.currentTarget.value)))}
+            onChange={(event) => setNearer(rowFrom(fit, Math.exp(Number(event.currentTarget.value))))}
           />
         </div>
-        <EditIconButton icon={ArrowRightToLine} label={words.fit} pressed={closeness === null} onClick={() => setCloseness(null)} />
+        <EditIconButton icon={ArrowRightToLine} label={words.fit} pressed={nearer === null} onClick={() => setNearer(null)} />
       </div>
       <div ref={scroller} style={ROW_SCROLL_STYLE} data-edit-scroller>
         <div
-          style={{ position: 'relative', width: Math.max(full, room), minHeight: ROW_HEIGHT + 34 }}
+          // A row that is scrolled to its end would be pulled back as it gets shorter.
+          style={{ position: 'relative', width: Math.max(full, room, held?.full ?? 0), minHeight: ROW_HEIGHT + 34 }}
           onPointerDown={(event) => {
             // The room between things chooses none of them, and the panel then speaks of the whole film.
             if ((event.target as Element).closest('button, [data-edit-ruler], [data-edit-trim], [data-edit-level], [data-edit-reach-handle]')) return;
@@ -607,6 +687,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
               const { shot, start } = tile.placed;
               const chosen = selection?.kind === 'shot' && selection.id === shot.id;
               const moving = drop?.id === shot.id;
+              const corner = cornerOf(tile.width);
               const heard = selection?.kind === 'own-sound' && selection.id === shot.id;
               // A sound that lies under the shot beside it is drawn over that one's.
               const past = tile.placed.from < start || tile.placed.to > tile.placed.end;
@@ -635,12 +716,12 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                       }}
                     />
                   ) : null}
-                  {chosen && !moving ? (['in', 'out'] as const).map((edge) => (
+                  {chosen && !moving && handleOf(tile.width) > 0 ? (['in', 'out'] as const).map((edge) => (
                     <div
                       key={edge}
                       title={edge === 'in' ? words.trimStart : words.trimEnd}
                       data-edit-trim={edge}
-                      style={{ ...ROW_HANDLE_STYLE, [edge === 'in' ? 'left' : 'right']: 0, borderRadius: edge === 'in' ? 'var(--ui-radius-md) 0 0 var(--ui-radius-md)' : '0 var(--ui-radius-md) var(--ui-radius-md) 0' }}
+                      style={{ ...ROW_HANDLE_STYLE, width: handleOf(tile.width), [edge === 'in' ? 'left' : 'right']: 0, borderRadius: edge === 'in' ? `${corner}px 0 0 ${corner}px` : `0 ${corner}px ${corner}px 0` }}
                       onPointerDown={(event) => trimEdge(event, tile, edge)}
                     >
                       <span style={ROW_HANDLE_GRIP_STYLE} aria-hidden />
@@ -649,32 +730,27 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                 </div>
               );
             })}
-            {seams.map((tile) => {
-              const next = plan.shots[tile.placed.index + 1];
-              const chosen = selection?.kind === 'join' && selection.id === next.shot.id;
-              const joined = next.shot.join.kind !== 'cut';
+            {drop ? null : seams.map((tile) => {
+              const next = row.tiles[tile.placed.index + 1];
+              const { shot, start } = next.placed;
+              const x = tile.x + tile.width;
               return (
-                <div key={next.shot.id} style={{ ...ROW_SEAM_STYLE, left: ROW_PAD + tile.x + tile.width, width: SEAM_WIDTH, visibility: drop ? 'hidden' : 'visible' }}>
-                  <button
-                    type="button"
-                    className="ui-focus-ring"
-                    style={{ ...ROW_SEAM_BUTTON_STYLE, ...(chosen ? { borderColor: 'var(--ui-primary)', color: 'var(--ui-primary)' } : joined ? { backgroundColor: 'var(--ui-text-secondary)', color: 'var(--ui-bg-page)' } : {}) }}
-                    aria-pressed={chosen}
-                    aria-label={`${words.seam(tile.placed.index + 1)}${joined ? `, ${VIDEO_EDIT_WORDS.join.kinds[next.shot.join.kind]}` : ''}`}
-                    title={words.seam(tile.placed.index + 1)}
-                    data-edit-seam={next.shot.id}
-                    onClick={() => {
-                      player.pause();
-                      studio.select({ kind: 'join', id: next.shot.id });
-                      player.seek(next.start);
-                    }}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden />
-                  </button>
-                </div>
+                <Seam
+                  key={shot.id}
+                  next={next.placed}
+                  x={ROW_PAD + x}
+                  width={next.x - x}
+                  narrower={Math.min(tile.width, next.width)}
+                  chosen={selection?.kind === 'join' && selection.id === shot.id}
+                  onChoose={() => {
+                    player.pause();
+                    studio.select({ kind: 'join', id: shot.id });
+                    player.seek(start);
+                  }}
+                />
               );
             })}
-            {drop ? <div style={{ ...ROW_DROP_STYLE, height: shotsHeight + 6, left: ROW_PAD + dropPlace(row.tiles, drop) }} aria-hidden /> : null}
+            {drop ? <div style={{ ...ROW_DROP_STYLE, height: shotsHeight + 6, left: ROW_PAD + dropPlace(row.tiles, drop, view.seam) }} aria-hidden /> : null}
             {plan.shots.length > 0 && !drop ? (
               <>
                 {continueTile ? <div style={{ position: 'absolute', left: ROW_PAD + row.width + 8, top: 0 }}>{continueTile}</div> : null}
@@ -707,10 +783,10 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
 }
 
 /** Where a shot that is being moved would stand, in the row as it is drawn. */
-function dropPlace(tiles: readonly RowTile[], drop: { id: string; to: number }): number {
+function dropPlace(tiles: readonly RowTile[], drop: { id: string; to: number }, seam: number): number {
   const rest = tiles.filter((tile) => tile.placed.shot.id !== drop.id);
   if (rest.length === 0) return 0;
   const next = rest[drop.to];
-  if (!next) return rest[rest.length - 1].x + rest[rest.length - 1].width + SEAM_WIDTH / 2 - 2;
-  return Math.max(-8, next.x - SEAM_WIDTH / 2 - 2);
+  if (!next) return rest[rest.length - 1].x + rest[rest.length - 1].width + seam / 2 - 2;
+  return Math.max(-8, next.x - seam / 2 - 2);
 }
