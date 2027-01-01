@@ -4,7 +4,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(134);
+SELECT plan(137);
 
 -- ─── Who may reach it ───────────────────────────────────────────────────────
 
@@ -337,8 +337,12 @@ SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_sub
 SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'eligible', 'A reason.', NULL) ->> 'status', 'invalid', 'and a reviewer');
 SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'paused', 'A reason.', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status', 'invalid', 'and a state the program knows');
 SELECT is(public.set_referral_attribution_reward_state(gen_random_uuid(), 'eligible', 'A reason.', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status', 'not_found', 'an unknown referral is not found');
-SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'blocked', 'A reason.', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status', 'unchanged', 'blocking a blocked referral changes nothing');
-SELECT is((SELECT reward_state_source FROM public.referral_attributions WHERE id = (SELECT id FROM guard_subject)), 'system', 'and leaves the decision the system''s');
+-- Nobody has decided about the guard's own block yet (20261225044429).
+SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'blocked', 'One person twice.', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status', 'updated', 'an operator keeps a block the guard made');
+SELECT is((SELECT reward_state || ':' || reward_state_source || ':' || reward_state_reason FROM public.referral_attributions WHERE id = (SELECT id FROM guard_subject)), 'blocked:operator:One person twice.', 'which is their decision from then on, with their reason');
+SELECT is((SELECT count(*)::int FROM public.referral_review_events WHERE attribution_id = (SELECT id FROM guard_subject) AND action = 'block' AND source = 'operator'), 1, 'and stands on the trail');
+SELECT is(public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'blocked', 'A reason.', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status', 'unchanged', 'blocking it again changes nothing');
+SELECT is((SELECT reward_state_reason FROM public.referral_attributions WHERE id = (SELECT id FROM guard_subject)), 'One person twice.', 'and leaves the reason that was given');
 
 SELECT is(
   public.set_referral_attribution_reward_state((SELECT id FROM guard_subject), 'eligible', '  A shared family laptop; two people.  ', 'c0000000-0000-4000-8000-0000000000e1') ->> 'status',

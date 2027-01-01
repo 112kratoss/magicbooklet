@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 const models = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
-  ...await original<typeof import('@/lib/prompt-enhancer')>(), callPromptEnhancer: models.call,
+  ...await original<typeof import('@/lib/prompt-enhancer')>(),
+  callPromptEnhancer: models.call,
+  callAdvancedPromptEnhancer: (_writer: string, ...ask: unknown[]) => models.call(...ask),
 }));
 
 import {
@@ -25,11 +27,13 @@ const SCENE: AnimeStudioScene = {
 /** Has a template write, and answers what stopped it, if anything did. */
 async function write(recipe: StudioRecipe, input: Partial<AnimeStudioWriteInput> = {}): Promise<unknown> {
   models.call.mockReset().mockResolvedValue({ enhancedPrompt: JSON.stringify(SCENE) });
-  return recipe.write({
+  const asked: AnimeStudioWriteInput = {
     idea: 'a fox', durationSeconds: 10, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
     ...(recipe.takes.pictures.max ? { pictureUrls: ['https://x.supabase.co/1.png'] } : {}),
     ...input,
-  }).then(() => null, (error: unknown) => error);
+  };
+  // A template may write in two parts: what the first one found is what the second goes on from.
+  return recipe.write(asked).then((scene) => (scene.unfinished ? recipe.write({ ...asked, begun: scene }) : scene)).then(() => null, (error: unknown) => error);
 }
 
 /** The instructions a template casts its scene by, whatever it asks the models before that. */

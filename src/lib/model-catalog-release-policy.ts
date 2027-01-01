@@ -1,5 +1,6 @@
 import { projectGenerationModelDescriptor } from './generation-model-catalog';
 import { parsePublishedModelDescriptor } from './generation-model-descriptor-parser';
+import { withModelAbout } from './model-about';
 import {
   catalogBytes,
   catalogSummary,
@@ -126,7 +127,7 @@ function measurePlatform(
   for (const kind of [null, 'image', 'video', 'motion']) {
     const summaries = models
       .filter((m) => kind === null || m.kind === kind)
-      .map(catalogSummary);
+      .map((model) => withModelAbout(catalogSummary(model)));
     for (let offset = 0; offset < summaries.length; offset++) {
       const page = {
         transportVersion: 1,

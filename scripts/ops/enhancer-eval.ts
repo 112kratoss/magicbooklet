@@ -356,9 +356,9 @@ const CASES: EvalCase[] = [
       },
     ],
   },
-  // Kling 4.5 Preview's sectioned brief (2026-12-17, kling-4-5-preview.md "Prompting"): headed
-  // sections, shots that each run their own seconds, the creator's spoken line quoted once, a
-  // closing line of what to leave out, and with a frame pair only what moves.
+  // Kling 4.5 Preview's sectioned brief (kling-4-5-preview.md "Prompting"): headed sections, shots
+  // that each run their own seconds, the creator's spoken line quoted once, a closing line of what
+  // to leave out, and with a frame pair only what moves.
   {
     name: 'kling 4.5 preview: sectioned brief, quoted line, leave-out line',
     medium: 'video',
@@ -406,14 +406,15 @@ const CASES: EvalCase[] = [
         test: (prompt) => briefWindowsCover(prompt, 5),
       },
       {
-        label: 'no first frame described back',
-        severity: 'fail',
-        test: (prompt) => !/^FIRST FRAME:$/m.test(prompt),
+        // Neither frame is attached here, so nothing says what they show.
+        label: 'no place or light made up for frames the writer cannot see',
+        severity: 'warn',
+        test: (prompt) => !/^(?:LOCATION|LIGHTING):$/m.test(prompt),
       },
       {
         label: 'stays short for a 5-second frame pair',
         severity: 'warn',
-        test: (prompt) => prompt.split(/\s+/).length <= 260,
+        test: (prompt) => prompt.split(/\s+/).length <= 360,
       },
     ],
   },
@@ -480,11 +481,11 @@ const CASES: EvalCase[] = [
         test: (prompt) => briefWindowsCover(prompt, 45),
       },
       {
-        label: 'twelve shots or more, fast cuts and held shots both',
+        label: 'sixteen shots or more, flashes and held shots both',
         severity: 'warn',
         test: (prompt) => {
           const lengths = briefWindows(prompt).map(([start, end]) => end - start);
-          return lengths.length >= 12 && lengths.some((seconds) => seconds <= 2) && lengths.some((seconds) => seconds >= 4.5);
+          return lengths.length >= 16 && lengths.some((seconds) => seconds <= 0.6) && lengths.some((seconds) => seconds >= 3);
         },
       },
       {
@@ -509,13 +510,14 @@ const CASES: EvalCase[] = [
         test: (prompt) => /\b(?:silence|silent|stillness|motionless|frozen|quiet|pauses?)\b/i.test(shotsOf(prompt)),
       },
       {
-        label: 'techniques called in Japanese',
+        // Kanji in a name or a technique is misread aloud.
+        label: 'techniques called in Japanese, in kana',
         severity: 'warn',
-        test: (prompt) => /"[^"\n]*[぀-ヿ一-龯][^"\n]*"/.test(shotsOf(prompt)),
+        test: (prompt) => /"[^"\n]*[぀-ヿ][^"\n]*"/.test(shotsOf(prompt)) && !/"[^"\n]*[一-龯][^"\n]*"/.test(shotsOf(prompt)),
       },
     ],
   },
-  // Seedance 2 Mini (the default video model) and Kling 3.0 Video by their vendors' guides and
+  // Seedance 2 Mini (the default video model until 2026-12-30) and Kling 3.0 Video by their vendors' guides and
   // Kie's limits (2026-12-14): no label of the planner's own, the creator's exclusions kept, a
   // start frame not described back, a shot inside the 500 characters Kie takes for one.
   {

@@ -783,6 +783,15 @@ describe('remixShowcasePostForRoute access gate', () => {
     expect(result.ok ? result.body.prefill.settings : null).toEqual(settings);
   });
 
+  it('refuses a film cut in Edit to everyone who may see it, in the contract’s words', async () => {
+    const serviceClient = createServiceClientMock({ generation: { ...PUBLIC_CREATOR_GENERATION, model: 'magicbooklet-edit', prompt: '', workflow_settings: {} } });
+    const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.editedFilm;
+    for (const actorUserId of ['creator-1', 'viewer-1']) {
+      expect(await remixShowcasePostForRoute({ actorUserId, referenceId: 'post-1', serviceClient: serviceClient.client, dependencies: createDependencies() }), actorUserId)
+        .toEqual({ ok: false, status: refusal.status, body: refusal.response });
+    }
+  });
+
   // A template's recipe and model are its author's (Studio shows the result's
   // model as `template-workflow`); its post offers no Remix, and this gate held
   // the editor open to anyone who asked.

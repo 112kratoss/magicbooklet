@@ -66,21 +66,22 @@ describe('S11 — the reorder can finish', () => {
 
   /**
    * The option removes a system gesture, so it is not a default to sprinkle.
-   * Four routes have earned it. Two set it in the root layout: this composer,
-   * whose reorder the pan terminated; and `create/[tool]`, whose exit has to
-   * flush an unsaved draft that a native pop would skip. Two are listed in
+   * Six routes have earned it. Four set it in the root layout: this composer
+   * and a project's, whose reorder the pan terminates; a project's shots, which
+   * turn on a horizontal drag and cover the navigation; and `create/[tool]`,
+   * whose exit has to flush an unsaved draft that a native pop would skip. Two are listed in
    * `ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS`, which the root navigator reads
    * because beside the rail it moves their edge swipe into the room as well:
    * `support`, where a message is pulled right to reply to it as in a chat app
    * (2026-11-22), and `post/[id]`, whose pager turns on a horizontal drag.
-   * Naming them makes a fifth use argue for itself here.
+   * Naming them makes a seventh use argue for itself here.
    */
   it('leaves every other route on the platform default', () => {
     const guarded = [...layout.matchAll(/fullScreenGestureEnabled:/g)].map((match) => {
       const before = layout.slice(0, match.index);
       return before.slice(before.lastIndexOf('name="')).match(/name="([^"]+)"/)?.[1];
     });
-    expect(guarded.sort()).toEqual(['create/[tool]', 'post/new']);
+    expect(guarded.sort()).toEqual(['create/[tool]', 'post/new', 'post/project', 'post/shots/[id]']);
     expect([...ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS].sort()).toEqual(['post/[id]', 'support']);
   });
 });
@@ -243,14 +244,18 @@ describe('S11 — the row, not the card, runs the drag', () => {
 
 describe('S11 — a removal can be taken back', () => {
   const undoBar = declaration(composer, 'function ComposerUndoBar({');
+  // What it draws, shared with a project's composer.
+  const sharedBar = readFileSync(path.join(__dirname, '../components/undo-bar.tsx'), 'utf8');
 
   // Undo and redo: "help people predict the results of undo ... modify the
   // labels to identify the result."
   it('names what comes back, in both the title and the control', () => {
     expect(describeComposerUndo('Cover')).toBe('Removed Cover');
     expect(describeComposerUndoAction('Media 2')).toBe('Undo removing Media 2');
-    expect(undoBar).toContain('{describeComposerUndo(entry.label)}');
-    expect(undoBar).toContain('accessibilityLabel={describeComposerUndoAction(entry.label)}');
+    expect(undoBar).toContain('said={describeComposerUndo(entry.label)}');
+    expect(undoBar).toContain('undoLabel={describeComposerUndoAction(entry.label)}');
+    expect(sharedBar).toContain('{said}</AppText>');
+    expect(sharedBar).toContain('accessibilityLabel={undoLabel}');
   });
 
   // "Provide undo and redo buttons only when necessary" — so the offer is not
@@ -322,7 +327,7 @@ describe('S11 — a removal can be taken back', () => {
 
   it('drops the offer when it is taken, dismissed, or the screen goes', () => {
     expect(composer).toContain('const dismissUndo = () => {');
-    expect(composer).toContain('accessibilityLabel="Dismiss undo"');
+    expect(sharedBar).toContain('accessibilityLabel="Dismiss undo"');
     expect(composer).toContain('if (undoTimerRef.current) clearTimeout(undoTimerRef.current);');
   });
 });

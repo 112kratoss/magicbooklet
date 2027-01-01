@@ -177,7 +177,7 @@ describe('the reports of an edit', () => {
       let at = 0;
       return () => (at += ms);
     };
-    const ids = (ms: number) => reportShots(doc, shots, every(ms)).map((report) => report.shot_id);
+    const ids = (ms: number) => reportShots(doc, shots, { now: every(ms) }).map((report) => report.shot_id);
     expect(ids(0)).toEqual(shots);
     expect(ids(LAYOUT_REPORT_TIME_MS)).toEqual(['sh1']);
     expect(ids(LAYOUT_REPORT_TIME_MS / 2)).toEqual(['sh1', 'x0']);
@@ -185,10 +185,37 @@ describe('the reports of an edit', () => {
 
   it('are at most four, in text, with the problems beside them', () => {
     const doc = ok(Array.from({ length: 6 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })), small());
-    const reports = reportShots(doc, ['sh1', 'x0', 'x1', 'x2', 'x3', 'x4'], () => 0);
+    const reports = reportShots(doc, ['sh1', 'x0', 'x1', 'x2', 'x3', 'x4'], { now: () => 0 });
     expect(reports.map((report) => report.shot_id)).toEqual(['sh1', 'x0', 'x1', 'x2']);
     expect(reports).toHaveLength(LAYOUT_REPORTS_PER_ANSWER);
     expect(reports[0]!.report).toMatch(/^SHOT sh1 "1A" 8s/);
-    for (const { problems } of reports) for (const problem of problems) expect(Object.keys(problem)).toEqual(['kind', 'severity', 'message']);
+    for (const { problems, warnings } of reports) for (const problem of [...problems, ...warnings]) expect(Object.keys(problem)).toEqual(['kind', 'severity', 'message']);
+  });
+
+  it('call the same things problems and warnings in the text and in the lists', () => {
+    // Ben stands where Ana does, and Ana crosses at a run called a walk.
+    const both = ok([
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0, z: 0, label: 'Ben' },
+      { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 2, x: 8, z: 0, gait: 'walk' }] },
+    ], small());
+    const [report] = reportShots(both, ['sh1']);
+    expect(report!.problems.length).toBeGreaterThan(0);
+    expect(report!.problems.every((problem) => problem.severity === 'error')).toBe(true);
+    expect(report!.warnings.map((warning) => [warning.kind, warning.severity])).toEqual([['gait_speed', 'warning']]);
+    const line = (start: string) => report!.report.split('\n').find((text) => text.startsWith(start))!;
+    expect(line('PROBLEMS')).toBe(`PROBLEMS: ${report!.problems.map((problem) => problem.message).join('; ')}`);
+    expect(line('WARNINGS')).toBe(`WARNINGS (advice): ${report!.warnings.map((warning) => warning.message).join('; ')}`);
+
+    // The case of the first real use: "PROBLEMS: none" beside a list that held the warnings.
+    const [slow] = reportShots(ok([{ op: 'set_camera', shotId: 'sh1', mark: { x: 2, y: 1.6, z: 9, lookAt: { x: 2, y: 1, z: 0 } } }, { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 8, x: 4, z: 0, gait: 'run' }] }], small()), ['sh1']);
+    expect(slow!.report).toContain('PROBLEMS: none');
+    expect(slow!.problems).toEqual([]);
+    expect(slow!.warnings).toHaveLength(1);
+
+    // Past the most a report gives, the text says how many more there are and gives what the list does.
+    const heap = ok(Array.from({ length: 8 }, (_, i) => ({ op: 'add_entity', sceneId: 'sc1', entityId: `p${i}`, assetId: 'person.man', x: -3, z: 0 })), small());
+    const [many] = reportShots(heap, ['sh1'], { reportOn: ['p0'] });
+    expect(many!.problems).toHaveLength(12);
+    expect(many!.report).toMatch(new RegExp(`${many!.problems[11]!.message.replace(/[()]/g, '\\$&')}; and \\d+ more`));
   });
 });

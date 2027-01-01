@@ -140,6 +140,8 @@ describe('backend ops dashboard', () => {
           issueCount: 2,
         },
       ],
+      alerts: [],
+      kieBalance: null,
       alertDelivery: {
         severity: 'degraded',
         dedupeKey: 'backend-alerts:degraded:GENERATION_STALLED_ACTIVE',
@@ -163,9 +165,29 @@ describe('backend ops dashboard', () => {
 
     expect(dashboard.status).toBe('degraded');
     expect(dashboard.alertDelivery.severity).toBe('degraded');
+    expect(dashboard.alerts).toEqual([
+      { source: 'health', severity: 'degraded', code: 'GENERATION_STALLED_ACTIVE', message: '1 active generation is stalled.' },
+      { source: 'costs', severity: 'warning', code: 'PROVIDER_DEPENDENCY_FAILURES', message: 'Provider failures exceeded warning threshold.' },
+      { source: 'moderation', severity: 'warning', code: 'MODERATION_QUEUE_AGE_WARNING', message: 'The moderation queue is ageing.' },
+    ]);
     expect(collectHealth).toHaveBeenCalledWith(client, now);
     expect(collectCosts).toHaveBeenCalledWith(client, now);
     expect(collectModeration).toHaveBeenCalledWith(client, now);
+  });
+
+  it('says nothing of the storage it could not measure, where a zero would read as nothing stored', () => {
+    const storageBytes = (costs: BackendCostReport) => buildBackendOpsDashboard({
+      health: backendHealth,
+      costs,
+      alerts: backendAlerts,
+    }).panels[1].metrics.storageBytes;
+
+    expect(storageBytes(backendCosts)).toBe(1024);
+    expect(storageBytes({
+      ...backendCosts,
+      storageGrowth: { recentObjectCount: 0, recentBytes: 0 },
+      issues: [{ severity: 'warning', code: 'STORAGE_GROWTH_UNAVAILABLE', message: 'Storage growth could not be measured.' }],
+    } as unknown as BackendCostReport)).toBeNull();
   });
 
   const lowKieBalance: KieBalanceStatus = {
@@ -216,6 +238,7 @@ describe('backend ops dashboard', () => {
       },
     });
     expect(low.panels[3].summary).toContain('845.32');
+    expect(low.kieBalance).toEqual(lowKieBalance);
 
     // Generations failing for want of Kie credits is still a warning here: the
     // dashboard answers 503 only for backend degradation, and a top-up is an

@@ -101,7 +101,7 @@ describe('production performance readiness', () => {
     expect(showcaseClient).toContain('mergeShowcaseFeedKeepingVisibleItems(');
     expect(showcaseClient).toMatch(/href="\/marketplace"[\s\S]*?prefetch={false}/);
     expect(readProjectFile('src/lib/preview-images.ts')).toContain('if (isGeneratedPreviewImage(src))');
-    expect(showcasePage).toContain('getInlineShowcasePriorityPoster(priorityVideoPoster.sourceUrl)');
+    expect(showcasePage).toContain('getInlineShowcasePriorityPoster(priorityPoster.sourceUrl)');
     expect(priorityPoster).toContain('SHOWCASE_PRIORITY_POSTER_MAX_BYTES = 64 * 1024');
     expect(priorityPoster).toContain("return `data:image/webp;base64,${Buffer.from(bytes).toString('base64')}`");
     // A client component's props are written into the flight data of every
@@ -178,23 +178,31 @@ describe('production performance readiness', () => {
     // page is dominated by the sheet rather than its content. The root
     // postinstall patches the third copy out (vercel/next.js#98110; the test
     // after this one): live on 2026-10-23, every page lost 160 KB. The three
-    // page targets budget decoded bytes explicitly, re-based that evening on
-    // the live documents by the rule the 2026-09-15 budgets used (the multiple
-    // of 16 KiB nearest 1.1 times the page): home 604,990 B, marketplace
-    // 410,806 B. /showcase moves with its first post: a video there inlines its
-    // poster (up to SHOWCASE_PRIORITY_POSTER_MAX_BYTES) in the HTML and again in
-    // the flight data, so the poster test after this one sets its budget, not
-    // its image-first 415,168 B. Encoded budgets are untouched: brotli matches
-    // the duplicate copies against the first, so the wire cost of inlining is
-    // about one compressed copy (~20 KB).
+    // page targets budget decoded bytes explicitly, by the rule the 2026-09-15
+    // budgets used (the multiple of 16 KiB nearest 1.1 times the page), re-based
+    // on the live documents of 2026-12-30: the sheet had grown from 160 KB a copy
+    // to 213 KB, and marketplace read 571,268 B. The home page and /showcase
+    // move with their first picture, which each inlines (up to
+    // SHOWCASE_PRIORITY_POSTER_MAX_BYTES) in the HTML and again in the flight
+    // data, so the poster test after this one sets their budgets. Encoded
+    // budgets are untouched: brotli matches the duplicate copies against the
+    // first, so the wire cost of inlining is about one compressed copy.
     const pageTargets = Object.fromEntries(
       budgets.load.targets
         .filter((target) => !target.path.startsWith('/api/'))
         .map((target) => [target.name, target as typeof target & { p95DecodedBytes?: number }]),
     );
-    expect(pageTargets['home-page']?.p95DecodedBytes).toBe(671_744);
-    expect(pageTargets['showcase-page']?.p95DecodedBytes).toBe(638_976);
-    expect(pageTargets['marketplace-page']?.p95DecodedBytes).toBe(458_752);
+    expect(pageTargets['home-page']?.p95DecodedBytes).toBe(999_424);
+    expect(pageTargets['showcase-page']?.p95DecodedBytes).toBe(835_584);
+    expect(pageTargets['marketplace-page']?.p95DecodedBytes).toBe(622_592);
+    // A feed page of twelve posts, by the same rule: 55,425 B signed out and
+    // 57,087 B for you (2026-12-28), 7 KB on the wire. A quarter of it is each
+    // media's `preview`, which repeats the media's own addresses: installed apps
+    // read them there first.
+    for (const { path, p95DecodedBytes } of [...budgets.load.targets, ...budgets.load.signedInTargets]
+      .filter((target) => target.path.startsWith('/api/showcase/feed')) as Array<{ path: string; p95DecodedBytes?: number }>) {
+      expect(p95DecodedBytes, path).toBe(65_536);
+    }
     expect(budgets.load.targets.every((target) => target.method === 'GET')).toBe(true);
     expect(budgets.load.targets.every((target) => target.path.startsWith('/'))).toBe(true);
     expect(budgets.load.targets.some((target) => target.path.includes('sort=recent'))).toBe(true);
@@ -231,26 +239,27 @@ describe('production performance readiness', () => {
     });
   });
 
-  it('leaves /showcase room under its decoded budget for the largest poster it inlines', () => {
+  it('leaves the home page and /showcase room under their decoded budgets for the largest poster they inline', () => {
     const packageJson = JSON.parse(readProjectFile('package.json')) as { scripts: Record<string, string> };
     const budgets = JSON.parse(readProjectFile('config/performance-budgets.json')) as {
       load: { targets: Array<{ name: string; p95DecodedBytes?: number }> };
     };
-    const showcaseBudget = budgets.load.targets.find((target) => target.name === 'showcase-page')?.p95DecodedBytes;
     const capKilobytes = Number(/SHOWCASE_PRIORITY_POSTER_MAX_BYTES = (\d+) \* 1024/
       .exec(readProjectFile('src/lib/showcase-priority-poster.ts'))?.[1]);
 
-    // When a video leads Explore's feed, the page inlines its poster (at most
+    // Both pages inline the first picture a phone shows (at most
     // SHOWCASE_PRIORITY_POSTER_MAX_BYTES) as a base64 data URL twice, in the
-    // bootstrap <img> and again in the flight props: 8/3 of its bytes, measured
+    // HTML's <img> and again in the flight props: 8/3 of its bytes, measured
     // on a production build on 2026-10-23 (24 KB added 65,540 B, 64 KB 174,773 B).
-    // While Next wrote the root sheet three times, any poster over 23.9 KB took
-    // /showcase past this budget. With the patch live, /showcase read 415,168 B
-    // with an image first (production, 2026-10-23 22:18 IST), so a poster at
-    // the cap brings it to ~590 KB, 8% under the budget.
-    const MEASURED_IMAGE_FIRST = 415_168;
+    // /showcase did so for a video alone until 2026-12-30, and the home page
+    // for the first post under its shelf. Read from production that day, the
+    // home page's own poster taken out.
+    const LIVE_WITHOUT_A_POSTER = { 'home-page': 733_418, 'showcase-page': 591_935 };
     const posterAtTheCap = 2 * (Math.ceil((capKilobytes * 1024) / 3) * 4 + 'data:image/webp;base64,'.length);
-    expect(MEASURED_IMAGE_FIRST + posterAtTheCap).toBeLessThan(showcaseBudget!);
+    for (const [name, bytes] of Object.entries(LIVE_WITHOUT_A_POSTER)) {
+      const budget = budgets.load.targets.find((target) => target.name === name)?.p95DecodedBytes;
+      expect(budget, name).toBe(Math.round(((bytes + posterAtTheCap) * 1.1) / 16_384) * 16_384);
+    }
     // So the patch has to keep applying, and the build has to say when it does not.
     expect(packageJson.scripts.postinstall).toContain('node scripts/build/patch-next-global-error-css.mjs');
     expect(packageJson.scripts['build:verify']).toContain('node scripts/build/check-inline-css-copies.mjs');

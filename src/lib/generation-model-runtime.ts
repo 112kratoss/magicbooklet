@@ -58,6 +58,10 @@ const REFERENCE_VIDEO_SECONDS_CAPS: Record<string, number> = {
   // bytedance/seedance-2-6: "Total duration of reference videos must not exceed 30 seconds", as
   // 2.5's. seedance-2-5-flash is sent no clip (generation-model-catalog.ts).
   'seedance-2-6': 30,
+  // bytedance/seedance-2-6-flash says it in 2.6's words; magi-2/reference-to-video: "all reference
+  // videos together can last at most 30 seconds".
+  'seedance-2-6-flash': 30,
+  'magi-2': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds".
   'wan-3.0': 15,
@@ -91,6 +95,10 @@ const REFERENCE_AUDIO_SECONDS_CAPS: Record<string, number> = {
   // seconds".
   'seedance-2-6': 30,
   'seedance-2-5-flash': 30,
+  // bytedance/seedance-2-6-flash the same; magi-2/reference-to-video: "all reference audio clips
+  // together at most 30 seconds".
+  'seedance-2-6-flash': 30,
+  'magi-2': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds" for audio too.
   'wan-3.0': 15,
@@ -117,9 +125,10 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   'seedance-2-fast',
   'seedance-2-mini',
   'seedance-2-5',
-  // seedance-2-6 and -2-5-flash say it in 2.5's words.
+  // seedance-2-6, -2-5-flash and -2-6-flash say it in 2.5's words.
   'seedance-2-6',
   'seedance-2-5-flash',
+  'seedance-2-6-flash',
   'wan-2.7',
   'kling-3.0-video',
   'veo-3.1',
@@ -145,6 +154,8 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   // kling-4.5-preview/image-to-video: `last_frame_url` "can only be used together with
   // `first_frame_url`; an end frame alone is not supported".
   'kling-4.5-preview',
+  // magi-2/image-to-video requires `first_frame_url`; `last_frame_url` is optional beside it.
+  'magi-2',
 ];
 
 /**
@@ -219,13 +230,18 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   'kling-4.0-flash': 10,
   // google/gemini-omni-flash-1-2: image_urls "max **6**".
   'gemini-omni-1.2-flash': 6,
-  // happywan/video: `reference_image_urls` takes 50; the app offers Wan 3.0's 10.
-  'happywan': 10,
-  'happywan-prime': 10,
+  // happywan/video and -prime: `reference_image_urls` takes 50.
+  'happywan': 50,
+  'happywan-prime': 50,
   // pixverse-v7/reference-to-video: `image_references` takes 30; muse/video-2-0:
   // `reference_images` takes 20. The app offers ten of each.
   'pixverse-v7': 10,
   'muse-video-2.0': 10,
+  // kling-4.5-preview/reference-to-video: `image_urls` takes 1 to 9.
+  'kling-4.5-preview': 9,
+  // bytedance/seedance-2-6-flash and magi-2/reference-to-video: `reference_image_urls` takes 10.
+  'seedance-2-6-flash': 10,
+  'magi-2': 10,
 };
 
 export const GENERATION_MODEL_VALIDATION_RULE_TYPES = [
@@ -320,6 +336,8 @@ const IMAGE_PROVIDER_MODELS: Record<ImageModelId, Record<string, string>> = {
     text: 'ideogram/v4-6-dev-text-to-image',
     reference: 'ideogram/v4-6-dev-edit',
   },
+  // docs/model-api-references/muse-image-2-0.md (2026-12-26): one id for text and pictures.
+  'muse-image-2.0': { default: 'muse/image-2-0' },
   'flux-2-pro': {
     text: 'flux-2/pro-text-to-image',
     reference: 'flux-2/pro-image-to-image',
@@ -457,8 +475,10 @@ const QWEN_IMAGE_ADAPTER_CONFIG: Record<string, unknown> = {
  * Deliberately NOT migratable with the current transform set: seedream-5-pro/lite
  * (resolution→quality ternary), ideogram-v3/-character (aspect→image_size value
  * map), wan-2.7-image/-pro (per-image bbox_list), grok-imagine-image (fields
- * conditional on reference presence). Video models need per-variant field sets
- * the adapter cannot yet express.
+ * conditional on reference presence). Nor a model that reads its pictures by place,
+ * kling-4.0-image (@image_1 …) and muse-image-2.0 (@Image1 …): a run on this adapter starts
+ * without startImageGeneration, which is what rewrites the names, and carries a legend the model
+ * does not read. Video models need per-variant field sets the adapter cannot yet express.
  */
 const KIE_TASK_IMAGE_ADAPTER_CONFIGS: Partial<Record<ImageModelId, Record<string, unknown>>> = {
   'imagen-4-fast': { settings: { aspectRatio: { field: 'aspect_ratio' } } },
@@ -686,12 +706,15 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     text: 'ltx/2-5-pro-text-to-video',
     image: 'ltx/2-5-pro-image-to-video',
   },
-  // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, or a start frame (and
-  // optionally an end frame) on image-to-video.
+  // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, a start frame (and
+  // optionally an end frame) on image-to-video, or reference pictures (2026-12-26). `finish`
+  // renders a preview again at 1080p from its task id, read strictly as Seedance 2.5's is.
   'kling-4.5-preview': {
     default: 'kling-4.5-preview/text-to-video',
     text: 'kling-4.5-preview/text-to-video',
     image: 'kling-4.5-preview/image-to-video',
+    reference: 'kling-4.5-preview/reference-to-video',
+    finish: 'kling-4.5-preview/draft-to-video',
   },
   // docs/model-api-references/pixverse-v7.md (2026-12-19): text, one start frame, or named
   // pictures, each on its own id; V7 has no transition endpoint.
@@ -703,6 +726,16 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
   },
   // docs/model-api-references/muse-video-2-0.md (2026-12-19): one id for text and pictures.
   'muse-video-2.0': { default: 'muse/video-2-0' },
+  // One id for text, frames and references (docs/model-api-references/seedance-2-6-flash.md).
+  'seedance-2-6-flash': { default: 'bytedance/seedance-2-6-flash' },
+  // docs/model-api-references/magi-2.md (2026-12-24): text, a start frame (and optionally an end
+  // frame), or reference pictures, clips and tracks, each on its own id.
+  'magi-2': {
+    default: 'magi-2/text-to-video',
+    text: 'magi-2/text-to-video',
+    image: 'magi-2/image-to-video',
+    reference: 'magi-2/reference-to-video',
+  },
 };
 
 function cloneJson<T>(value: T): T {
@@ -813,7 +846,8 @@ function imagePricingExpression(model: (typeof IMAGE_MODELS)[ImageModelId]): Pri
 
 function seedanceReferencePricing(
   model: (typeof VIDEO_MODELS)[
-    'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash'
+    | 'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash'
+    | 'seedance-2-6-flash'
   ],
 ): PricingExpression {
   return {
@@ -898,9 +932,11 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'seedance-2-5':
     // Kie bills 2.6 and 2.5 Flash as 2.5: with a clip, the lower rate × (clip seconds + output
     // seconds); without, the higher rate × output seconds (seedance-2-6.md). Flash is sent no
-    // clip yet, so only its no-clip rate is reached.
+    // clip yet, so only its no-clip rate is reached. 2.6 Flash takes clips and bills them the same
+    // way (seedance-2-6-flash.md).
     case 'seedance-2-6':
     case 'seedance-2-5-flash':
+    case 'seedance-2-6-flash':
       return seedanceReferencePricing(model);
     case 'kling-o3':
       return perSecond(lookup(
@@ -941,13 +977,17 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'happywan-prime':
     case 'ltx-2.5-fast':
     case 'ltx-2.5-pro':
-    // kling-4.5-preview: one rate per second of output by resolution, text and frames alike.
+    // kling-4.5-preview: one rate per second of output by resolution, text, frames and reference
+    // pictures alike.
     case 'kling-4.5-preview':
     // pixverse-v7: one rate per second of output by resolution, every shape, generated audio
     // included; no clip is sent, so no reference seconds are billed (pixverse-v7.md).
     case 'pixverse-v7':
     // muse-video-2.0: one rate per second of output at 720p (muse-video-2-0.md).
     case 'muse-video-2.0':
+    // magi-2: one rate per second of output at 1080p, sound or not; "reference images, videos and
+    // audio do not add to the price", so its clips' seconds are not billed (magi-2.md).
+    case 'magi-2':
       return perSecond(lookup(
         [selector('setting', 'resolution', { defaultValue: model.resolutions[0] })],
         model.pricing,
@@ -1096,8 +1136,9 @@ function validationConfigForModel(
   modelId: string,
 ): Record<string, unknown> {
   const rules: Array<Record<string, unknown>> = [];
-  // GPT Image 2 and 2.5 render some sizes at some shapes only (getImageResolutionOptions).
-  if (kind === 'image' && (modelId === 'gpt-image-2' || isGptImage25ModelId(modelId))) {
+  // GPT Image 2 and 2.5 render some sizes at some shapes only, and Muse Image 2.0 takes its size
+  // from a named shape only (getImageResolutionOptions).
+  if (kind === 'image' && (modelId === 'gpt-image-2' || modelId === 'muse-image-2.0' || isGptImage25ModelId(modelId))) {
     rules.push(...aspectRatioResolutionRules(modelId));
   }
   if (kind === 'image' && modelId === 'ideogram-character') {

@@ -22,6 +22,7 @@ import {
 
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
 import { catalogBeforeKieRules, operationsBeforeKieRules } from './fixtures/kie-rules-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-16-kie-sync: every live model was compared with Kie on 2026-12-16
@@ -76,8 +77,8 @@ const CHANGED = [
 // Today's build, read as it stood before the releases after this one: kie-rules-20261216 first
 // (the newest), then seedance-preview-20261216. Kling 4.5 Preview only adds a model this test never reads.
 const catalogs = {
-  web: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))),
-  mobile: catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }))),
+  web: catalogBeforeSeedancePreview(catalogBeforeKieRules(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })))),
+  mobile: catalogBeforeSeedancePreview(catalogBeforeKieRules(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })))),
 };
 const operations = operationsBeforeSeedancePreview(operationsBeforeKieRules(buildCodeGenerationModelOperations()));
 const entry = (modelId: string) => manifest.entries.find((candidate) => candidate.modelId === modelId)!;

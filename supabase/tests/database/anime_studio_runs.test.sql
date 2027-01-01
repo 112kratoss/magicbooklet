@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(11);
+select plan(17);
 
 select ok(
   not has_table_privilege('anon', 'public.anime_studio_runs', 'SELECT'),
@@ -89,6 +89,48 @@ select throws_ok(
 select lives_ok(
   $$update public.anime_studio_runs set status = 'needs_credits', resume_status = 'filming' where id = '00000000-0000-4000-8000-00000000a511'$$,
   'a credit stop with its resume point is kept'
+);
+
+select lives_ok(
+  $$update public.anime_studio_runs
+    set film_tries = '[{"at":"2026-12-26T09:00:00Z","refused":true,"characters":[{"names":["Ren"],"face":true}]}]'
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  'the films a run had refused are kept with it'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set film_tries = '{"refused":true}' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'they are a list, or nothing'
+);
+
+select is(
+  (select updates from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
+  '[]'::jsonb,
+  'a run has told nobody anything until it does'
+);
+
+select lives_ok(
+  $$update public.anime_studio_runs
+    set updates = '[{"at":"2026-12-27T09:00:00Z","text":"Got your idea."}]'
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  'what it tells the person is kept with it'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs
+    set updates = (select jsonb_agg(jsonb_build_object('at', n, 'text', 'x')) from generate_series(1, 61) as n)
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'and is no longer than the server keeps it'
+);
+
+select is(
+  (select edit_if_refused from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
+  true,
+  'a refused scene is edited and sent again unless the person says not'
 );
 
 select * from finish();

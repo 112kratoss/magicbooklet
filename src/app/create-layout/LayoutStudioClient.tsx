@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
+import { FileQuestion, MonitorUp, RefreshCw, TriangleAlert } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
@@ -12,19 +12,24 @@ import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-
 import { createLayoutAgentExport, type LayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { createLayoutStudioAssistant, layoutAssistantIsOffered, type LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
-import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
+import { layoutLeaveReturnsToEntry, type LayoutStart, layoutStudioAddress, type LayoutStudioOpen } from '@/lib/layout-list';
 import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
+  currentLayoutEntryPlace,
   forgetLayoutCreateKey,
+  forgetLayoutShownOnLeave,
   keepLayoutCreateKey,
+  keepLayoutMadeUnderKey,
+  keepLayoutShownUnderGuard,
+  LAYOUT_LEAVE_GUARD_KEY,
+  layoutEntryIsLeaveQuestions,
   readLayoutCreateKey,
   storedLayoutEntryState,
   withLayoutCreateMark,
-  type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
-import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
-import { layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
+import { isLayoutStudioPageCommand, isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
+import { layoutCommandRepeats, layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
   SAMPLE_LAYOUT_SCENE_ID,
@@ -35,10 +40,13 @@ import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { useLayoutAssistantStart } from '@/lib/use-layout-assistant-start';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
+import { createLayoutStudioModal, type LayoutStudioModal } from '@/lib/layout-studio-modal';
+import { createLayoutStudioPictures, type LayoutStudioPictures } from '@/lib/layout-studio-pictures';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { createLayoutStudioStore, creatorExportIsDrawing, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
 import { holdForLeaveGuard, useLeaveGuard } from '@/lib/use-leave-guard';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
+import { selectionSubjectIds } from '@/lib/layout-view-host';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
@@ -76,14 +84,20 @@ export interface LayoutStudio {
   follower: LayoutAgentFollower;
   /** The chat assistant. */
   assistant: LayoutStudioAssistant;
+  /** The transform the keyboard holds: G, R or S, until it is kept or put back. */
+  modal: LayoutStudioModal;
   /** Makes the clips an agent asks for, which the follower hears of. */
   agentExport: LayoutAgentExport;
+  /** The creator's own pictures, for the looks. */
+  pictures: LayoutStudioPictures;
   /** Carries the session on the studio's requests, for the account it was opened by. */
   requests: LayoutSessionFetch;
   /** The stored layout the page's address names, to be opened once the studio is up. */
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
   start: LayoutStart | null;
+  /** Leaving was chosen at the leave question: forgets what this studio's history entries were kept as showing. */
+  forgetEntries: (to: string | null) => void;
   /**
    * A new layout whose history entry carries a create key: it was changed here before, and its
    * first create may have landed. Asked about once, as the studio comes up.
@@ -92,17 +106,7 @@ export interface LayoutStudio {
 }
 
 /** The history entry the page is on, as the create key's keeping needs it. */
-function entryPlace(): LayoutEntryPlace {
-  const navigation = (window as { navigation?: { currentEntry?: { key?: unknown } | null } }).navigation;
-  const entryKey = navigation?.currentEntry?.key;
-  let storage: Storage | null = null;
-  try {
-    storage = window.sessionStorage;
-  } catch {
-    // A tab that may not use storage.
-  }
-  return { state: window.history.state, entryKey: typeof entryKey === 'string' && entryKey !== '' ? entryKey : null, storage };
-}
+const entryPlace = currentLayoutEntryPlace;
 
 const BLANK_SCENE_ID = 'scene-1';
 const BLANK_SHOT_ID = 'shot-1';
@@ -133,7 +137,9 @@ let pointerIsDown = false;
 function creatorIsMidGesture(): boolean {
   if (pointerIsDown) return true;
   const field = document.activeElement;
-  return field instanceof HTMLInputElement && (field.type === 'number' || field.type === 'text') && field.value !== field.defaultValue;
+  // The assistant's box is a text area too, and is never one of these: React keeps its two values the same.
+  const isWritten = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && (field.type === 'number' || field.type === 'text'));
+  return isWritten && field.value !== field.defaultValue;
 }
 
 /**
@@ -159,10 +165,21 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
   // Back and Forward) carries that layout's create key: the layout may exist, holding the work.
   const resumeKey = open.kind === 'new' ? readLayoutCreateKey(entryPlace()) : null;
   const resume = open.kind === 'new' && resumeKey ? { key: resumeKey, start: newLayoutState(open.from) } : null;
+  // The key the layout of this entry is made under, until that layout is stored.
+  let entryCreateKey: string | null = resumeKey;
+  // The key that layout was first stored under: what says, by that key, whose an entry is.
+  let madeUnderKey: string | null = null;
+  // The leave question's id a layout's address was last written under (`keepLayoutShownUnderGuard`).
+  let shownUnderGuardId: string | null = null;
+  // What the page's own history entry asks for. What the studio was opened as, until a layout's
+  // address is written on that entry itself: a new layout first stored with no leave question
+  // up. Written on the question's entry, it leaves the page's own entry as it was.
+  let entryOpen: LayoutStudioOpen = open;
   const store = createLayoutStudioStore(
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
+  const modal = createLayoutStudioModal(store, (text, tone) => controller.announce(text, tone));
   const requests = createLayoutSessionFetch(session);
   const api = createLayoutStudioApi(requests.fetch);
   const saves = createLayoutSaveCoordinator({
@@ -175,7 +192,9 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
         by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : by === 'agent' ? LAYOUT_STUDIO_WORDS.updatedByAgent : LAYOUT_STUDIO_WORDS.updatedElsewhere,
         patch,
       ),
-    isBusy: creatorIsMidGesture,
+    // A selection held by the keyboard is under the hand as a drag is.
+    // So is one held by the view's handles, also where the window was left with the button down.
+    isBusy: () => creatorIsMidGesture() || modal.active || controller.gizmoHeld,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
     // first, so it knows this studio by the new address; and the address is written by a state
@@ -183,12 +202,25 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // on as it is would change the address bar alone, and the router would write the old address
     // back at its next commit).
     onStored: (id) => {
-      forgetLayoutCreateKey(entryPlace());
+      const place = entryPlace();
+      // The first time this entry's key has a layout: kept by the key, for the entry a leave
+      // question may have left under this one, still saying "new".
+      if (entryCreateKey) {
+        keepLayoutMadeUnderKey(place, entryCreateKey, id);
+        madeUnderKey = entryCreateKey;
+      }
+      entryCreateKey = null;
+      // And every time the address is written on the leave question's entry: a layout first
+      // stored, or kept as a copy, while leaving was being asked about.
+      shownUnderGuardId = keepLayoutShownUnderGuard(place, id) ?? shownUnderGuardId;
+      if (!layoutEntryIsLeaveQuestions(place)) entryOpen = { kind: 'layout', id };
+      forgetLayoutCreateKey(place);
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
     },
     // Kept on the entry the new layout was opened on: read above when that entry is opened again.
     onCreateKey: (key) => {
+      entryCreateKey = key;
       keepLayoutCreateKey(entryPlace(), key);
       window.history.replaceState(withLayoutCreateMark(window.history.state, key), '', window.location.href);
     },
@@ -200,7 +232,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     api,
     deliver,
     // The assistant is the creator's work too: a message being answered, or its change still to be shown.
-    isBusy: () => creatorIsAtWork() || assistant.isAtWork(),
+    isBusy: () => creatorIsAtWork() || modal.active || controller.gizmoHeld || assistant.isAtWork(),
     say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
   });
   const follower = createLayoutAgentFollower({
@@ -222,7 +254,16 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),
   });
-  return { store, controller, saves, deliver, follower, assistant, agentExport, requests, openId, start, resume };
+  const pictures = createLayoutStudioPictures(requests.fetch);
+  // Leaving was chosen at the leave question, for the address this studio's own entry has now
+  // (`entryOpen`, which is not what the studio was opened as once a new layout was stored): the
+  // entry is taken at its address from here on, so the layout it names is the one that opens
+  // there. Not for any other way out (another page, the list, Back): the studio stays this
+  // entry's until the page it is left for is drawn.
+  const forgetEntries = (to: string | null): void => {
+    if (layoutLeaveReturnsToEntry(entryOpen, to)) forgetLayoutShownOnLeave(entryPlace(), shownUnderGuardId, madeUnderKey);
+  };
+  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, pictures, requests, openId, start, resume, forgetEntries };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -266,7 +307,8 @@ export default function LayoutStudioClient({
   const { leave } = useLeaveGuard({
     isDirty: needsAnAnswer || drawing,
     question: drawing && !needsAnAnswer ? LAYOUT_STUDIO_WORDS.leave.duringExport : LAYOUT_STUDIO_WORDS.leave.unsaved,
-    historyKey: 'layoutStudioLeaveGuard',
+    historyKey: LAYOUT_LEAVE_GUARD_KEY,
+    onLeave: studio.forgetEntries,
   });
   // A way out that is no link's own click. Asked about if the page is guarded now; else it steps
   // off the guard's entry, where there is one, and goes.
@@ -289,7 +331,12 @@ export default function LayoutStudioClient({
     if (resume) void layoutSavesSettled(LEAVE_WAIT_MS).then(() => saves.resumeCreate(resume.key, resume.start));
     // Leaving the page sends what is unsaved, as a request the browser finishes after the page.
     // It is registered for whoever reads the list of layouts next, which waits for it.
-    const onLeave = () => trackLayoutSave(saves.flush({ leaving: true }));
+    // What the keyboard holds is put back first: a copy that was being placed is not stored where
+    // it was made, inside its original.
+    const onLeave = () => {
+      studio.modal.cancel();
+      trackLayoutSave(saves.flush({ leaving: true }));
+    };
     const onHidden = () => {
       if (document.visibilityState === 'hidden') onLeave();
     };
@@ -383,11 +430,35 @@ export default function LayoutStudioClient({
     // Heard on the document, acted on only when pressed in the studio or with nothing focused: a
     // key pressed elsewhere in the app is not ours, and a key pressed before anything in the
     // studio has the focus (it goes to the body, never to the root) still is.
+    /** Gives the focus to a field of the studio's, now or once the step that draws it is on the page. */
+    const focusField = (name: string): void => {
+      const find = (): boolean => {
+        const field = root.querySelector<HTMLInputElement>(`[data-layout-studio-field="${name}"]`);
+        if (!field) return false;
+        field.focus();
+        field.select?.();
+        return true;
+      };
+      // The step that draws the field may not be on the page yet: asked again on each of the
+      // next frames, so a letter typed straight after the key is typed into the field.
+      let tries = 0;
+      const again = (): void => {
+        if (!find() && ++tries < 30) window.requestAnimationFrame(again);
+      };
+      if (!find()) window.requestAnimationFrame(again);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !layoutStudioHearsKey(event.target, root)) return;
+      // A held transform hears every key first: its axis letters and its digits are other
+      // things' keys, and none of them may remove, play or change step under the hand.
+      if (studio.modal.active) {
+        if (studio.modal.key({ key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, repeat: event.repeat })) event.preventDefault();
+        return;
+      }
       const command = layoutStudioCommandFor(
         {
           key: event.key,
+          code: event.code,
           shiftKey: event.shiftKey,
           altKey: event.altKey,
           ctrlKey: event.ctrlKey,
@@ -398,8 +469,19 @@ export default function LayoutStudioClient({
       );
       if (!command) return;
       event.preventDefault();
-      if (command.kind === 'openHelp') setHelpOpen(true);
-      else if (isLayoutStudioTransportCommand(command)) runLayoutStudioCommand(store, command);
+      // A key held down steps and turns on; it removes, copies and hides once.
+      if (event.repeat && !layoutCommandRepeats(command)) return;
+      if (isLayoutStudioPageCommand(command)) {
+        if (command.kind === 'openHelp') setHelpOpen(true);
+        // A save that failed is tried again by this key, as by "Save again": `flush` sends only what is unsaved.
+        else if (command.kind === 'saveNow') void (store.getState().saveState === 'failed' ? studio.saves.retry() : studio.saves.flush());
+        // The name is Stage's to change: with one subject selected the step comes first, as for the library.
+        else if (command.kind === 'rename') {
+          if (selectionSubjectIds(store.getState().selection).length === 1 && studio.controller.enterMode('stage')) focusField('name');
+        }
+        // The library is Stage's: the step comes first, and its search takes the focus once drawn.
+        else if (studio.controller.enterMode('stage')) focusField('library-search');
+      } else if (isLayoutStudioTransportCommand(command)) runLayoutStudioCommand(store, command);
       else runLayoutStudioEdit(studio, command);
     };
     document.addEventListener('keydown', onKeyDown);
@@ -418,6 +500,29 @@ export default function LayoutStudioClient({
             <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
               {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
             </Button>
+          }
+          className="max-w-xl"
+        />
+      </div>
+    );
+  }
+
+  if (loadState === 'outdated') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6" data-layout-studio="outdated">
+        <StatusCallout
+          icon={RefreshCw}
+          title={LAYOUT_STUDIO_WORDS.outdated.title}
+          body={LAYOUT_STUDIO_WORDS.outdated.body}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" onClick={() => window.location.reload()}>
+                {LAYOUT_STUDIO_WORDS.outdated.reload}
+              </Button>
+              <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
+                {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
+              </Button>
+            </div>
           }
           className="max-w-xl"
         />

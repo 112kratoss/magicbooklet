@@ -8,6 +8,7 @@ import clsx from 'clsx';
 
 import { getAccentClasses } from '@/components/DesignSystem';
 import { ModalSheet } from '@/components/ModalSheet';
+import { isRazorpayCheckout } from '@/components/razorpay-checkout-element';
 import {
   CREDIT_CHECKOUT_STATUS_COPY,
   preloadCreditPackCheckout,
@@ -17,15 +18,6 @@ import { packCoveringNeed, type CreditTopUpNeed } from '@/lib/credit-top-up';
 import { PRICING_PLANS } from '@/lib/pricing';
 
 const priceWords = (priceInr: number) => `₹${priceInr.toLocaleString('en-IN')}`;
-
-/**
- * Razorpay's checkout, which checkout.js draws in a container of its own under <body> and keeps
- * there between opens: made inert with the page beneath the sheet, a second sheet's checkout
- * would take no press or key.
- */
-const isRazorpayCheckout = (element: HTMLElement) => (
-  Array.from(element.classList).some((name) => name.startsWith('razorpay'))
-);
 
 /**
  * The packs the pricing page sells (`contracts/credit-packs-v1.json`), sold through the same

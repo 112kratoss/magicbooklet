@@ -3,7 +3,7 @@ import type { ImmersivePreviewItem } from './immersive-preview-view-model';
 import { mediaItemAspectRatio, mediaRectInScreen } from './media-zoom-transition';
 import { reelCaptionBottom } from './reel-progress-view-model';
 import { viewerTopBadgeTop } from './viewer-chrome';
-import { getViewerActionSlots, type ViewerActionSlotId } from './viewer-actions';
+import { getViewerActionSlots, type ViewerActionSlot, type ViewerActionSlotId } from './viewer-actions';
 import { windowClassFor } from './window-class';
 
 /**
@@ -139,6 +139,11 @@ export function reelRailSlotShape(id: ViewerActionSlotId): ReelRailSlotShape {
   return 'bare-labelled';
 }
 
+/** Whether a slot turns to the details page: Details, and a project's shots, which lead that page. */
+export function opensDetailsPage(slot: Pick<ViewerActionSlot, 'action'>): boolean {
+  return slot.action === 'view-details' || slot.action === 'view-shots';
+}
+
 /**
  * The shapes of what the rail draws for `item`, in order, the ••• last:
  * `getViewerActionSlots` less a Details slot for a post with no details page,
@@ -146,7 +151,7 @@ export function reelRailSlotShape(id: ViewerActionSlotId): ReelRailSlotShape {
  */
 export function reelRailShapes(item: ImmersivePreviewItem, { detailsPage = true }: { detailsPage?: boolean } = {}): ReelRailSlotShape[] {
   const shapes = getViewerActionSlots(item)
-    .filter((slot) => slot.id !== 'details' || (detailsPage && Boolean(item.details)))
+    .filter((slot) => !opensDetailsPage(slot) || (detailsPage && Boolean(item.details)))
     .map((slot) => reelRailSlotShape(slot.id));
   shapes.push('bare');
   return shapes;

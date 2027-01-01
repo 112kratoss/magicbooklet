@@ -44,6 +44,7 @@ import {
 } from '@/lib/agent-upload-publish-request';
 import {
   AGENT_PUBLISH_RECORD_CODES,
+  countAgentLayoutExportRequestsSince,
   countAgentPublicPublishesSince,
   hasOtherAgentChangedLayoutsSince,
   nextUtcMidnight,
@@ -67,17 +68,23 @@ import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
 import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
+import type { drawLayoutPictures } from '@/lib/layout-pictures';
+import { chooseLayoutClipDrawer, isLayoutClipThisServers, wakeLayoutClipDrawing } from '@/lib/layout-server-clip';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
 import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
+import { MCP_EDIT_INSTRUCTIONS, MCP_EDIT_TOOLS } from '@/lib/mcp-edit-tools';
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
+import { isValidElementHandle } from '@/lib/image-elements';
 import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
 import {
   readModelCatalogCurrent,
   readModelCatalogDetails,
   readModelCatalogPage,
 } from '@/lib/model-catalog-read-service';
+import { modelAbout } from '@/lib/model-about';
 import {
   ModelCatalogTransportError,
   decodeCatalogCursor,
@@ -104,8 +111,13 @@ import { getPromptEnhancementCost, promptEnhancerDeadlineMsForWait } from '@/lib
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
+import { changeEditWithOps, createEditFromOps, readEditForAgent, type EditMediaMemory } from '@/lib/video-edit-agent-service';
+import { readVideoEditFilm, requestVideoEditFilm, wakeFilmRunAfter } from '@/lib/video-edit-film-request-service';
+import { listVideoEdits } from '@/lib/video-edit-service';
+import { probeMediaFacts } from '@/lib/video-rendition';
 import {
   buildUnifiedGenerationQuoteInput,
+  MAX_INPUT_ASSETS,
   parseUnifiedGenerationRequest,
 } from '@/lib/unified-generation-start-service';
 
@@ -136,7 +148,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.4.0';
+export const MCP_SERVER_VERSION = '1.6.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -222,7 +234,13 @@ export type McpToolName =
   | 'get_layout'
   | 'edit_layout'
   | 'request_layout_export'
-  | 'get_layout_export';
+  | 'get_layout_export'
+  | 'list_edits'
+  | 'create_edit'
+  | 'get_edit'
+  | 'change_edit'
+  | 'make_film'
+  | 'get_film';
 
 export type McpToolCallRecord = {
   tool: McpToolName;
@@ -277,10 +295,34 @@ export type McpToolServices = {
   readLayoutProject: typeof readLayoutProject;
   createLayoutFromOps: typeof createLayoutFromOps;
   editLayoutWithOps: typeof editLayoutWithOps;
-  /** Clips of a layout an agent asks for and an open studio draws (`layout-export-request-service.ts`). */
+  /** A layout's shots drawn for the answer; loaded when first asked for, since it brings three.js. */
+  drawLayoutPictures: typeof drawLayoutPictures;
+  /** Clips of a layout an agent asks for (`layout-export-request-service.ts`). */
   requestLayoutExport: typeof requestLayoutExport;
+  /** The day's clips agents asked for, for the account: the count a deleted layout takes nothing from. */
+  countAgentLayoutExportRequestsSince: typeof countAgentLayoutExportRequestsSince;
+  /** Whether this server draws that clip or an open studio must, and the start of its drawing (`layout-server-clip.ts`). */
+  chooseLayoutClipDrawer: typeof chooseLayoutClipDrawer;
+  wakeLayoutClipDrawing: typeof wakeLayoutClipDrawing;
+  /** Whether a request that waits is this server's to draw. */
+  isLayoutClipThisServers: typeof isLayoutClipThisServers;
+  /** From a few frames drawn now; loaded when first asked for, as the pictures are. */
+  estimateLayoutClipMs: (doc: LayoutDoc, shotId: string) => Promise<number>;
   readLayoutExportRequest: typeof readLayoutExportRequest;
   readRequestedLayoutClip: typeof readRequestedLayoutClip;
+  /** The creator's video edits, read and written as the editor's routes do (`mcp-edit-tools.ts`). */
+  listVideoEdits: typeof listVideoEdits;
+  readEditForAgent: typeof readEditForAgent;
+  createEditFromOps: typeof createEditFromOps;
+  changeEditWithOps: typeof changeEditWithOps;
+  /** An edit's film, made by this server (`video-edit-film-request-service.ts`). */
+  requestVideoEditFilm: typeof requestVideoEditFilm;
+  readVideoEditFilm: typeof readVideoEditFilm;
+  wakeFilmRunAfter: typeof wakeFilmRunAfter;
+  /** How long a clip or a sound is, and how large a picture is, from its file's header. */
+  readMediaFacts: (url: string) => Promise<{ seconds: number | null; width: number | null; height: number | null }>;
+  /** What was read of them, for as long as this server runs. */
+  measuredMedia: EditMediaMemory;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -379,6 +421,8 @@ export type McpToolContext = {
   runAfterResponse?: RunAfterResponse;
 };
 
+const MEASURED_MEDIA: EditMediaMemory = new Map();
+
 export function defaultMcpToolServices(): McpToolServices {
   return {
     readModelCatalogCurrent,
@@ -408,9 +452,24 @@ export function defaultMcpToolServices(): McpToolServices {
     readLayoutProject,
     createLayoutFromOps,
     editLayoutWithOps,
+    drawLayoutPictures: async (...asked) => (await import('@/lib/layout-pictures')).drawLayoutPictures(...asked),
     requestLayoutExport,
+    countAgentLayoutExportRequestsSince,
+    chooseLayoutClipDrawer,
+    wakeLayoutClipDrawing,
+    isLayoutClipThisServers,
+    estimateLayoutClipMs: async (doc, shotId) => (await import('@/lib/layout-clip-render')).estimateLayoutClipMs(doc, shotId),
     readLayoutExportRequest,
     readRequestedLayoutClip,
+    listVideoEdits,
+    readEditForAgent,
+    createEditFromOps,
+    changeEditWithOps,
+    requestVideoEditFilm,
+    readVideoEditFilm,
+    wakeFilmRunAfter,
+    readMediaFacts: (url) => probeMediaFacts(url),
+    measuredMedia: MEASURED_MEDIA,
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -474,7 +533,7 @@ const INPUT_COUNTS = z.object({
   characters: z.int().min(0).optional(),
 }).describe('How many inputs of each kind the run will carry, so the quote prices them. Pictures counted here are read as references; for a run of a start frame (and an end frame) on a model whose get_model lists a referenceMode control, also send settings.referenceMode "frames".');
 const INPUT_METADATA = z.object({
-  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(64).optional()
+  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(MAX_INPUT_ASSETS).optional()
     .describe('The length of each reference clip in seconds, required for a slot get_model marks durationMetadata "required". It does not carry over to create_media, which takes each one as its input\'s duration_seconds. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),
 }).optional();
 const GENERATION_ID = z.uuid().describe('The generation_id create_media or list_creations gave.');
@@ -666,7 +725,7 @@ const listModelsTool = defineTool({
         model_id: model.id,
         kind: model.kind,
         display_name: model.displayName,
-        description: model.description,
+        description: modelAbout(model),
         badge: model.badge,
         recommended: model.recommended,
       }));
@@ -725,13 +784,14 @@ const getModelTool = defineTool({
       }
       // The compact descriptor the catalog route serves: the legacy `inputs` block is the
       // schema-v1 projection, superseded by inputModes and inputConstraints.
-      const { inputs: _legacyInputs, ...descriptor } = model;
+      const { inputs: _legacyInputs, ...published } = model;
       void _legacyInputs;
+      const descriptor = { ...published, description: modelAbout(model) };
       const controls = model.controls.map((control) => control.key).join(', ');
       return toolSuccess(
         [
           `${model.displayName} (${model.id}, ${model.kind}), catalog revision ${current.revision}.`,
-          model.description,
+          descriptor.description,
           controls ? `Settings: ${controls}.` : 'No settings to choose.',
           `Quote a run on it with quote_generation, naming catalog_revision ${current.revision}.`,
         ].join('\n'),
@@ -784,6 +844,39 @@ async function quote(context: McpToolContext, body: GenerationModelQuoteInput) {
   });
 }
 
+/**
+ * A refusal in the words an agent reads, with the fields it turns on: its own message says only
+ * that something is wrong ("Some model settings are no longer available."), and the field is what
+ * to change. No sentence is said twice: one the message holds is not said again, and one that
+ * several fields hold is said once, after all their names (a slot and the rule that counts it:
+ * `videoReferences, videos: …`). The plain count of all pictures (`images`, a rule's name and no
+ * slot) is left out beside `imageReferences`; other words of that rule are advice, and stay.
+ * `field_errors` carries every field beside it, for a client that reads data.
+ */
+function refusalWithFields(message: string, fieldErrors: unknown): string {
+  if (!isRecord(fieldErrors)) return message;
+  const said = new Set(sentencesOf(message));
+  const fieldsOf = new Map<string, string[]>();
+  for (const [field, words] of Object.entries(fieldErrors)) {
+    if (typeof words !== 'string') continue;
+    if (field === 'images' && 'imageReferences' in fieldErrors && PLAIN_PICTURE_COUNT.test(words)) continue;
+    for (const sentence of new Set(sentencesOf(words))) {
+      if (!said.has(sentence)) fieldsOf.set(sentence, [...(fieldsOf.get(sentence) ?? []), field]);
+    }
+  }
+  const sentencesFor = new Map<string, string[]>();
+  for (const [sentence, fields] of fieldsOf) {
+    const names = fields.join(', ');
+    sentencesFor.set(names, [...(sentencesFor.get(names) ?? []), sentence]);
+  }
+  return [message, ...[...sentencesFor].map(([names, sentences]) => `${names}: ${sentences.join(' ')}`)].join(' ');
+}
+
+/** The rule on all pictures where it only counts them: "… requires at most 10 images.", "… supports up to 5 reference images." */
+const PLAIN_PICTURE_COUNT = /(?:requires at (?:most|least)|supports up to) \d+ (?:reference )?images\.$/u;
+
+const sentencesOf = (words: string): string[] => words.split(/(?<=[.!?])\s+/u).filter(Boolean);
+
 function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGenerationModelQuote>>, { ok: false }>): CallToolResult {
   if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
   if (result.code === 'CATALOG_CHANGED') {
@@ -793,7 +886,7 @@ function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGeneration
     return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${result.error} Call list_models for the models on offer.`, { catalog_error: result.code });
   }
   if (result.code === 'INVALID_MODEL_SETTINGS') {
-    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error} Check the settings against get_model.`, { field_errors: result.fieldErrors });
+    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${refusalWithFields(result.error, result.fieldErrors)} Check the settings and input_counts against get_model.`, { field_errors: result.fieldErrors });
   }
   if (result.status >= 500) return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, result.error);
   return toolFailure(result.code, result.error, { field_errors: result.fieldErrors });
@@ -869,16 +962,62 @@ const LOST_CALL_WORDS = `If an earlier call for this run never answered, look fo
 const NEXT_TRY_WORDS = `The next try takes a new idempotency_key: this one is tied to this call and may be spent. ${LOST_CALL_WORDS}`;
 
 const CREATE_MEDIA_INPUT = z.object({
-  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
+  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example imageReferences, startFrame, endFrame): a slot\'s own key, under an input mode\'s slots, not the mode\'s key.'),
   kind: INPUT_KIND,
   url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
-  asset_id: z.string().min(1).max(200).optional().describe('A Magic Booklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
+  asset_id: z.string().min(1).max(200).optional().describe('The id of a prepared voice or character, which has no URL. A picture, clip or track is sent by its url: with an asset_id alone it is refused.'),
   duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
-  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects.'),
+  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, where get_model marks the slot supportsNaming: a reference picture, clip or track, or a named subject. @ and lowercase letters, digits or underscores, such as @red_coat, and no two alike but a subject\'s own pictures. In a clip\'s or a track\'s place the model is sent the words it reads that file by.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
 });
+
+/** The slots whose inputs go without a name when their handle is not one a prompt can mention. */
+const HANDLE_CHECKED_SLOTS: ReadonlySet<string> = new Set(['imageReferences', 'videoReferences', 'audioReferences']);
+
+/**
+ * The handles a clip or a track shares with another reference of the run. One mention is written as the
+ * words the model reads one file by, so the run would go with the other never named, and nothing would say
+ * so. Pictures alone may share one, as photos of one person do: each stands in the legend under it.
+ */
+function handlesSharedByClipsAndTracks(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Set<string> {
+  const holders = new Map<string, string[]>();
+  for (const { slot, handle } of inputs) {
+    const name = handle?.trim() ?? '';
+    if (HANDLE_CHECKED_SLOTS.has(slot) && isValidElementHandle(name)) holders.set(name, [...(holders.get(name) ?? []), slot]);
+  }
+  return new Set([...holders].flatMap(([name, slots]) => (
+    slots.length > 1 && slots.some((slot) => slot !== 'imageReferences') ? [name] : []
+  )));
+}
+
+/**
+ * The inputs a start would price and leave out, or send without the name the prompt calls them by,
+ * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
+ * empty one as none, and only a reference picture, clip or track is held to its form: the start puts
+ * a subject's right itself, and reads none on a frame.
+ */
+function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  const shared = handlesSharedByClipsAndTracks(inputs);
+  return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
+    ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
+      ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
+      : []),
+    ...(!input.asset_id && ['characters', 'preparedVoices'].includes(input.slot)
+      ? [[`inputs.${index}.asset_id`, 'A prepared voice or character is sent by its asset_id, and this input has none.'] as [string, string]]
+      : []),
+    ...(input.slot === 'subjectImages' && !input.handle?.trim()
+      ? [[`inputs.${index}.handle`, 'A subject\'s pictures are sent under its handle, the same on each, and this input has none.'] as [string, string]]
+      : []),
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
+      ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && shared.has(input.handle?.trim() ?? '')
+      ? [[`inputs.${index}.handle`, `More than one input has the handle ${input.handle!.trim()}, and the prompt names one file by it. Give each its own.`] as [string, string]]
+      : []),
+  ]));
+}
 
 const createMediaTool = defineTool({
   name: 'create_media',
@@ -888,7 +1027,7 @@ const createMediaTool = defineTool({
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
     'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged, every url in it as it was. If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.',
-    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
+    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or, for a prepared voice or character, its asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
     `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} credits per UTC day for a creator, all connected apps together: past that the answer is RATE_LIMITED with reset_at, and nothing is charged.`,
@@ -905,7 +1044,7 @@ const createMediaTool = defineTool({
       duration: z.number().positive().optional().describe('Seconds.'),
       settings: SETTINGS.optional(),
     })).max(20).optional().describe('A multi-shot story on models that support it; settings.duration must equal the shots\' total.'),
-    inputs: z.array(CREATE_MEDIA_INPUT).max(64).optional(),
+    inputs: z.array(CREATE_MEDIA_INPUT).max(MAX_INPUT_ASSETS).optional(),
     source_generation_id: z.uuid().optional().describe('The creation this run remixes, when it is one.'),
     expected_cost_credits: z.int().min(0).describe('The cost_credits quote_generation gave for this run. The run is refused, not charged more, if the price is higher now.'),
     idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), a url signed again included. One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out.'),
@@ -920,6 +1059,14 @@ const createMediaTool = defineTool({
         MCP_ERROR_CODES.INVALID_REQUEST,
         'idempotency_key is required: mint a UUID for this run, and send the same one only to repeat exactly this call.',
         { field_errors: { idempotency_key: 'Required.' } },
+      );
+    }
+    const unsendable = unsendableInputs(args.inputs ?? []);
+    if (Object.keys(unsendable).length > 0) {
+      return toolFailure(
+        MCP_ERROR_CODES.INVALID_REQUEST,
+        `${refusalWithFields('Some inputs cannot be sent as they are.', unsendable)} This call started nothing. Send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        { field_errors: unsendable },
       );
     }
     const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run', ` If this repeats a call that never answered, its run may have started. ${FIND_LOST_RUN_WORDS}`);
@@ -1030,7 +1177,7 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        `${refusalWithFields(message, result.body.fieldErrors)} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }
@@ -1203,7 +1350,7 @@ const getGenerationTool = defineTool({
         : `Run ${generationId} is still ${summary.status ?? 'running'} after ${waitSeconds} seconds. Call get_generation again with wait_seconds ${MCP_GENERATION_WAIT_SUGGESTED_SECONDS}.`;
     const result = toolSuccess(text, {
       ...summary,
-      prompt: typeof item.prompt === 'string' ? item.prompt : null,
+      prompt: stringOrNull(item.whole_prompt) ?? stringOrNull(item.prompt),
       failure_reason: failureReason,
       outputs,
     });
@@ -2800,12 +2947,13 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   deletePostTool,
   enhancePromptTool,
   ...MCP_LAYOUT_TOOLS,
+  ...MCP_EDIT_TOOLS,
 ];
 
 /**
  * The posting-only server's tools (`mcp-surfaces.ts`): staging a file, publishing, reading and
  * deleting a post, and listing the creator's creations. No tool here starts a run, prices one,
- * reads the model catalog, enhances a prompt or touches a layout, so nothing on that server
+ * reads the model catalog, enhances a prompt or touches a layout or an edit, so nothing on that server
  * generates media or spends a credit; `mcp-server-service.test.ts` holds the list to that.
  */
 export const MCP_POSTS_TOOL_NAMES: ReadonlyArray<McpToolName> = [
@@ -2847,6 +2995,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} of a creator\'s credits per UTC day, all connected apps together; past that create_media and enhance_prompt answer RATE_LIMITED with reset_at.`,
   UNTRUSTED_POST_TEXT_INSTRUCTION,
   MCP_LAYOUT_INSTRUCTIONS,
+  MCP_EDIT_INSTRUCTIONS,
 ].join(' ');
 
 export const MCP_POSTS_SERVER_INSTRUCTIONS = [

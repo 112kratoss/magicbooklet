@@ -3,11 +3,12 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { Check, ShieldOff } from 'lucide-react';
-import clsx from 'clsx';
 
 import { Text } from '@/components/DesignSystem';
 import type { SubjectReportTargetType } from '@/lib/moderation-ops';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
+
+import { useAdminNotice } from '../../AdminNotice';
 
 type PostAction = 'take_down' | 'dismiss';
 type SubjectAction = 'resolve' | 'dismiss';
@@ -21,7 +22,7 @@ type Outcome = {
   externalMediaRevocationRequired?: boolean;
   commentRemoved?: boolean;
   templateDisabled?: boolean;
-  postsShowingSameCreations?: unknown;
+  postsShowingSameCreations?: string[];
 };
 
 /**
@@ -70,23 +71,23 @@ function describeOutcome(payload: Outcome): string {
   if (others > 0) {
     parts.push(
       `STILL ON SHOW: ${others} other post${others === 1 ? '' : 's'} of this creator show${others === 1 ? 's' : ''} `
-      + 'the same creation. Look at each under Content, or remove the creation itself on the creator\'s page, which hides them all.',
+      + 'the same creation. Look at each under Posts, or remove the creation itself on the creator\'s page, which hides them all.',
     );
   }
 
   return parts.join(' ');
 }
 
-function useDecision(endpoint: string) {
+function useDecision(endpoint: string, postId?: string) {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
+  const say = useAdminNotice();
 
   async function submit(body: Record<string, unknown>, label: string) {
     setPending(label);
     setError(null);
-    setResult(null);
+    say(null);
 
     try {
       const response = await fetch(endpoint, {
@@ -101,7 +102,15 @@ function useDecision(endpoint: string) {
         return;
       }
 
-      setResult(describeOutcome(payload));
+      say({
+        text: describeOutcome(payload),
+        link: postId ? { href: `/admin/posts?q=${postId}`, label: 'See the post' } : undefined,
+        // Only a take-down, a repeated one included, looks again at what is left to do about the post.
+        about: payload.mediaRevocationVerified ? postId : undefined,
+        // Media to revoke by hand is done with by no action here: that line stays until it is closed.
+        waitsFor: payload.externalMediaRevocationRequired ? undefined : payload.postsShowingSameCreations,
+        dealtWith: payload.status === 'taken_down' && postId ? [postId] : undefined,
+      });
       router.refresh();
     } catch {
       setError('Action failed. Check your connection and try again.');
@@ -110,11 +119,11 @@ function useDecision(endpoint: string) {
     }
   }
 
-  return { pending, error, result, submit };
+  return { pending, error, submit };
 }
 
-export function PostReportActions({ reportId }: { reportId: string }) {
-  const { pending, error, result, submit } = useDecision('/api/admin/moderation/post-reports');
+export function PostReportActions({ reportId, postId }: { reportId: string; postId: string }) {
+  const { pending, error, submit } = useDecision('/api/admin/moderation/post-reports', postId);
   const [note, setNote] = useState('');
   // The queue is drawn on the server, and a note typed before the page's script ran never reached
   // this state: the box showed it while the actions stayed disabled (2026-11-06).
@@ -167,19 +176,6 @@ export function PostReportActions({ reportId }: { reportId: string }) {
       {error ? (
         <p role="alert" className="mt-2 text-sm font-semibold text-[var(--ui-accent-danger)]">{error}</p>
       ) : null}
-      {result ? (
-        <p
-          role="status"
-          className={clsx(
-            'mt-2 rounded-xl px-3 py-2 text-sm font-semibold',
-            result.includes('ACTION STILL REQUIRED')
-              ? 'bg-[rgba(255,196,107,0.12)] text-[#ffc46b]'
-              : 'bg-[rgba(94,233,164,0.10)] text-[#5ee9a4]',
-          )}
-        >
-          {result}
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -191,7 +187,7 @@ export function SubjectReportActions({
   reportId: string;
   targetType?: SubjectReportTargetType;
 }) {
-  const { pending, error, result, submit } = useDecision('/api/admin/moderation/subject-reports');
+  const { pending, error, submit } = useDecision('/api/admin/moderation/subject-reports');
   const [note, setNote] = useState('');
   // A note typed before the page's script ran, as in PostReportActions.
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -253,19 +249,6 @@ export function SubjectReportActions({
 
       {error ? (
         <p role="alert" className="mt-2 text-sm font-semibold text-[var(--ui-accent-danger)]">{error}</p>
-      ) : null}
-      {result ? (
-        <p
-          role="status"
-          className={clsx(
-            'mt-2 rounded-xl px-3 py-2 text-sm font-semibold',
-            result.includes('ACTION STILL REQUIRED')
-              ? 'bg-[rgba(255,196,107,0.12)] text-[#ffc46b]'
-              : 'bg-[rgba(94,233,164,0.10)] text-[#5ee9a4]',
-          )}
-        >
-          {result}
-        </p>
       ) : null}
     </div>
   );

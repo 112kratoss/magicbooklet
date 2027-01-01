@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { CloseGlyph } from '@/lib/platform-glyphs';
+import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -19,6 +20,7 @@ export function UnlockRemixPrompt({
   onClose,
   onUnlocked,
   authReturnTo,
+  priceNow = null,
   visible,
 }: {
   authReturnTo?: string;
@@ -26,6 +28,8 @@ export function UnlockRemixPrompt({
   item: ImmersivePreviewItem | null;
   onClose: () => void;
   onUnlocked: (item: ImmersivePreviewItem) => void | Promise<void>;
+  /** The recipe's price where the press that opened this has just read it: the item's own can be behind. */
+  priceNow?: number | null;
   visible: boolean;
 }) {
   const theme = useAppTheme();
@@ -51,7 +55,7 @@ export function UnlockRemixPrompt({
         postId: unlock.postId,
         resourceId: unlock.resourceId,
         accessMode: unlock.accessMode,
-        priceUsdCents: typeof resource?.priceUsdCents === 'number' ? resource.priceUsdCents : null,
+        priceUsdCents: priceNow ?? (typeof resource?.priceUsdCents === 'number' ? resource.priceUsdCents : null),
         priceLabel: unlock.priceLabel,
       }
       : null,
@@ -59,6 +63,8 @@ export function UnlockRemixPrompt({
   const accent: ToolAccent = unlock?.accessMode === 'free' ? 'workflow' : 'commerce';
   const accentValue = accentColor(accent, theme.colors);
   const resourceKinds = unlock?.resourceKinds ?? [];
+  // On media made elsewhere the recipe holds a link out, not a remix here: said before it is paid for.
+  const remixesElsewhere = Boolean(item?.platformRemix);
   // The price the hook holds: the feed's, or the one the server answered with
   // when the creator repriced since the feed was read (S3).
   const priceLabel = bundleUnlock.priceLabel ?? unlock?.priceLabel ?? null;
@@ -106,11 +112,16 @@ export function UnlockRemixPrompt({
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
             <View style={{ flex: 1, gap: 5 }}>
               <Text style={{ color: theme.colors.faint, ...appTheme.type.label, textTransform: 'uppercase' }}>
-                Remix locked
+                {remixesElsewhere ? PLATFORM_REMIX_WORDS.link : 'Remix locked'}
               </Text>
               <Text style={{ color: theme.colors.text, ...appTheme.type.cardTitle, fontWeight: '800' }}>
                 Unlock the recipe to remix
               </Text>
+              {remixesElsewhere ? (
+                <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm }}>
+                  {`${PLATFORM_REMIX_WORDS.withRecipeHint}.`}
+                </Text>
+              ) : null}
             </View>
             <IconButton icon={CloseGlyph} label="Close unlock prompt" onPress={onClose} />
           </View>
@@ -125,7 +136,9 @@ export function UnlockRemixPrompt({
                   {unlock.title || item.title}
                 </Text>
                 <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm }}>
-                  {unlock.previewText || 'Unlock the recipe behind this post, then remix it in the editor.'}
+                  {unlock.previewText || (remixesElsewhere
+                    ? 'The prompt, files and notes behind this result.'
+                    : 'Unlock the recipe behind this post, then remix it in the editor.')}
                 </Text>
               </View>
               {priceLabel ? (

@@ -91,10 +91,18 @@ describe('refreshUnlockedBundleCaches', () => {
       showcaseItems: [feedItem()],
     });
     queryClient.setQueryData<ShowcasePostResponse>(['showcase-post', 'post-123', 'buyer-1'], { success: true, item: feedItem() });
+    // The post a reel looked up on its own, and one it looked for and did not find.
+    queryClient.setQueryData(['showcase-lane-selection', 'post-123', 'buyer-1'], feedItem());
+    queryClient.setQueryData(['creator-reel-selection', 'post-123', 'buyer-1'], feedItem());
+    queryClient.setQueryData(['showcase-lane-selection', 'post-gone', 'buyer-1'], null);
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
     await refreshUnlockedBundleCaches(queryClient, { postId: 'post-123', resourceId: 'asset-123' });
 
+    for (const key of ['showcase-lane-selection', 'creator-reel-selection']) {
+      expect(queryClient.getQueryData<ShowcaseFeedItem>([key, 'post-123', 'buyer-1'])?.canRemix).toBe(true);
+    }
+    expect(queryClient.getQueryData(['showcase-lane-selection', 'post-gone', 'buyer-1'])).toBeNull();
     const feedPage = queryClient.getQueryData<InfiniteData<ShowcaseFeedResponse>>(['showcase-feed', 'infinite', 'buyer-1']);
     expect(feedPage?.pages[0]?.items.map((item) => item.canRemix)).toEqual([true, false]);
     const saved = queryClient.getQueryData<InfiniteData<ShowcaseFeedResponse>>(['profile-saved-media', 'buyer-1']);

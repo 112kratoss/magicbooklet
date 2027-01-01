@@ -2,6 +2,8 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { runPagedQuery } from '@/lib/admin-paged-query';
+
 /**
  * A single "who did what" feed across every operator action.
  *
@@ -15,19 +17,27 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * in memory and paged from the merged list, the same way the revenue rails are.
  * `PER_SOURCE_LIMIT` bounds each fetch; `truncated` reports when a source hit
  * it, because a quietly capped audit log is worse than none.
+ *
+ * Opening something that is not on show is the exception. Looks are many and
+ * decisions few: mixed in, a day's review would bury the decisions, and the
+ * newest `PER_SOURCE_LIMIT` would be all there was to read. So they are listed
+ * only when asked for, a page at a time from their own table.
  */
 
 const PER_SOURCE_LIMIT = 250;
 
-export type AdminActivityKind =
-  | 'credit-adjustment'
-  | 'user-sanction'
-  | 'post-moderation'
-  | 'subject-moderation'
-  | 'generation-moderation'
-  | 'contact-triage'
-  | 'payout'
-  | 'referral-review';
+export const ADMIN_ACTIVITY_KINDS = [
+  'credit-adjustment',
+  'user-sanction',
+  'post-moderation',
+  'subject-moderation',
+  'generation-moderation',
+  'contact-triage',
+  'payout',
+  'referral-review',
+  'media-view',
+] as const;
+export type AdminActivityKind = (typeof ADMIN_ACTIVITY_KINDS)[number];
 
 export type AdminActivityEntry = {
   id: string;
@@ -42,7 +52,7 @@ export type AdminActivityEntry = {
   /**
    * A timestamp belonging to the detail rather than to the action — currently
    * only a suspension's expiry. Kept raw so the page formats it with the same
-   * UTC formatter as every other date, instead of a bare ISO string leaking
+   * formatter as every other date, instead of a bare ISO string leaking
    * into the middle of a sentence.
    */
   summaryUntil: string | null;
@@ -78,12 +88,52 @@ function creditSummary(row: Record<string, unknown>): string {
   return parts.join(', ') || 'no balance change';
 }
 
+async function collectMediaViews(
+  client: SupabaseClient,
+  { offset, pageSize, since }: { offset: number; pageSize: number; since?: string },
+): Promise<AdminActivityFeed> {
+  const page = await runPagedQuery<Record<string, unknown>>((from, to) => {
+    let query = client
+      .from('admin_media_views')
+      .select('id, reviewer_id, subject_type, subject_id, owner_user_id, created_at', { count: 'exact' });
+    if (since) query = query.gte('created_at', since);
+    return query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to);
+  }, { offset, pageSize });
+
+  return {
+    entries: page.rows.map((row) => {
+      const isPost = row.subject_type === 'post';
+      return {
+        id: `media-view-${row.id}`,
+        kind: 'media-view' as const,
+        at: String(row.created_at ?? ''),
+        reviewerId: (row.reviewer_id as string | null) ?? null,
+        action: isPost ? 'opened a private post' : 'opened a private generation',
+        subjectUserId: (row.owner_user_id as string | null) ?? null,
+        summary: `${isPost ? 'Post' : 'Generation'} ${String(row.subject_id ?? '').slice(0, 8)}…`,
+        summaryUntil: null,
+        rationale: null,
+      };
+    }),
+    total: page.total,
+    offset: page.offset,
+    pageSize,
+    truncated: false,
+  };
+}
+
 export async function collectAdminActivity(
   client: SupabaseClient,
-  options: { offset?: number; pageSize?: number } = {},
+  options: { offset?: number; pageSize?: number; kind?: AdminActivityKind; since?: string } = {},
 ): Promise<AdminActivityFeed> {
   const pageSize = Math.min(Math.max(options.pageSize ?? 50, 1), 200);
   const requestedOffset = Math.max(options.offset ?? 0, 0);
+  if (options.kind === 'media-view') {
+    return collectMediaViews(client, { offset: requestedOffset, pageSize, since: options.since });
+  }
 
   const [
     credits,
@@ -162,8 +212,8 @@ export async function collectAdminActivity(
   const contactRows = rows(contact);
   const referralReviewRows = rows(referralReviews);
 
-  const entries: AdminActivityEntry[] = [
-    ...creditRows.map((row) => ({
+  const sources: AdminActivityEntry[][] = [
+    creditRows.map((row) => ({
       id: `credit-${row.id}`,
       kind: 'credit-adjustment' as const,
       at: String(row.created_at ?? ''),
@@ -174,7 +224,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
-    ...sanctionRows.map((row) => ({
+    sanctionRows.map((row) => ({
       id: `sanction-${row.id}`,
       kind: 'user-sanction' as const,
       at: String(row.created_at ?? ''),
@@ -185,7 +235,7 @@ export async function collectAdminActivity(
       summaryUntil: row.action === 'reinstate' ? null : (row.suspended_until as string | null) ?? null,
       rationale: (row.reason as string | null) ?? null,
     })),
-    ...postRows.map((row) => ({
+    postRows.map((row) => ({
       id: `post-report-${row.id}`,
       kind: 'post-moderation' as const,
       at: String(row.reviewed_at ?? ''),
@@ -196,7 +246,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.resolution_note as string | null) ?? null,
     })),
-    ...proactivePostRows.map((row) => ({
+    proactivePostRows.map((row) => ({
       id: `post-action-${row.id}`,
       kind: 'post-moderation' as const,
       at: String(row.created_at ?? ''),
@@ -211,7 +261,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
-    ...subjectRows.map((row) => ({
+    subjectRows.map((row) => ({
       id: `subject-report-${row.id}`,
       kind: 'subject-moderation' as const,
       at: String(row.reviewed_at ?? ''),
@@ -222,7 +272,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.resolution_note as string | null) ?? null,
     })),
-    ...payoutRows.map((row) => ({
+    payoutRows.map((row) => ({
       id: `payout-${row.id}`,
       kind: 'payout' as const,
       at: String(row.resolved_at ?? ''),
@@ -233,7 +283,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.resolution_note as string | null) ?? null,
     })),
-    ...generationRows.map((row) => ({
+    generationRows.map((row) => ({
       id: `generation-${row.id}`,
       kind: 'generation-moderation' as const,
       at: String(row.created_at ?? ''),
@@ -244,7 +294,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
-    ...contactRows.map((row) => ({
+    contactRows.map((row) => ({
       id: `contact-${row.id}`,
       kind: 'contact-triage' as const,
       at: String(row.handled_at ?? ''),
@@ -255,7 +305,7 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.handled_note as string | null) ?? null,
     })),
-    ...referralReviewRows.map((row) => ({
+    referralReviewRows.map((row) => ({
       id: `referral-review-${row.id}`,
       kind: 'referral-review' as const,
       at: String(row.created_at ?? ''),
@@ -268,7 +318,14 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
-  ].sort((left, right) => right.at.localeCompare(left.at));
+  ];
+
+  const since = options.since ? Date.parse(options.since) : null;
+  const listed = sources.map((source) => source.filter((entry) => (
+    (!options.kind || entry.kind === options.kind)
+    && (since === null || Date.parse(entry.at) >= since)
+  )));
+  const entries = listed.flat().sort((left, right) => right.at.localeCompare(left.at));
 
   // Matches runPagedQuery's contract: an offset past the end shows the first
   // page rather than an empty table.
@@ -279,17 +336,8 @@ export async function collectAdminActivity(
     total: entries.length,
     offset,
     pageSize,
-    truncated: [
-      creditRows,
-      sanctionRows,
-      postRows,
-      proactivePostRows,
-      subjectRows,
-      payoutRows,
-      generationRows,
-      contactRows,
-      referralReviewRows,
-    ]
-      .some((source) => source.length >= PER_SOURCE_LIMIT),
+    // A source read to its cap has older rows only when none of what was read
+    // fell outside the window: one that did is already past the window's start.
+    truncated: listed.some((source) => source.length >= PER_SOURCE_LIMIT),
   };
 }

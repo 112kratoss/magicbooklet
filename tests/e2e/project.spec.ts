@@ -99,7 +99,17 @@ test.describe('making a project', () => {
   const order = (page: Page) => page.locator('[data-shot-row]').evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.shotRow!));
   const ids = CREATIONS.map(({ id }) => id);
 
-  /** Takes the second shot by its handle and carries it to the first place, then to the last, past the window's foot. */
+  /** The page has stopped going on under the hand. */
+  async function pageRests(page: Page) {
+    let at = Number.NaN;
+    await expect.poll(async () => {
+      const before = at;
+      at = await page.evaluate(() => window.scrollY);
+      return at - before;
+    }, { intervals: [150], timeout: 15_000 }).toBe(0);
+  }
+
+  /** Takes the second shot by its handle and carries it to the last place, past the window's foot, then to the first, past its head. */
   async function carry(page: Page, hand: { down: (x: number, y: number) => Promise<void>; move: (x: number, y: number) => Promise<void>; up: () => Promise<void> }) {
     const held = page.locator(`[data-shot-row="${ids[1]}"]`);
     await page.locator('[data-shot-row]').first().evaluate((row) => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -114,21 +124,28 @@ test.describe('making a project', () => {
         await page.waitForTimeout(16);
       }
     };
+    // Held at an edge, it scrolls the page until the list ends there, and no further: the shot stops
+    // with the list, and a page that went on left the hand holding nothing.
+    const inSight = async () => {
+      await pageRests(page);
+      const seen = (await held.boundingBox())!;
+      expect(seen.y).toBeGreaterThanOrEqual(0);
+      expect(seen.y + seen.height).toBeLessThanOrEqual(height);
+      expect(await page.evaluate(([left, top]) => (
+        document.elementFromPoint(left!, top!)?.closest<HTMLElement>('[data-shot-row]')?.dataset.shotRow ?? null
+      ), [seen.x + 20, seen.y + seen.height / 2])).toBe(ids[1]);
+    };
+    const { height } = page.viewportSize()!;
     await hand.down(x, y);
-    await glide(y - 120);
-    await expect.poll(async () => (await order(page))[0]).toBe(ids[1]);
-    const foot = page.viewportSize()!.height;
-    await glide(foot - 90);
-    // Held there, it scrolls the page until the list ends; and it stays in sight, over the save bar.
+    await glide(height - 90);
     await expect.poll(async () => (await order(page)).at(-1), { timeout: 15_000 }).toBe(ids[1]);
-    const seen = (await held.boundingBox())!;
-    expect(seen.y).toBeGreaterThanOrEqual(0);
-    expect(seen.y + seen.height).toBeLessThanOrEqual(foot);
-    expect(await page.evaluate(([left, top]) => (
-      document.elementFromPoint(left!, top!)?.closest<HTMLElement>('[data-shot-row]')?.dataset.shotRow ?? null
-    ), [seen.x + 20, seen.y + seen.height / 2])).toBe(ids[1]);
-    await hand.up();
+    await inSight();
     expect(await order(page)).toEqual([ids[0], ...ids.slice(2), ids[1]]);
+    await glide(40);
+    await expect.poll(async () => (await order(page))[0], { timeout: 15_000 }).toBe(ids[1]);
+    await inSight();
+    await hand.up();
+    expect(await order(page)).toEqual([ids[1], ids[0], ...ids.slice(2)]);
   }
 
   test('a shot is carried to either end of the list, and the project is sent in that order', async ({ page }, testInfo) => {
@@ -142,13 +159,16 @@ test.describe('making a project', () => {
     await page.screenshot({ path: testInfo.outputPath('project-editor.png') });
 
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('The bell before the ring');
-    await page.getByRole('radio', { name: /^Private/ }).check({ force: true });
+    // On its label, which the save bar may be over: a click waits until nothing covers it.
+    const inPrivate = page.getByRole('radio', { name: /^Private/ });
+    await page.locator('label').filter({ has: inPrivate }).click();
+    await expect(inPrivate).toBeChecked();
     await page.getByTestId('project-save').click();
     await expect(page).toHaveURL(/\/creations\?view=posts/, COLD_PAGE);
     expect(sent).toHaveLength(1);
     const field = (name: string) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(sent[0]!)?.[1];
     expect(field('project')).toBe('true');
-    expect(JSON.parse(field('generationIds')!)).toEqual([ids[0], ...ids.slice(2), ids[1]]);
+    expect(JSON.parse(field('generationIds')!)).toEqual([ids[1], ids[0], ...ids.slice(2)]);
     expect(field('visibility')).toBe('private');
   });
 

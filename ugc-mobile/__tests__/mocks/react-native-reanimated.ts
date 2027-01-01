@@ -118,6 +118,13 @@ export function withSequence<T>(...animations: T[]) {
 
 export function cancelAnimation(_value: SharedValue<unknown>) {}
 
+/** Nothing in a rendered test tree has been laid out, which is what `null` says. */
+export function measure(_ref: unknown): { x: number; y: number; width: number; height: number; pageX: number; pageY: number } | null {
+  return null;
+}
+
+export function scrollTo(_ref: unknown, _x: number, _y: number, _animated: boolean) {}
+
 /** Curves are identity here: a rendered tree only ever shows the settled value. */
 const identityEasing = (value: number) => value;
 

@@ -3,14 +3,17 @@
 import { useState } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
-import { assetName } from '@/lib/layout-studio-controller';
+import { assetName, subjectName } from '@/lib/layout-studio-controller';
 import { LAYOUT_LIBRARY_GROUPS, libraryItems, type LayoutLibraryGroup } from '@/lib/layout-studio-library';
+import { libraryEffect } from '@/lib/layout-studio-effects';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
-import { isKitAsset, sceneOf } from '@/lib/layout-view-host';
+import { isKitAsset, sceneOf, selectionSubjectIds } from '@/lib/layout-view-host';
 
 import { STUDIO_FIELD_STYLE, STUDIO_LIST_STYLE, STUDIO_SECTION_STYLE, STUDIO_SELECTED_ROW_STYLE } from './layout-studio-styles';
 import LayoutInspector from './LayoutInspector';
+import LayoutLightCard from './LayoutLightCard';
+import LayoutLookCard from './LayoutLookCard';
 import { STUDIO_ROW_CLASS } from './LayoutSceneOutline';
 import { StudioField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
@@ -29,11 +32,20 @@ function LayoutLibrary() {
   const armed = useLayoutStudio((state) => (state.tool?.kind === 'place' ? state.tool.assetId : null));
   const kit = useLayoutStudio((state) => sceneOf(state)?.entities.find((entity) => isKitAsset(entity.assetId))?.assetId ?? 'none');
   const words = LAYOUT_STUDIO_WORDS.library;
+  const effect = armed === null ? null : libraryEffect(armed);
+  // An effect can go on the one subject that is selected, and follows them.
+  const host = useLayoutStudio((state) => {
+    const ids = selectionSubjectIds(state.selection);
+    return ids.length === 1 && !isKitAsset(sceneOf(state)?.entities.find((entity) => entity.id === ids[0])?.assetId) ? ids[0]! : null;
+  });
+  const hostName = useLayoutStudio((state) => (host === null ? '' : subjectName(sceneOf(state), host)));
   const items = libraryItems(group, search);
   const sets = group === 'sets';
 
   const press = (assetId: string) => {
     if (sets) controller.setSet(assetId);
+    // Weather is all round the camera, and an aura is somebody's: there is no ground to press for either.
+    else if (libraryEffect(assetId)?.weather || libraryEffect(assetId)?.onSomebody) controller.place(assetId);
     else store.setState({ tool: armed === assetId ? null : { kind: 'place', assetId } });
   };
 
@@ -109,6 +121,17 @@ function LayoutLibrary() {
       {armed ? (
         <div style={STUDIO_SECTION_STYLE} data-layout-studio-armed>
           <Text variant="bodySm">{words.armed(assetName(armed))}</Text>
+          {effect && host !== null ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                controller.placeEffect(effect.id, { entityId: host });
+                store.setState({ tool: null });
+              }}
+            >
+              {words.putOn(hostName)}
+            </Button>
+          ) : null}
           <Button
             variant="primary"
             onClick={() => {
@@ -127,12 +150,14 @@ function LayoutLibrary() {
   );
 }
 
-/** The Stage step: what is in the scene and where. */
+/** The Stage step: what is in the scene, where, in what light, and how it is to look when finished. */
 export default function LayoutStagePanel() {
   return (
     <>
       <LayoutInspector />
       <LayoutLibrary />
+      <LayoutLightCard />
+      <LayoutLookCard />
     </>
   );
 }

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { showConfirmDialog } from '@/lib/dialog';
+import { isAiMakerName } from '@/lib/model-catalog/protocol';
 
 /**
  * Permission to send a person's prompts and media to the AI services that make
@@ -27,13 +28,26 @@ import { showConfirmDialog } from '@/lib/dialog';
  */
 
 /**
- * Raise when what is sent, or who receives it, changes materially. A stored
- * answer from another version is ignored, so everyone is asked again.
+ * Which list of makers an answer was given to.
+ *
+ * A maker new to the app needs no update of it (owner, 2026-12-25: models from a new company
+ * must show and run without one, and nobody who answered is asked everything again). The server
+ * says who makes each model (`maker` on its descriptor), and a maker the person's answer does
+ * not cover is asked about on its own, by that name, at their first run on it. The list below is
+ * what a first answer names at once: add a maker to `AI_MODEL_MAKERS` when the app is next
+ * updated, raise this with it, and give it a line in `LATER_MAKERS`.
  */
 // 2: PixVerse joined the makers (PixVerse V6, 2026-10-08).
 // 3: ShengShu (Vidu Q4) and Lightricks (LTX 2.5) joined them (2026-12-13).
 // 4: Anthropic joined them, for an Advanced Enhance written by Claude (2026-12-20).
-export const AI_DATA_CONSENT_VERSION = 4;
+// 5: Meta (Muse Video 2.0) and Sand AI (MAGI-2) joined them (2026-12-25), asked about one by one.
+export const AI_DATA_CONSENT_VERSION = 5;
+
+/**
+ * The oldest answer that still holds. Raise it to the current version only when what is sent,
+ * or why, changes: then every phone is asked again. Up to version 4 a new maker did that too.
+ */
+const OLDEST_ANSWER_THAT_HOLDS = 4;
 
 export const AI_DATA_CONSENT_STORAGE_KEY = 'magicbooklet.ai-data-consent.v1';
 
@@ -59,22 +73,61 @@ export const AI_MODEL_MAKERS = [
   'ShengShu',
   'Lightricks',
   'Anthropic',
+  'Meta',
+  'Sand AI',
 ] as const;
 
-export function formatAiModelMakers(conjunction: 'or' | 'and' = 'or') {
-  return `${AI_MODEL_MAKERS.slice(0, -1).join(', ')} ${conjunction} ${AI_MODEL_MAKERS[AI_MODEL_MAKERS.length - 1]}`;
+/**
+ * The listed makers an older answer that still holds does not cover, each with the version that
+ * named it. `modelIds` recognises its models where the server's word is missing: a run saved to
+ * be checked again, or a descriptor kept since before the server said the maker.
+ */
+const LATER_MAKERS = [
+  { maker: 'Meta', since: 5, modelIds: /^muse-/ },
+  { maker: 'Sand AI', since: 5, modelIds: /^magi-/ },
+] as const;
+
+/** Who a run on this model goes to, for the question and the start; null when nobody has said. */
+export function aiMakerOfModel(model: { id: string; maker?: string | null } | null | undefined): string | null {
+  if (!model) return null;
+  return model.maker ?? LATER_MAKERS.find((entry) => entry.modelIds.test(model.id))?.maker ?? null;
+}
+
+export function formatAiModelMakers(conjunction: 'or' | 'and' = 'or', alsoNamed: readonly string[] = []) {
+  const makers = [...AI_MODEL_MAKERS, ...alsoNamed];
+  return `${makers.slice(0, -1).join(', ')} ${conjunction} ${makers[makers.length - 1]}`;
+}
+
+function isListed(maker: string) {
+  return (AI_MODEL_MAKERS as readonly string[]).includes(maker);
 }
 
 export const AI_DATA_CONSENT_TITLE = 'Share your prompts and media with AI services?';
 
 // What is sent, who receives it, why, and what never goes: the four things
 // 5.1.2(i) asks an app to say before it sends anything.
-export const AI_DATA_CONSENT_MESSAGE =
-  'To create, Magic Booklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
-  + 'which runs our AI models, and to the company that made the model: '
-  + `${formatAiModelMakers('or')}. `
-  + 'It’s sent only to make your result, and never with your name or email. '
-  + 'You can change this in Settings → AI data sharing.';
+export function aiDataConsentMessage(alsoNamed: readonly string[] = []) {
+  return 'To create, Magic Booklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
+    + 'which runs our AI models, and to the company that made the model: '
+    + `${formatAiModelMakers('or', alsoNamed)}. `
+    + 'It’s sent only to make your result, and never with your name or email. '
+    + 'You can change this in Settings → AI data sharing.';
+}
+
+export const AI_DATA_CONSENT_MESSAGE = aiDataConsentMessage();
+
+/** Put to someone whose answer does not cover this maker: the same four things, about it alone. */
+export function laterMakerConsentTitle(maker: string) {
+  return `Share your prompts and media with ${maker}?`;
+}
+
+export function laterMakerConsentMessage(maker: string) {
+  return `${maker} makes this model, and wasn’t on the list when you allowed sharing. `
+    + 'To create with it, Magic Booklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
+    + `which runs our AI models, and to ${maker}. `
+    + 'It’s sent only to make your result, and never with your name or email. '
+    + 'You can change this in Settings → AI data sharing.';
+}
 
 /**
  * The same facts at more length, for Settings → AI data sharing. All of the
@@ -92,28 +145,60 @@ export const AI_DATA_RECIPIENTS =
 export const AI_DATA_USE =
   'Only to make the result you asked for. Your name, email and payment details are never sent.';
 
-type StoredAiDataConsent = { version: number; grantedAt: string };
+type StoredAiDataConsent = {
+  version: number;
+  grantedAt: string;
+  /** Makers that version did not name and the person has allowed, each by its name. */
+  also?: string[];
+};
 
 export type AiDataConsentSnapshot = {
   /** False until the stored answer has been read, so a screen can wait rather than flash "not allowed". */
   hydrated: boolean;
   /** When permission was given on this phone, or null when it has not been. */
   grantedAt: string | null;
+  /** Listed makers that answer does not cover: each is asked about before anything goes to it. */
+  stillToAsk: readonly string[];
+  /** Makers the person has allowed that this build's list does not name. */
+  alsoAllowed: readonly string[];
 };
 
 export function parseStoredAiDataConsent(raw: string | null): StoredAiDataConsent | null {
   if (!raw) return null;
   try {
-    const value = JSON.parse(raw) as Partial<StoredAiDataConsent> | null;
-    if (value?.version !== AI_DATA_CONSENT_VERSION) return null;
-    if (typeof value.grantedAt !== 'string' || Number.isNaN(Date.parse(value.grantedAt))) return null;
-    return { version: value.version, grantedAt: value.grantedAt };
+    const value = JSON.parse(raw) as Partial<Record<keyof StoredAiDataConsent, unknown>> | null;
+    const version = value?.version;
+    if (typeof version !== 'number' || !Number.isInteger(version)) return null;
+    if (version < OLDEST_ANSWER_THAT_HOLDS || version > AI_DATA_CONSENT_VERSION) return null;
+    if (typeof value?.grantedAt !== 'string' || Number.isNaN(Date.parse(value.grantedAt))) return null;
+    const also = Array.isArray(value.also) ? [...new Set((value.also as unknown[]).filter(isAiMakerName))] : [];
+    return { version, grantedAt: value.grantedAt, ...(also.length > 0 ? { also } : {}) };
   } catch {
     return null;
   }
 }
 
-let snapshot: AiDataConsentSnapshot = { hydrated: false, grantedAt: null };
+/** Whether an answer covers sharing with this maker: it was on the list answered to, or allowed since. */
+function covers(given: StoredAiDataConsent, maker: string) {
+  if (given.also?.includes(maker)) return true;
+  const later = LATER_MAKERS.find((entry) => entry.maker === maker);
+  return later ? later.since <= given.version : isListed(maker);
+}
+
+function snapshotOf(given: StoredAiDataConsent | null): AiDataConsentSnapshot {
+  return {
+    hydrated: true,
+    grantedAt: given?.grantedAt ?? null,
+    stillToAsk: given ? AI_MODEL_MAKERS.filter((maker) => !covers(given, maker)) : [],
+    alsoAllowed: (given?.also ?? []).filter((maker) => !isListed(maker)),
+  };
+}
+
+const NOT_READ_YET: AiDataConsentSnapshot = { hydrated: false, grantedAt: null, stillToAsk: [], alsoAllowed: [] };
+
+// The answer in force, and what screens read of it.
+let answer: StoredAiDataConsent | null = null;
+let snapshot: AiDataConsentSnapshot = NOT_READ_YET;
 let hydration: Promise<void> | null = null;
 let pendingRequest: Promise<boolean> | null = null;
 // Whether a creation screen has put the question in this run of the app.
@@ -122,9 +207,16 @@ let askedOnOpen = false;
 let answers = 0;
 const listeners = new Set<() => void>();
 
-function publish(next: AiDataConsentSnapshot) {
-  snapshot = next;
+function publish(next: StoredAiDataConsent | null) {
+  answer = next;
+  snapshot = snapshotOf(next);
   for (const listener of listeners) listener();
+}
+
+function store(next: StoredAiDataConsent) {
+  answers += 1;
+  publish(next);
+  return AsyncStorage.setItem(AI_DATA_CONSENT_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
 }
 
 /** Reads the stored answer once. A failed read counts as no permission, so the person is asked. */
@@ -135,11 +227,7 @@ export function hydrateAiDataConsent() {
     .then((raw) => parseStoredAiDataConsent(raw))
     .catch(() => null)
     .then((stored) => {
-      if (answers !== answersBefore) {
-        publish({ ...snapshot, hydrated: true });
-        return;
-      }
-      publish({ hydrated: true, grantedAt: stored?.grantedAt ?? null });
+      publish(answers === answersBefore ? stored : answer);
     });
   return hydration;
 }
@@ -163,12 +251,19 @@ export function hasAiDataConsent() {
  * Takes effect at once. A failed write keeps the permission for this session,
  * and the next launch asks again: that errs toward asking.
  */
-export function grantAiDataConsent(now: Date = new Date()) {
-  answers += 1;
-  const grantedAt = now.toISOString();
-  publish({ hydrated: true, grantedAt });
-  const stored: StoredAiDataConsent = { version: AI_DATA_CONSENT_VERSION, grantedAt };
-  return AsyncStorage.setItem(AI_DATA_CONSENT_STORAGE_KEY, JSON.stringify(stored)).catch(() => undefined);
+export function grantAiDataConsent(now: Date = new Date(), alsoNamed: string[] = []) {
+  return store({
+    version: AI_DATA_CONSENT_VERSION,
+    grantedAt: now.toISOString(),
+    ...(alsoNamed.length > 0 ? { also: alsoNamed } : {}),
+  });
+}
+
+/** Adds one maker to an answer that holds, whose version and date stay as they were. */
+function allowLaterMaker(maker: string) {
+  // Withdrawn while the question was up: there is no answer left to add to.
+  if (!answer) return Promise.resolve();
+  return store({ ...answer, also: [...(answer.also ?? []), maker] });
 }
 
 /** Nothing more is sent until permission is given again, when the next request asks. */
@@ -176,14 +271,26 @@ export function withdrawAiDataConsent() {
   answers += 1;
   // Settings says "you’ll be asked again the next time you create".
   askedOnOpen = false;
-  publish({ hydrated: true, grantedAt: null });
+  publish(null);
   return AsyncStorage.removeItem(AI_DATA_CONSENT_STORAGE_KEY).catch(() => undefined);
+}
+
+function askToShare(title: string, message: string) {
+  return showConfirmDialog({ title, message, confirmLabel: 'Allow', cancelLabel: 'Don’t Allow' });
 }
 
 /**
  * The gate in front of every request that sends a prompt or media to an AI
  * service. Resolves true when permission was already given, or is given now;
  * anything else resolves false, and the caller sends nothing.
+ *
+ * A run passes who makes its model (`aiMakerOfModel`, a preset's `aiMaker`). When
+ * the person's answer does not cover that company, they are asked about it alone,
+ * by name, once; then the start names it, without which the server refuses the run
+ * (`src/lib/app-model-maker-consent.ts`). An enhance, a Seedance reference and a
+ * studio template go to makers every answer that holds has named, so they pass none.
+ * A creator's workflow template can hold any model and does not say which: the
+ * server runs none for the apps that goes to a maker asked about alone.
  *
  * Asked with the app's own dialog: the system alert on iOS, which shows over
  * the modal screens the create flow lives in. The buttons are the pair iOS uses
@@ -196,19 +303,21 @@ export function withdrawAiDataConsent() {
  * is stored, every step here settles in microtasks, before the next touch is
  * handled, so a caller's own in-flight guard still sees the second tap.
  */
-export function ensureAiDataConsent(): Promise<boolean> {
+export function ensureAiDataConsent(maker?: string | null): Promise<boolean> {
   if (pendingRequest) return Promise.resolve(false);
   const request = (async () => {
     await hydrateAiDataConsent();
-    if (hasAiDataConsent()) return true;
-    const allowed = await showConfirmDialog({
-      title: AI_DATA_CONSENT_TITLE,
-      message: AI_DATA_CONSENT_MESSAGE,
-      confirmLabel: 'Allow',
-      cancelLabel: 'Don’t Allow',
-    });
-    if (allowed) await grantAiDataConsent();
-    return allowed;
+    if (!answer) {
+      // This question names every listed maker, the later ones too, and this run's when it is not one.
+      const alsoNamed = maker && !isListed(maker) ? [maker] : [];
+      const allowed = await askToShare(AI_DATA_CONSENT_TITLE, aiDataConsentMessage(alsoNamed));
+      if (allowed) await grantAiDataConsent(new Date(), alsoNamed);
+      return allowed;
+    }
+    if (!maker || covers(answer, maker)) return true;
+    const allowed = await askToShare(laterMakerConsentTitle(maker), laterMakerConsentMessage(maker));
+    if (allowed) await allowLaterMaker(maker);
+    return allowed && hasAiDataConsent();
   })();
   pendingRequest = request;
   void request.finally(() => {
@@ -232,9 +341,9 @@ export function askAiDataConsentOnOpen() {
   void ensureAiDataConsent();
 }
 
-/** Runs `send` only once permission is in hand. */
-export async function withAiDataConsent(send: () => void) {
-  if (await ensureAiDataConsent()) send();
+/** Runs `send`, a template's start, only once permission is in hand; `maker` as above, for a preset. */
+export async function withAiDataConsent(send: () => void, maker?: string | null) {
+  if (await ensureAiDataConsent(maker)) send();
 }
 
 export function subscribeAiDataConsent(listener: () => void) {
@@ -254,7 +363,8 @@ export function useAiDataConsent(): AiDataConsentSnapshot {
 /** Test seam: the module holds process state, so a suite has to be able to reset it. */
 export function resetAiDataConsentForTests() {
   listeners.clear();
-  snapshot = { hydrated: false, grantedAt: null };
+  answer = null;
+  snapshot = NOT_READ_YET;
   hydration = null;
   pendingRequest = null;
   askedOnOpen = false;

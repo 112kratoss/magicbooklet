@@ -1,6 +1,6 @@
 # Projects: one finished work and everything that made it
 
-Status: approved 2026-12-23, server and web in build. The app and agents follow in changes of their own.
+Status: approved 2026-12-23. The server and the web come first (PR 1165), the app in the change after it. Agents follow.
 
 Owner, 2026-12-23: "i will try to add a project like feature in which we can add many creations and all . i think that would be better than a single post and all", and to this plan's questions: "use the best possible way as the suggestion".
 
@@ -34,6 +34,8 @@ A project's repair work waits its turn: `claim_media_rendition_repairs` takes th
 - The post composer: "Made it from many creations? Make a project", which opens an empty one.
 - `/post/new?project=1`, with `generationIds` for the shots to begin with. The editor of one already made is its post's own, `/post/[id]/edit`.
 
+- The app: Profile's Creations, Select, then **Make a project**; the same line on New Post; `/post/project`, with `generationIds` or, for one already made, `postId`.
+
 ## Reads
 
 - Every list reads a project's cover alone, with `mediaItems[0].project` (`shotCount`, `hasFinalCut`) on it. An installed app that knows nothing of projects draws an ordinary post of one item.
@@ -47,6 +49,6 @@ A project's repair work waits its turn: `claim_media_rendition_repairs` takes th
 - `PUT /api/posts/[postId]` still changes its words, its mark and who sees it, for a client that knows nothing of projects.
 - `GET /api/posts/creation-draft?project=1`: what an editor draws of creations chosen for a project. One it cannot hold is left out and named, never a refusal of the rest.
 
-## Not in this change
+## Not here yet
 
-A paid recipe (posts of several have none yet either, so the two get it together), the app's screens, agents (`publish_post`), scenes as sections, sound files, other people's posts, and an operator's "take one shot out": until that exists, removing a creation hides the whole project, as it does a post of several.
+A paid recipe (posts of several have none yet either, so the two get it together), agents (`publish_post`), scenes as sections, sound files, other people's posts, and an operator's "take one shot out": until that exists, removing a creation hides the whole project, as it does a post of several.

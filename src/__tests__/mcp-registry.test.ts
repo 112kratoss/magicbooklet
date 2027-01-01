@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import * as registryAuthRoute from '@/app/.well-known/mcp-registry-auth/route';
 import {
-  MCP_DEVELOPERS_PAGE_URL,
+  MCP_PAGE_URL,
   MCP_PLUGIN_REPOSITORY,
   MCP_SERVER_ORIGIN,
   MCP_SERVER_URL,
@@ -41,7 +41,7 @@ describe('the MCP registry entry', () => {
     expect(server.remotes).toEqual([{ type: 'streamable-http', url: MCP_SERVER_URL }]);
     // Remote only: no package for the registry to verify ownership of.
     expect(server.packages).toBeUndefined();
-    expect(server.websiteUrl).toBe(MCP_DEVELOPERS_PAGE_URL);
+    expect(server.websiteUrl).toBe(MCP_PAGE_URL);
     expect(server.repository).toMatchObject({ url: `https://github.com/${MCP_PLUGIN_REPOSITORY}`, source: 'github' });
   });
 

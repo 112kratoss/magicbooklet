@@ -199,6 +199,17 @@ describe('creating', () => {
     expect(rpcCalls).toEqual([]);
   });
 
+  it('refuses a document nested deeper than a layout can be as not a layout, and not with a stack overflow', async () => {
+    const { client, rpcCalls } = fakeLayoutSupabase();
+    // Small to send (well under the body's cap) and tens of thousands of levels deep: counting
+    // its bytes followed it all the way down, before the validator had seen it.
+    let deep: unknown = 0;
+    for (let level = 0; level < 50_000; level++) deep = [deep];
+    const result = await createLayoutProject({ serviceClient: client, userId: USER, input: { doc: { ...staged(), padding: deep } } });
+    expect(result).toMatchObject({ ok: false, status: 422, body: { code: 'LAYOUT_INVALID' } });
+    expect(rpcCalls).toEqual([]);
+  });
+
   it('refuses a document over the size cap before validating it', async () => {
     const { client, rpcCalls } = fakeLayoutSupabase();
     const result = await createLayoutProject({

@@ -67,6 +67,14 @@ export const MODEL_ALIASES: Record<string, string> = {
   // the same ByteDance model line and its one prompt guide.
   'seedance-2-6': 'seedance-2-5',
   'seedance-2-5-flash': 'seedance-2-5',
+  // docs/model-api-references/seedance-2-6-flash.md: Seedance 2.6's body field for field, at 720p
+  // and 1080p with fewer references.
+  'seedance-2-6-flash': 'seedance-2-5',
+  // docs/model-api-references/elevenlabs/text-to-speech-v4.md: v3's bracket tags in the words
+  // themselves ([whispers], [laughs]), from the same ElevenLabs model line.
+  'text-to-speech-v4': 'text-to-dialogue-v3',
+  // docs/model-api-references/suno-sounds.md: one sound described in at most 500 characters.
+  'suno-sounds': 'sound-effect-v2',
 };
 
 export function normalizeEnhancerModelId(selectedModel: string): string {
@@ -110,6 +118,8 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'pixverse-v7': { label: 'PixVerse V7', maxChars: 19000 },
   'muse-video-2.0': { label: 'Muse Video 2.0', maxChars: 19000 },
   'ideogram-4.6-dev': { label: 'Ideogram 4.6 Dev', maxChars: 4800 },
+  'muse-image-2.0': { label: 'Muse Image 2.0', maxChars: 19000 },
+  'magi-2': { label: 'MAGI-2', maxChars: 14500 },
   'kling-2.6': { label: 'Kling 2.6 Motion Control', maxChars: 2400 },
   'kling-3.0': { label: 'Kling 3.0 Motion Control', maxChars: 2400 },
   'text-to-speech-turbo-2-5': { label: 'ElevenLabs TTS Turbo 2.5', maxChars: 4900 },

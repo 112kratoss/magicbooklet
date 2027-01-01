@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { APP_CREATOR_OPENINGS } from '@/lib/app-creator-opening/app-creator-opening';
-import { creatorParameterSummary } from '@/lib/creator-parameter-summary';
+import { creatorParameterSummary, creatorRunShortSummary } from '@/lib/creator-parameter-summary';
 import type { CatalogChoiceControl } from '@/lib/generation-model-catalog';
 import { createOpeningCreationDraft } from '@/lib/generation-model-draft';
 import { createDefaultCreationDraft, type MediaDraft } from '@/lib/media-creation-view-model';
@@ -58,13 +58,15 @@ describe('the video bar summary', () => {
     expect(creatorParameterSummary(draft, { controls: [] })).toBe('480P · 9:16 · 5s');
   });
 
-  it('says the sound of the app\'s opening before its model is in, as the model then does', () => {
-    const draft = createOpeningCreationDraft('video');
-    expect(creatorParameterSummary(draft, null, APP_CREATOR_OPENINGS.video)).toBe('480P · 16:9 · 5s · Sound off');
-    expect(creatorParameterSummary(draft, null)).toBe('480P · 16:9 · 5s');
-    // An opening with no sound to switch says none, and once the model is in its controls decide.
-    expect(creatorParameterSummary(draft, null, { settings: { resolution: '480p' } })).toBe('480P · 16:9 · 5s');
-    expect(creatorParameterSummary(draft, { controls: [] }, APP_CREATOR_OPENINGS.video)).toBe('480P · 16:9 · 5s');
+  it('says the sound of an opening before its model is in, as the model then does', () => {
+    const draft = { ...createOpeningCreationDraft('video'), sound: false };
+    // The app's own opening has no sound to switch, so it says none.
+    expect(creatorParameterSummary(draft, null, APP_CREATOR_OPENINGS.video)).toBe('360P · 16:9 · 5s');
+    const withSound = { settings: { ...APP_CREATOR_OPENINGS.video.settings, sound: false } };
+    expect(creatorParameterSummary(draft, null, withSound)).toBe('360P · 16:9 · 5s · Sound off');
+    expect(creatorParameterSummary(draft, null)).toBe('360P · 16:9 · 5s');
+    // Once the model is in, its controls decide.
+    expect(creatorParameterSummary(draft, { controls: [] }, withSound)).toBe('360P · 16:9 · 5s');
   });
 
   it('gives a multi-shot run\'s length as its shots together, as the request sends them', () => {
@@ -91,5 +93,26 @@ describe('the motion bar summary', () => {
   it('asks for the motion while there is no clip, whatever length the draft holds', () => {
     const draft = { ...createDefaultCreationDraft('motion'), duration: 10 };
     expect(creatorParameterSummary(draft, null)).toBe('720P · Add motion');
+  });
+});
+
+describe('what a model row says its price is for', () => {
+  const model = { controls: [modeControl] };
+
+  it('reads a video\'s resolution and length, by the mode\'s label where that names one', () => {
+    const draft = { ...createDefaultCreationDraft('video'), resolution: '480p' };
+    expect(creatorRunShortSummary(draft, { controls: [] })).toBe('480P · 5s');
+    expect(creatorRunShortSummary({ ...draft, mode: 'pro' }, model)).toBe('1080P · 5s');
+    expect(creatorRunShortSummary({
+      ...draft,
+      isMultiShot: true,
+      multiPrompts: [{ id: 'shot-1', prompt: '', duration: 3 }, { id: 'shot-2', prompt: '', duration: 4.6 }],
+    }, model)).toBe('480P · 8s');
+  });
+
+  it('reads a picture\'s resolution alone, and a motion run as its bar does', () => {
+    expect(creatorRunShortSummary({ ...createDefaultCreationDraft('image'), resolution: '2K' }, { controls: [] })).toBe('2K');
+    const motion = { ...createDefaultCreationDraft('motion'), mode: '1080p' as const, referenceVideo: clip(7.2) };
+    expect(creatorRunShortSummary(motion, { controls: [] })).toBe('1080P · 8s');
   });
 });

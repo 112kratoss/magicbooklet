@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 
 import { MediaZoomSourceView, useMediaZoomSource } from '@/components/media-zoom';
+import { ProjectChip, withSpokenProject } from '@/components/project-chip';
 import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
 import { ReturnedVideoPreview } from '@/components/returned-video-preview';
 import { PinBadge, VideoCornerPlay, VideoPinPreview, VisualFallbackPreview } from '@/components/showcase-pin-marks';
@@ -18,6 +19,7 @@ import {
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { buildImmersiveShowcaseItems } from '@/lib/immersive-preview-view-model';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { searchPostMaxMediaHeight } from '@/lib/search-post-grid';
 import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { buildTextPostPlate } from '@/lib/text-post-plate-view-model';
@@ -55,6 +57,7 @@ function SearchPostPinCard({
   const pictured = Boolean(card) && hasShowcasePreviewMedia(item);
   const mediaItems = pictured ? getShowcasePreviewMediaItems(item) : NO_MEDIA;
   const cover = mediaItems[0];
+  const project = projectOfMedia(mediaItems);
   // The picture is what opens: the reel grows out of this rectangle and comes
   // back into it, as from a pin of Explore's. A result used to open the post's
   // own page first, which drew its empty ground for the length of its read and
@@ -86,7 +89,7 @@ function SearchPostPinCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={pin.label}
+      accessibilityLabel={withSpokenProject(pin.label, project)}
       testID="search-post-pin"
       onPress={open}
       onPressIn={() => {
@@ -149,6 +152,7 @@ function SearchPostPinCard({
           {/* Explore's marks, on dark glass over the picture in both schemes. */}
           {pin.badge && card?.unlock ? <PinBadge label={pin.badge} accent={accentColor(card.unlock.accent, themes.dark.colors)} /> : null}
           {pin.video ? <ReturnedVideoCornerMark><VideoCornerPlay /></ReturnedVideoCornerMark> : null}
+          {project ? <ProjectChip project={project} countOnly style={{ position: 'absolute', right: 10, bottom: 10 }} /> : null}
         </MediaZoomSourceView>
       </View>
       </MotionView>

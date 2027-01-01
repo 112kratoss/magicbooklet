@@ -44,6 +44,7 @@ import {
   type SupportRoadmapStatus,
   type SupportUpdateKind,
 } from '../../../../../ugc-mobile/lib/support-hub-policy/support-hub-policy';
+import { useAdminNotice } from '../../AdminNotice';
 import { EmptyState, PageHeader, StatusBadge, adminPostHref, formatTimestamp } from '../AdminUi';
 
 /**
@@ -157,6 +158,7 @@ async function readSupportHub(): Promise<AdminSupportHub | 'failed' | 'signed-ou
 }
 
 function useSupportHub() {
+  const say = useAdminNotice();
   const [hub, setHub] = useState<AdminSupportHub | null>(null);
   const [read, setRead] = useState<HubRead>('loading');
   const latestRead = useRef(0);
@@ -181,6 +183,7 @@ function useSupportHub() {
   }, [reload]);
 
   const act = useCallback<Act>(async (body) => {
+    say(null);
     let result: ActionResult;
     try {
       const response = await fetch(SUPPORT_HUB_ENDPOINT, {
@@ -206,7 +209,7 @@ function useSupportHub() {
     // Whatever the answer, the page then shows what the server holds.
     await reload();
     return result;
-  }, [reload]);
+  }, [reload, say]);
 
   return { hub, read, reload, act };
 }

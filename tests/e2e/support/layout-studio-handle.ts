@@ -39,10 +39,14 @@ export type LayoutStudioHandle = {
   }>;
   cleanFrameDifference(a: { time: number; look: LayoutLook }, b: { time: number; look: LayoutLook }, size: { width: number; height: number }): number;
   snapSelectionToGround(): void;
-  subject(id: string): { x: number; z: number; page: { x: number; y: number }; gizmo: boolean } | null;
+  subject(id: string): { x: number; z: number; page: { x: number; y: number }; body: { x: number; y: number }; gizmo: boolean } | null;
   gestures(): { kind: string }[];
   gesture(gesture: Record<string, unknown>): void;
-  deliver: { useUploader(upload: (file: File) => Promise<string>): void };
+  deliver: {
+    useUploader(upload: (file: File) => Promise<string>): void;
+    /** Makes the open shot's clip by a plan of layout-export-plan.ts, held to no model. */
+    start(plan: Record<string, unknown>): Promise<void>;
+  };
 };
 
 /** The open studio's handle, once the page has attached it. Held, it can be asked again with no wait. */

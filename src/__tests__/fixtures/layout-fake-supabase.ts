@@ -61,6 +61,10 @@ export function fakeLayoutSupabase(
           call.filters.push([`${column} from`, value]);
           return query;
         },
+        gt(column: string, value: unknown) {
+          call.filters.push([`${column} after`, value]);
+          return query;
+        },
         order(column: string, options: unknown) {
           call.order = [column, options];
           return query;

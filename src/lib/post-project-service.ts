@@ -8,6 +8,7 @@ import {
   POST_MUTATION_RATE_LIMIT,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { copyEach } from '@/lib/copy-each';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import { getMarketplaceRefusalFields, isCreatorProfileCheckError } from '@/lib/marketplace-trust';
 import { wakeMediaPreviewRepair, wakeMediaRepairForNewVideoCover } from '@/lib/media-repair-wake';
@@ -32,7 +33,6 @@ import { anyMarkedMature, refuseShowingCreations, type OwnPostRefusal } from '@/
 import { inferExtension, sanitizeFileStem, type SubmittedUploadedMediaItem } from '@/lib/post-creation-submission-service';
 import {
   copyCreationToPost,
-  copyEach,
   copyStagedUploadToPost,
   discardPostFiles,
   newPostFiles,

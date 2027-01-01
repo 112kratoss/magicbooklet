@@ -24,6 +24,7 @@
 @source "./delete-account";
 @source "./developers";
 @source "./login";
+@source "./mcp";
 @source "./models";
 /* Alerts, the shell's tab on every page, draws its sign-in card here; its
    signed-in half links the supplement itself, loaded once a reader is known. */
@@ -116,6 +117,7 @@
 @source "../components/search/search-typeahead-rows.ts";
 @source "../components/search/use-search-starter.ts";
 @source "../components/search/use-search-typeahead.ts";
+@source "../components/SeedancePreviewFinishPanel.tsx";
 @source "../components/SignInAgreement.tsx";
 @source "../components/SignInWorkspaceCard.tsx";
 @source "../components/SkeletonLoader.tsx";
@@ -130,6 +132,7 @@
 @source "../components/app-shell-nav.ts";
 @source "../components/feedback-state.ts";
 @source "../components/navigation-progress-state.ts";
+@source "../components/razorpay-checkout-element.ts";
 @source "../components/saver-notice.ts";
 @source "../components/templates/AnimeStudioClient.tsx";
 @source "../components/templates/CreateTemplateRunClient.tsx";
@@ -137,6 +140,7 @@
 @source "../components/templates/InTheHoodClient.tsx";
 @source "../components/templates/MangaToAnimeClient.tsx";
 @source "../components/templates/PresetPageClient.tsx";
+@source "../components/templates/StudioRunSteps.tsx";
 @source "../components/templates/StudioTemplatePage.tsx";
 @source "../components/templates/TemplateCatalogClient.tsx";
 @source "../components/templates/TemplateDetailClient.tsx";
@@ -165,6 +169,7 @@
 
 /* Home composes model badge gradients from data rather than JSX literals. */
 @source "../lib/client-generation-models.ts";
+@source "../lib/generation-model-client.ts";
 @source "../lib/models.ts";
 
 @theme {
@@ -606,6 +611,15 @@ button:disabled,
 }
 
 /*
+ * `ui-enter` for lines that answer one another (the example on /mcp): each waits
+ * for the one before it, by its place in `--turn`. The reduced-motion rule below
+ * cuts an animation short but not its delay, so only full motion waits.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .ui-enter-in-turn { animation-delay: calc(var(--turn, 0) * 140ms); }
+}
+
+/*
  * For popovers anchored to a trigger. Shorter than `ui-enter` because a control
  * the viewer just clicked should answer immediately, and it scales from 0.96
  * rather than 0 — nothing in the real world grows out of nothing. Pair with an
@@ -683,6 +697,36 @@ button:disabled,
   flex-direction: column;
   gap: 0.5rem;
   transform: translateX(-50%);
+}
+
+/* The video editor has a bar of its own under the top bar, and a toast's close
+ * button lay over its Undo: a press as the toast went took a change back. There
+ * it stands under that bar too, over the film alone: between the shell's
+ * sidebar and the editor's 340px panel (EDIT_FRAME_STYLE), whose buttons it
+ * would lie over next. A dialog of the editor covers both, and a toast over it
+ * stands where every page's does. */
+.video-edit-fits {
+  display: none;
+}
+
+@media (min-width: 1000px) {
+  /* What is offered only where the editor itself can stand (ROOMY, EditEditor.tsx), and what is said where it cannot. */
+  .video-edit-fits {
+    display: block;
+  }
+  .video-edit-does-not-fit {
+    display: none;
+  }
+
+  :root:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
+    top: calc(var(--app-shell-topbar-height) + 5rem);
+    left: calc((100% - 340px + 13.5rem) / 2);
+    width: min(calc(100% - 340px - 17.25rem), 28rem);
+  }
+
+  :root[data-sidebar='hidden']:has([data-edit='open']):not(:has([data-edit-dialog], .ui-confirm-backdrop)) .ui-toast-viewport {
+    left: calc((100% - 340px) / 2);
+  }
 }
 
 /* Toasts drawn inside a dialog that hosts them (the reel): below its 3.5rem
@@ -1975,6 +2019,18 @@ html[data-welcome-promise='spent'] .welcome-promise-only {
 }
 
 html:not([data-welcome-promise='spent']) .welcome-promise-spent-only {
+  display: none;
+}
+
+/* How many credits the top bar promises (src/lib/welcome-offer.ts): the root layout puts the
+   amount the server last told this browser on <html> before the page draws, and the figure a
+   browser with no answer opens on is the element's own (AppShellAccountFallback.tsx). While
+   signing up gives none, the promise is hidden. */
+.welcome-offer-figure::before {
+  content: var(--welcome-offer-credits, var(--welcome-offer-opening));
+}
+
+html[data-welcome-offer='off'] .welcome-offer-only {
   display: none;
 }
 

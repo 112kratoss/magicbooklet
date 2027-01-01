@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Flag,
   Info,
+  Layers,
   Link2,
   LockKeyhole,
   MessageCircle,
@@ -33,8 +34,9 @@ import { SheetBackdrop, SheetGrabber, SheetPanel, sheetPanelStyle, useSheetDismi
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
 import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
-import { SEEDANCE_PREVIEW_WORDS } from '@/lib/seedance-preview/seedance-preview';
+import { previewActionHint } from '@/lib/seedance-preview/seedance-preview';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -181,6 +183,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   share: ShareGlyph,
   recreate: Wand2,
   'unlock-remix': LockKeyhole,
+  'platform-remix': ExternalLink,
   publish: FilePlus2,
   'share-link': Link2,
   archive: Archive,
@@ -192,6 +195,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   'edit-linked-resources': SlidersHorizontal,
   'change-linked-visibility': Eye,
   'view-details': Info,
+  'view-shots': Layers,
   download: Download,
   'not-interested': EyeOff,
   'hide-creator': UserRoundX,
@@ -224,6 +228,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
         : 'Create another result from the same setup.';
     case 'unlock-remix':
       return 'Unlock the creator’s recipe and make your own version.';
+    case 'platform-remix':
+      return `${PLATFORM_REMIX_WORDS.withRecipeHint}.`;
     case 'publish':
       return 'Turn this creation into a post for your profile.';
     case 'share-link':
@@ -245,6 +251,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
       return 'Choose what people receive when they unlock this post.';
     case 'view-details':
       return 'See the prompt, model, and creation information.';
+    case 'view-shots':
+      return 'See every shot of this project, and how each was made.';
     case 'download':
       return 'Open the original media file.';
     case 'not-interested':
@@ -264,7 +272,7 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
     case 'open-run':
       return 'Open the template run that made this.';
     case 'make-final':
-      return SEEDANCE_PREVIEW_WORDS.actionHint;
+      return previewActionHint(item.details?.model);
     default:
       return 'Choose this action for the current media.';
   }

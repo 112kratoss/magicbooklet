@@ -5,6 +5,9 @@ export const MOBILE_CLIENT_HEADERS = {
   minimumApiVersion: 'x-magicbooklet-min-api-version',
   minimumAppVersion: 'x-magicbooklet-min-app-version',
   catalogSchemaVersion: 'x-magicbooklet-catalog-schema-version',
+  // On a run: the maker of its model, URI-encoded, once the person has allowed sharing with it
+  // (2026-12-25). Read by app-model-maker-consent.ts.
+  aiMaker: 'x-magicbooklet-ai-maker',
 } as const;
 
 export const MOBILE_CLIENT_COMPATIBILITY_POLICY = {

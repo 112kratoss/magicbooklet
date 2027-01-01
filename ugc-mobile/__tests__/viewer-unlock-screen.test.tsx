@@ -243,6 +243,21 @@ describe('viewer unlock revision switching', () => {
     }));
   });
 
+  // Review of #1169, finding 15: the version a holder took says nothing of shots, so its prompts were
+  // all drawn in full under a picker of every output.
+  it('names a project’s prompts by its shots in either version, and any other recipe’s by its outputs', () => {
+    const named = () => (contentProps.mock.calls.at(-1)![0] as { itemsNameOutputs: boolean }).itemsNameOutputs;
+    renderScreen();
+    expect(named()).toBe(false);
+    unlockDetail.current = { ...unlockDetail.current!, isProject: true };
+    const tree = renderScreen();
+    expect(named()).toBe(true);
+    renderer.act(() => {
+      byType(tree, 'pressable').find((node) => node.props.accessibilityLabel === 'Show purchased recipe version')!.props.onPress();
+    });
+    expect(named()).toBe(true);
+  });
+
   it('says why there are two versions beside the switch', () => {
     const line = 'The creator has updated this recipe since you bought it. You can read either version.';
     expect(textValues(renderScreen())).toContain(line);

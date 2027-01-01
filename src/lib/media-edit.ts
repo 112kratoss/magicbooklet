@@ -763,13 +763,13 @@ export function mediaEditOutputBlob(output: MediaEditOutput): Promise<Blob> {
 }
 
 /** What a staged file is, in the words a creator is told about it. */
-type StagedMediaKind = 'video' | 'audio';
-const MEDIA_NOUN: Record<StagedMediaKind, string> = { video: 'clip', audio: 'track' };
+type StagedMediaKind = 'video' | 'audio' | 'image';
+const MEDIA_NOUN: Record<StagedMediaKind, string> = { video: 'clip', audio: 'track', image: 'picture' };
 /** A track's cap: an audio upload's (workflow-asset-upload-sign.ts), and a staged track's. */
 export const MEDIA_EDIT_MAX_TRACK_BYTES = MAX_REMOTE_MEDIA_BYTES.audio;
 
 /**
- * A clip or a track of the account's own, staged to the server's scratch space for the callback:
+ * A clip, a track or a picture of the account's own, staged to the server's scratch space for the callback:
  * one in a bucket under the account's folder, never anything else a graph or a request names,
  * and no larger than an upload of its kind may be, or than `maxBytes` when the caller holds
  * several files to a budget of their own. It is streamed to disk through a short-lived link from
@@ -790,10 +790,10 @@ export async function withOwnedStoredMedia<T>(
   work: (input: MediaEditInput) => Promise<T>,
 ): Promise<T> {
   const noun = MEDIA_NOUN[params.kind];
-  const kindCap = params.kind === 'video' ? MEDIA_EDIT_MAX_INPUT_BYTES : MEDIA_EDIT_MAX_TRACK_BYTES;
+  const kindCap = MAX_REMOTE_MEDIA_BYTES[params.kind];
   const capMessage = params.kind === 'video'
     ? `Clips of up to ${Math.floor(kindCap / 1024 / 1024)} MB can be edited.`
-    : `Tracks of up to ${Math.floor(kindCap / 1024 / 1024)} MB can be used.`;
+    : `${params.kind === 'audio' ? 'Tracks' : 'Pictures'} of up to ${Math.floor(kindCap / 1024 / 1024)} MB can be used.`;
   const location = getUserOwnedStoredMediaLocation(params.link, params.userId, { allowedBuckets: params.allowedBuckets });
   if (!location) {
     throw new MediaEditInputError('not-owned', `This ${noun} is not one of your files. Connect a ${noun} you uploaded or made.`);

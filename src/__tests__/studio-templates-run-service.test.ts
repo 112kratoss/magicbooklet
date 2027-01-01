@@ -73,10 +73,11 @@ import {
 } from '@/lib/anime-studio-run-service';
 import type { AnimeStudioScene } from '@/lib/anime-studio-writer';
 import { quoteGenerationModel } from '@/lib/generation-model-catalog';
-import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { GENERATION_PICTURE_UNCHECKED_MESSAGE, GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { GenerationServiceError } from '@/lib/generation-service-core';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 import { StudioPicturesRefusedError, type StudioRecipe } from '@/lib/studio-recipe';
-import { ANIME_STUDIO_FAILURE_WORDS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { ANIME_STUDIO_FAILURE_WORDS, REFUSED_UNEDITED_WORDS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { fakeStudioDatabase, type StudioRow } from './studio-run-test-support';
 
@@ -166,6 +167,21 @@ describe('starting a run of another template', () => {
     expect(run).toMatchObject({ template: 'anime-studio', idea: 'a duel', given_pictures: null });
   });
 
+  // Review of PR 1239: the answer to the start was lost, and the template was switched off before the
+  // person pressed Try again. Their scene is being made and paid for, so it is what they are answered.
+  it('makes nothing new of a template switched off, and still answers a repeat with the run already made', async () => {
+    const db = fakeStudioDatabase();
+    const { run } = await create(db, 'test-drawn', { idea: 'a hero' });
+    db.tables.studio_template_switches.push({ template: 'test-drawn', is_on: false });
+    expect(await create(db, 'test-drawn', { idea: 'a hero' })).toMatchObject({ run: { id: run.id }, replay: true });
+
+    const quote = vi.fn(async () => QUOTE);
+    expect(await refusal(create(db, 'test-drawn', { idea: 'a hero', idempotencyKey: '22222222-2222-4222-8222-222222222222' }, quote)))
+      .toEqual({ status: 503, body: { code: 'ANIME_STUDIO_DISABLED', error: 'Drawn Test is not available right now.' } });
+    expect(quote).not.toHaveBeenCalled();
+    expect(db.tables.anime_studio_runs).toHaveLength(1);
+  });
+
   it('films the first picture as it is where the template draws no frame', async () => {
     const quote = vi.fn(async () => QUOTE);
     const { run } = await create(fakeStudioDatabase(), 'test-direct', { pictures: [PICTURE, SECOND] }, quote);
@@ -228,9 +244,9 @@ describe('the price of another template', () => {
   );
 
   it('counts the pictures the frame is drawn from, in the shape the run is made in', async () => {
-    expect(await quote({ recipe: recipes.drawn, pictureCount: 2, aspectRatio: '9:16' })).toMatchObject({ writer: 2, frame: 10, video: 88, total: 100 });
+    expect(await quote({ recipe: recipes.drawn, pictureCount: 2, aspectRatio: '9:16' })).toMatchObject({ writer: 2, frame: 10, video: 118, total: 130 });
     expect(catalog.mock.calls.map(([input]) => input)).toEqual([
-      expect.objectContaining({ kind: 'video', settings: { aspectRatio: '9:16', resolution: '480p', duration: 10 } }),
+      expect.objectContaining({ kind: 'video', settings: { aspectRatio: '9:16', resolution: 'preview', duration: 10 } }),
       expect.objectContaining({ kind: 'image', settings: { aspectRatio: '9:16', resolution: '2K' }, inputCounts: { images: 2 } }),
     ]);
   });
@@ -247,7 +263,7 @@ describe('the price of another template', () => {
   });
 
   it('asks for no frame where the template draws none', async () => {
-    expect(await quote({ recipe: recipes.direct, pictureCount: 1 })).toMatchObject({ frame: 0, total: 90 });
+    expect(await quote({ recipe: recipes.direct, pictureCount: 1 })).toMatchObject({ frame: 0, total: 120 });
   });
 });
 
@@ -275,7 +291,7 @@ describe('making a run of another template', () => {
     settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
     row = await drive(db, deps);
     expect(bodyOf(deps, 1)).toMatchObject({
-      kind: 'video', settings: { aspectRatio: '1:1', resolution: '480p', duration: 10 },
+      kind: 'video', settings: { aspectRatio: '1:1', resolution: 'preview', duration: 10 },
       inputs: [{ slot: 'startFrame', url: 'https://x/frame.png', sourceGenerationId: 'frame-1' }],
     });
     expect(await view(db, row)).toMatchObject({
@@ -498,7 +514,7 @@ describe('the starts of an Anime Studio scene', () => {
     });
     expect(bodyOf(deps, 1)).toEqual({
       kind: 'video', modelId: 'kling-4.5-preview', catalogRevision: 'rev-1', prompt: SCENE.brief,
-      settings: { aspectRatio: '16:9', resolution: '480p', duration: 10 },
+      settings: { aspectRatio: '16:9', resolution: 'preview', duration: 10 },
       inputs: [{ slot: 'startFrame', kind: 'image', url: 'https://x/frame.png', sourceGenerationId: 'frame-1' }],
       expectedCostCredits: 88, idempotencyKey: key('video'),
     });
@@ -510,7 +526,7 @@ describe('the starts of an Anime Studio scene', () => {
     expect(deps.start).toHaveBeenCalledTimes(1);
     expect(bodyOf(deps, 0)).toEqual({
       kind: 'video', modelId: 'kling-4.5-preview', catalogRevision: 'rev-1', prompt: SCENE.brief,
-      settings: { aspectRatio: '16:9', resolution: '480p', duration: 10 },
+      settings: { aspectRatio: '16:9', resolution: 'preview', duration: 10 },
       inputs: [
         { slot: 'startFrame', kind: 'image', url: PICTURE.url, storagePath: PICTURE.storagePath },
         { slot: 'endFrame', kind: 'image', url: SECOND.url },
@@ -664,6 +680,379 @@ describe('a template that needs longer to write', () => {
     Object.assign(run, { next_attempt_at: '2026-01-01T00:00:00.000Z' });
     expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + USUAL }, deps as never)).toEqual({ driven: 1 });
     expect(run.status).toBe('filming');
+  });
+});
+
+describe('a template whose writers are waited for', () => {
+  const LONG = 170_000;
+  const CALL = 570_000;
+  const at = Date.now();
+  const PART: AnimeStudioScene = { ...SCENE, brief: '', unfinished: true };
+  type Pass = Partial<Parameters<typeof driveAnimeStudioRun>[0]>;
+  /** A run of it, a clock that moves only when a test says so, and the calls it was handed on to. */
+  const begin = async (wake: (runId: string) => Promise<unknown> = async () => 'answered') => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    const [run] = db.tables.anime_studio_runs;
+    let clock = at;
+    const woken: string[] = [];
+    const deps = {
+      ...passDeps(db),
+      now: () => clock,
+      canWakeWriter: () => true,
+      wakeWriter: vi.fn(async (runId: string) => {
+        // Nobody holds the run by then, or the call it wakes could not take it.
+        expect(run.locked_at).toBeNull();
+        woken.push(runId);
+        return wake(runId);
+      }),
+    };
+    const pass = (change: Pass = {}) => driveAnimeStudioRun(
+      { client: db.client, runId: run.id as string, lockedBy: 'a-pass', passEndsAt: clock + CALL, force: true, ...change }, deps as never,
+    );
+    return { db, run, deps, woken, pass, tick: (ms: number) => { clock += ms; }, dueIn: () => Date.parse(run.next_attempt_at as string) - clock };
+  };
+  const write = () => vi.mocked(recipes.drawn.write);
+  beforeEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: LONG, writesInCallsOfItsOwn: true }); });
+  afterEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: undefined, writesInCallsOfItsOwn: undefined }); vi.useRealTimers(); });
+
+  it('hands each write on to a server call of its own, whoever finds the run due', async () => {
+    // A person's own pass, the cron's with 200 s, and the webhook's, which never writes.
+    for (const change of [{}, { passEndsAt: at + 200_000 }, { passEndsAt: at + 60_000 }, { noWrites: true }]) {
+      const { run, woken, pass, dueIn } = await begin();
+      await pass(change);
+      expect(write()).not.toHaveBeenCalled();
+      expect(woken).toEqual([run.id]);
+      expect(run).toMatchObject({ status: 'writing', locked_at: null });
+      // Left alone while that call starts; a call that never came is made up for by the next pass.
+      expect(dueIn()).toBe(20_000);
+    }
+  });
+
+  it('gives a part all the time its call has, and starts the next call as soon as the part is saved', async () => {
+    const { run, deps, woken, pass } = await begin();
+    write().mockResolvedValueOnce(PART).mockResolvedValueOnce(SCENE);
+    await pass({ writerCall: true });
+    expect(write().mock.calls.map(([{ answerBy }]) => answerBy - at)).toEqual([CALL - 5_000]);
+    expect(run).toMatchObject({ status: 'writing', scene: { unfinished: true }, locked_at: null });
+    expect(woken).toEqual([run.id]);
+    expect(deps.start).not.toHaveBeenCalled();
+    // The last part's call goes straight on to the frame.
+    await pass({ writerCall: true });
+    expect(write().mock.calls[1][0].begun).toMatchObject({ unfinished: true });
+    expect(run).toMatchObject({ status: 'drawing', frame_generation_id: 'frame-1' });
+    expect(woken).toHaveLength(1);
+  });
+
+  it('has the frame started by a call of its own when the last part took all the time of this one', async () => {
+    const { run, deps, woken, pass, tick } = await begin();
+    write().mockImplementationOnce(async () => { tick(CALL - 30_000); return SCENE; });
+    await pass({ writerCall: true });
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(woken).toEqual([run.id]);
+    await pass({ writerCall: true });
+    expect(run.status).toBe('drawing');
+  });
+
+  it('hands on a write that comes up once its own call has too little time left for it (review of PR 1222)', async () => {
+    const { run, deps, woken, pass, tick, dueIn } = await begin();
+    write().mockImplementationOnce(async () => { tick(CALL - 90_000); return SCENE; });
+    deps.start.mockRejectedValueOnce(new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked'));
+    await pass({ writerCall: true });
+    expect(write()).toHaveBeenCalledTimes(1);
+    expect(run).toMatchObject({ status: 'writing', pending_rewrite: { refusal: 'prompt_gate' }, locked_at: null });
+    expect(woken).toEqual([run.id]);
+    expect(dueIn()).toBe(20_000);
+    await pass({ writerCall: true });
+    expect(write()).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes here when no call could be started, so a run is never handed round for ever', async () => {
+    const { run, woken, pass } = await begin(async () => { throw new Error('The studio write route answered the wake with 500.'); });
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toHaveLength(1);
+    expect(write()).toHaveBeenCalledTimes(2);
+    expect(run.status).toBe('drawing');
+    // The webhook has no time for it: the run waits for the next pass.
+    const webhook = await begin(async () => { throw new Error('refused'); });
+    write().mockClear();
+    await webhook.pass({ noWrites: true });
+    expect(write()).not.toHaveBeenCalled();
+    expect(webhook.run).toMatchObject({ status: 'writing', locked_at: null });
+  });
+
+  it('writes in the pass it is in where no call can be started, as in local development', async () => {
+    const { run, deps, woken, pass } = await begin();
+    Object.assign(deps, { canWakeWriter: () => false });
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toEqual([]);
+    expect(write()).toHaveBeenCalledTimes(2);
+    expect(run.status).toBe('drawing');
+  });
+
+  it('keeps its run for as long as an answer takes: nobody takes one that is still being written', async () => {
+    vi.useFakeTimers({ now: at });
+    const { db, run, pass, deps } = await begin();
+    Object.assign(deps, { now: () => Date.now() });
+    let answer: (scene: AnimeStudioScene) => void = () => undefined;
+    write().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const writing = pass({ writerCall: true });
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now())).toBe(false);
+    expect(await driveAnimeStudioRun({ client: db.client, runId: run.id as string, lockedBy: 'another', passEndsAt: Date.now() + CALL, force: true, writerCall: true }, deps as never)).toBeNull();
+    answer(PART);
+    await writing;
+    expect(run).toMatchObject({ scene: { unfinished: true }, locked_at: null });
+    // A call that died holds nothing for long: it renews no more.
+    Object.assign(run, { locked_at: new Date(Date.now()).toISOString(), locked_by: 'dead' });
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now())).toBe(true);
+  });
+
+  it('is started by the cron however little time that has, for a person who closed the page', async () => {
+    const { db, run, deps, woken } = await begin();
+    Object.assign(run, { next_attempt_at: '2026-01-01T00:00:00.000Z' });
+    expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + LONG - 1 }, deps as never)).toEqual({ driven: 1 });
+    expect(woken).toEqual([run.id]);
+    expect(write()).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing for a template that does not ask for it', async () => {
+    Object.assign(recipes.drawn, { writesInCallsOfItsOwn: undefined });
+    const { run, woken, pass } = await begin();
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toEqual([]);
+    expect(write().mock.calls.map(([{ answerBy }]) => answerBy - at)).toEqual([LONG - 5_000, LONG - 5_000]);
+    expect(run.status).toBe('drawing');
+  });
+});
+
+describe('what a run tells the person while it is made', () => {
+  const said = (db: Database) => (db.tables.anime_studio_runs[0].updates as Array<{ text: string }>).map(({ text }) => text);
+
+  it('is every step in order, with how far the writer is as it says so, and goes out with the run', async () => {
+    const db = fakeStudioDatabase();
+    let duringTheWrite: string[] = [];
+    vi.mocked(recipes.drawn.write).mockImplementation(async ({ tell }) => {
+      tell!('The story is worked out.');
+      tell!('The story is worked out.');
+      tell!('Planning the shots, one by one.');
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      duringTheWrite = said(db);
+      return SCENE;
+    });
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    const deps = passDeps(db);
+    await drive(db, deps);
+    // Not only once it is written: it is what there is to see while it is.
+    expect(duringTheWrite).toEqual(['Got your idea.', 'Writing the scene.', 'The story is worked out.', 'Planning the shots, one by one.']);
+    const took = { created_at: '2026-12-27T10:00:00Z', completed_at: '2026-12-27T10:00:52Z' };
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10, model: 'gpt-image-2', ...took });
+    await drive(db, deps);
+    settle(db, 'film-1', { status: 'succeeded', output_url: 'https://x/film.mp4', cost: 177, model: 'a-model-since-gone', ...took });
+    const row = await drive(db, deps);
+    expect(said(db)).toEqual([
+      ...duringTheWrite, `The script is ready: “${SCENE.title}”.`, 'Drawing the first frame.', 'The first frame is ready.',
+      'Filming all 10 seconds. This usually takes a few minutes.', 'Your clip is ready.',
+    ]);
+    const { updates } = await view(db, row);
+    expect(updates.map(({ text }) => text)).toEqual(said(db));
+    expect(updates.map(({ at }) => at)).toEqual(updates.map(({ at }) => at).toSorted());
+
+    // Each step that made something shows it, by the run's own link, and says what it charged.
+    const by = (text: string) => updates.find((update) => update.text.startsWith(text))!;
+    expect(by('The script')).toMatchObject({ credits: 2, details: [{ label: 'The story', text: SCENE.scene }] });
+    expect(by('The first frame')).toMatchObject({
+      credits: 10, media: { kind: 'image', generationId: 'frame-1', url: 'https://x/frame.png?signed' },
+      details: [{ label: 'Made with', text: 'GPT Image 2' }, { label: 'Took', text: '0:52' }],
+    });
+    expect(by('Your clip')).toMatchObject({ credits: 177, media: { kind: 'video', generationId: 'film-1', url: 'https://x/film.mp4?signed' }, details: [{ label: 'Took', text: '0:52' }] });
+    expect(updates.filter(({ credits }) => credits)).toHaveLength(3);
+  });
+
+  it('is begun by what was given, and is the writer\'s own to say where the template leaves it to it', async () => {
+    const db = fakeStudioDatabase();
+    Object.assign(recipes.direct, { words: { ...recipes.direct.words, writing: null } });
+    await create(db, 'test-direct', { pictures: [PICTURE, SECOND] });
+    await drive(db, passDeps(db));
+    expect(said(db).slice(0, 2)).toEqual(['Got your pictures.', `The script is ready: “${SCENE.title}”.`]);
+    Object.assign(recipes.direct, { words: { nothingGiven: 'Add a page.' } });
+  });
+
+  it('is headed by the idea until it has a title of its own', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-direct', { pictures: [PICTURE] });
+    const row = await drive(db, passDeps(db));
+    expect((await view(db, row)).title).toBe(SCENE.title);
+    // What the first part of a write leaves behind has none (`sceneOfCharacters`).
+    expect((await view(db, { ...row, scene: { ...SCENE, title: '', unfinished: true } } as AnimeStudioRunRow)).title).toBeNull();
+  });
+
+  it('names no price for a write whose charge was given back (review of PR 1222)', async () => {
+    const scripted = async () => {
+      const db = fakeStudioDatabase();
+      await create(db, 'test-drawn', { idea: 'a hero' });
+      await drive(db, passDeps(db));
+      return (db.tables.anime_studio_runs[0].updates as Array<{ text: string; credits?: number }>).find(({ text }) => text.startsWith('The script is ready'));
+    };
+    expect(await scripted()).toMatchObject({ credits: 2 });
+    // It took longer than a charge is held for, and the sweep had refunded it.
+    ledger.markAiUsageSucceeded.mockRejectedValueOnce(new Error('USAGE_EVENT_FAILED'));
+    expect(await scripted()).not.toHaveProperty('credits');
+  });
+
+  it('never costs the write anything when it cannot be stored, and none of a run of before is needed', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    const [run] = db.tables.anime_studio_runs;
+    delete run.updates;
+    vi.mocked(recipes.drawn.write).mockImplementation(async ({ tell }) => { tell!('The story is worked out.'); return SCENE; });
+    const from = db.client.from.bind(db.client);
+    const client = { from: (table: string) => {
+      const query = from(table) as unknown as { update: (patch: StudioRow) => unknown };
+      const update = query.update.bind(query);
+      query.update = (patch) => { if (Object.keys(patch).join() === 'updates') throw new Error('database away'); return update(patch); };
+      return query;
+    } };
+    const row = await driveAnimeStudioRun({ client: client as never, runId: run.id as string, lockedBy: 'test-pass', passEndsAt: Date.now() + 600_000, force: true }, passDeps(db) as never);
+    expect(row?.status).toBe('drawing');
+    // What could not be stored on its own is stored with the step.
+    expect(said(db)).toContain('The story is worked out.');
+  });
+});
+
+describe('a prompt filmed as it was typed', () => {
+  const PROMPT = '0-5s: low wide shot of a pier. 5-10s: she turns and runs at the lens.';
+  const TYPED = { ...SCENE, scene: PROMPT, brief: PROMPT, cast: [], drawsFrame: false, framePrompt: '', asTyped: { changes: [] } };
+
+  it('goes straight to the film with nothing drawn or charged for writing, and is changed only once refused', async () => {
+    const db = fakeStudioDatabase();
+    vi.mocked(recipes.drawn.write).mockResolvedValue(TYPED);
+    await create(db, 'test-drawn', { idea: PROMPT });
+    const deps = passDeps(db);
+    expect(await drive(db, deps)).toMatchObject({ status: 'filming', draws_frame: false, frame_generation_id: null, video_generation_id: 'film-1' });
+    expect(bodyOf(deps, 0)).toMatchObject({ kind: 'video', prompt: PROMPT, inputs: [] });
+    expect(ledger.refundAiUsageLedger).toHaveBeenCalledTimes(1);
+    expect(ledger.markAiUsageSucceeded).not.toHaveBeenCalled();
+    const told = () => db.tables.anime_studio_runs[0].updates as Array<{ text: string; credits?: number; details?: unknown }>;
+    expect(told().find(({ text }) => text.startsWith('Your prompt is complete'))).toEqual({ at: expect.any(String), text: 'Your prompt is complete, so it goes to the video model exactly as you wrote it.' });
+
+    // Turned down at once, for its words: only those are changed.
+    vi.mocked(recipes.drawn.write).mockResolvedValue({ ...TYPED, brief: 'changed', asTyped: { changes: [{ from: 'Rasengan', to: 'a blue sphere' }, { from: 'Bleach', to: '' }] } });
+    settle(db, 'film-1', { status: 'failed', error_message: REFUSAL, created_at: '2026-12-27T10:00:00Z', completed_at: '2026-12-27T10:00:14Z' });
+    expect(await drive(db, deps)).toMatchObject({ status: 'filming', video_generation_id: 'film-2', changes: { reworded: true } });
+    expect(bodyOf(deps, 1)).toMatchObject({ prompt: 'changed' });
+    expect(told().at(-2)).toMatchObject({ text: 'We changed only the words that had to go.', details: [{ label: 'What changed', text: '“Rasengan” is now “a blue sphere”\n“Bleach” is now left out' }] });
+
+    settle(db, 'film-2', { status: 'succeeded', output_url: 'https://x/film.mp4', cost: 177 });
+    const { changeNote, updates } = await view(db, await drive(db, deps));
+    expect(changeNote).toBe('We changed only the words of your prompt that the video model turned down.');
+    expect(updates.flatMap(({ credits }) => credits ?? [])).toEqual([177]);
+  });
+
+  it('is said to have been written again once a writer has told it anew, and not that a few words changed', async () => {
+    const db = fakeStudioDatabase();
+    vi.mocked(recipes.drawn.write).mockResolvedValueOnce(TYPED)
+      .mockResolvedValueOnce({ ...TYPED, brief: 'changed', asTyped: { changes: [{ from: 'Rasengan', to: 'a blue sphere' }] } })
+      .mockResolvedValue({ ...SCENE, drawsFrame: false, framePrompt: '' });
+    await create(db, 'test-drawn', { idea: PROMPT });
+    const deps = passDeps(db);
+    await drive(db, deps);
+    settle(db, 'film-1', { status: 'failed', error_message: REFUSAL, created_at: '2026-12-27T10:00:00Z', completed_at: '2026-12-27T10:00:14Z' });
+    await drive(db, deps);
+    settle(db, 'film-2', { status: 'failed', error_message: GENERATION_PROMPT_BLOCKED_MESSAGE });
+    expect((await drive(db, deps)).changes).toEqual(expect.objectContaining({ madeNonSexual: true, retold: true }));
+    settle(db, 'film-3', { status: 'succeeded', output_url: 'https://x/film.mp4' });
+    expect((await view(db, await drive(db, deps))).changeNote).toBe(
+      'We made a version of your idea without sexual content; wrote the scene again, since your prompt could not be filmed as you typed it.',
+    );
+  });
+});
+
+describe('the tick box', () => {
+  it('ends a refused run where it is when it is off, and says how to have it edited', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a pier', editIfRefused: false });
+    const deps = passDeps(db);
+    await drive(db, deps);
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10 });
+    await drive(db, deps);
+    settle(db, 'film-1', { status: 'failed', error_message: REFUSAL });
+    const ended = await drive(db, deps);
+    expect(ended).toMatchObject({ status: 'failed', failure_reason: 'refused', rewrites_used: 0 });
+    expect((await view(db, ended)).failureMessage).toBe(REFUSED_UNEDITED_WORDS);
+    expect(recipes.drawn.write).toHaveBeenCalledTimes(1);
+    // A photo of somebody real ends refused with the box on as well: nobody is told to pay for that again.
+    const photo = { ...ended, scene: { ...ended.scene!, photographed: true } };
+    expect((await view(db, photo)).failureMessage).toBe((await view(db, { ...photo, edit_if_refused: true })).failureMessage);
+  });
+
+  it('is on for an app that does not send it', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a pier' });
+    expect(db.tables.anime_studio_runs[0]).toMatchObject({ edit_if_refused: true });
+  });
+});
+
+describe('a picture our own check could not read', () => {
+  const unchecked = () => new GenerationServiceError(GENERATION_PICTURE_UNCHECKED_MESSAGE, 422, 'invalid_input_media');
+
+  /** A run about to be filmed, whose clock moves only when a test says so. */
+  const filming = async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { idea: 'a hero' });
+    let clock = Date.now();
+    const deps = { ...passDeps(db), now: () => clock };
+    await drive(db, deps);
+    settle(db, 'frame-1', { status: 'succeeded', output_url: 'https://x/frame.png' });
+    const [run] = db.tables.anime_studio_runs;
+    const minutesIn = () => Math.round((Date.parse(run.next_attempt_at as string) - clock) / 60_000);
+    return { db, deps, run, pass: () => drive(db, deps), tick: (minutes: number) => { clock += minutes * 60_000; }, waits: minutesIn };
+  };
+  const drive = async (db: ReturnType<typeof fakeStudioDatabase>, deps: object) => (
+    driveAnimeStudioRun({ client: db.client, runId: db.tables.anime_studio_runs[0].id as string, lockedBy: 'test-pass', passEndsAt: Date.now() + 86_400_000, force: true }, deps as never)
+  );
+
+  it('is asked about again rather than ending a run that is part made, each wait longer than the last, but not for ever', async () => {
+    const { deps, run, pass, tick, waits } = await filming();
+    deps.start.mockRejectedValueOnce(unchecked());
+    expect(await pass()).toMatchObject({ status: 'filming', failure_reason: null, video_generation_id: null, busy_since: null });
+    expect(run.unchecked_since).toEqual(expect.any(String));
+    // The very same start, a minute later.
+    tick(1);
+    expect(await pass()).toMatchObject({ status: 'filming', video_generation_id: 'film-1', unchecked_since: null });
+    expect(bodyOf(deps, 2)).toEqual(bodyOf(deps, 1));
+
+    Object.assign(run, { video_generation_id: null });
+    deps.start.mockRejectedValue(unchecked());
+    const waited: number[] = [];
+    for (let tries = 0; tries < 10 && run.status === 'filming'; tries += 1) {
+      await pass();
+      if (run.status === 'filming') waited.push(waits());
+      tick(waits());
+    }
+    expect(waited).toEqual([1, 1, 2, 4, 8]);
+    expect(run).toMatchObject({ status: 'failed', failure_reason: 'provider' });
+  });
+
+  it('has its own time, whatever the run waited for before it (review of PR 1222)', async () => {
+    const { deps, run, pass, tick } = await filming();
+    deps.start.mockRejectedValueOnce(new GenerationServiceError('busy', 503, 'provider_busy'));
+    await pass();
+    expect(run).toMatchObject({ status: 'filming', busy_since: expect.any(String) });
+    tick(20);
+    deps.start.mockRejectedValueOnce(unchecked());
+    expect(await pass()).toMatchObject({ status: 'filming', failure_reason: null });
+    // The price could not be read for a while, which says nothing of the picture: its time begins over.
+    deps.quote.mockRejectedValueOnce(new Error('catalog away'));
+    expect(await pass()).toMatchObject({ status: 'filming', unchecked_since: null });
+    // The provider's own wait goes on beside it, and ends the run in its time.
+    tick(11);
+    deps.start.mockRejectedValueOnce(new GenerationServiceError('busy', 503, 'provider_busy'));
+    expect(await pass()).toMatchObject({ status: 'failed', failure_reason: 'provider' });
   });
 });
 

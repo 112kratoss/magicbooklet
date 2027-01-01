@@ -1,6 +1,7 @@
 import {
   Bell,
   Bot,
+  Clapperboard,
   Gift,
   Home,
   Layers3,
@@ -18,7 +19,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { CREATOR_PAGE_PATHS } from '@/lib/creator-pages';
 
 export interface AppNavItem {
-  id: 'home' | 'create' | 'studio' | 'templates' | 'showcase' | 'search' | 'marketplace' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
+  id: 'home' | 'create' | 'studio' | 'templates' | 'showcase' | 'search' | 'marketplace' | 'edit' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
   label: string;
   shortLabel: string;
   href: string;
@@ -139,6 +140,16 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     match: (pathname) => isExactOrChild(pathname, '/marketplace'),
   },
   {
+    // The video editor: it works on a desktop's width, and a phone is told so on its page.
+    id: 'edit',
+    label: 'Edit',
+    shortLabel: 'Edit',
+    href: '/create-edit',
+    description: 'Join your clips, film what is missing',
+    icon: Clapperboard,
+    match: (pathname) => isExactOrChild(pathname, '/create-edit'),
+  },
+  {
     id: 'workflow',
     label: 'Workflow Canvas',
     shortLabel: 'Flow',
@@ -151,15 +162,15 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
       isExactOrChild(pathname, '/workflow-canvases'),
   },
   {
-    // The agents' setup page (`/developers/mcp`, its posting-only page under it): before
+    // The agents' setup page, and the posting-only connector's (`/developers/mcp/posting`): before
     // this entry only the signed-out home's footer and Connected apps linked it.
     id: 'agents',
     label: 'AI agents',
     shortLabel: 'Agents',
-    href: '/developers/mcp',
+    href: '/mcp',
     description: 'Create and post from Claude, ChatGPT, Codex and Cursor',
     icon: Bot,
-    match: (pathname) => isExactOrChild(pathname, '/developers'),
+    match: (pathname) => isExactOrChild(pathname, '/mcp') || isExactOrChild(pathname, '/developers'),
   },
   {
     id: 'alerts',
@@ -240,7 +251,7 @@ const OWN_HEADING_PATHS = new Set([
   '/templates',
   '/support',
 ]);
-const OWN_HEADING_SECTIONS = ['/profile', '/models', '/marketplace/sell', '/post', '/developers'];
+const OWN_HEADING_SECTIONS = ['/profile', '/models', '/marketplace/sell', '/post', '/mcp', '/developers'];
 
 function pageHasOwnHeading(pathname: string) {
   return OWN_HEADING_PATHS.has(pathname)

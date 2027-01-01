@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
@@ -22,7 +24,7 @@ import {
   MAX_UPLOAD_BYTES_BY_KIND,
   createTemporaryMediaUploadIntent,
 } from '@/lib/temporary-media-upload-sign';
-import { UPLOAD_BYTE_ADMISSION_POLICY } from '@/lib/upload-byte-admission';
+import { UPLOAD_BYTE_ADMISSION_POLICY, abortUploadBytesBeforeIssue, reserveUploadBytes } from '@/lib/upload-byte-admission';
 import {
   UPLOAD_RESERVATIONS_TABLE,
   deleteReservedObjectAndConfirm,
@@ -586,6 +588,128 @@ async function stageUploadedFile({
   return answerStagedInput({ admin, userId, descriptor, kind, sourceUrl: null, dependencies });
 }
 
+/** Makes a call, and makes it again for as long as `failed` says of its answer that the call itself failed. */
+export type TryAgain = <T>(ask: () => PromiseLike<T>, failed: (answer: T) => boolean) => Promise<T>;
+
+/** Storage's own word for a path that holds an object already. */
+function isAlreadyStored(error: unknown): boolean {
+  const { status, statusCode } = (error ?? {}) as { status?: unknown; statusCode?: unknown };
+  return status === 409 || statusCode === 409 || statusCode === '409';
+}
+
+/**
+ * Whether an upload whose signing failed holds none of the creator's few places: given back here where it
+ * may have kept one. One that was issued keeps its place until the sweep, since its address may be out.
+ */
+async function isPlaceGivenBack(admin: SupabaseClient, upload: { uploadId: string; userId: string }): Promise<boolean> {
+  if ((await abortUploadBytesBeforeIssue(admin as never, upload)).ok) return true;
+  const kept = await readAgentUploadIntent(admin, upload);
+  return kept !== AGENT_UPLOAD_INTENT_UNREADABLE && (kept === null || kept.status === 'released');
+}
+
+/**
+ * Whether this creator has a place for one more upload, for work whose file comes minutes later. The
+ * place is asked for as the sign step asks and given back at once, so the database's own rule
+ * answers. Where it cannot be asked there is taken to be one: the sign step has the last word.
+ */
+export async function hasRoomToStage(admin: SupabaseClient, userId: string): Promise<boolean> {
+  const uploadId = randomUUID();
+  const place = await reserveUploadBytes(admin as never, {
+    uploadId,
+    userId,
+    bucket: STAGING_BUCKET,
+    storagePath: `${userId}/${uploadId}-room`,
+    declaredBytes: 1,
+    reservedBytes: MAX_TEMPORARY_UPLOAD_SURFACE_BYTES,
+    expectedContentType: 'video/mp4',
+  });
+  if (!place.ok) return place.code !== 'UPLOAD_BYTES_LIMIT';
+  // Asked twice: one that stayed could be the creator's last, taken by the question itself.
+  if (!(await isPlaceGivenBack(admin, { uploadId, userId }))) await isPlaceGivenBack(admin, { uploadId, userId });
+  return true;
+}
+
+/**
+ * Puts bytes this server holds where the creator's own uploads are staged: signed, stored and
+ * finalized as theirs are, so the same reservations count them and the same sweep collects them.
+ */
+export async function stageServerBytes({
+  admin,
+  userId,
+  bytes,
+  contentType,
+  kind,
+  fileName = agentUploadFileName(kind, contentType),
+  again = async (ask) => ask(),
+  dependencies = defaultAgentInputUploadDependencies(),
+}: {
+  admin: SupabaseClient;
+  userId: string;
+  /** With memory of its own, nothing pooled: see the Blob below. */
+  bytes: Buffer;
+  contentType: string;
+  kind: StorageMediaKind;
+  fileName?: string;
+  /** For a caller with time to spare: each step that fails is made again, under the one signed upload. */
+  again?: TryAgain;
+  dependencies?: Pick<AgentInputUploadDependencies, 'createTemporaryMediaUploadIntent' | 'finalizeUploadById'>;
+}): Promise<{ ok: true; descriptor: Extract<UploadFinalizationResult, { ok: true }>['descriptor'] } | AgentInputRefusal> {
+  // A try that failed may have kept the place it took. The next one gives it back before it takes another,
+  // and not at once: what failed a moment ago would most likely fail again.
+  let left: string | null = null;
+  const hasLeftNothing = async () => left === null || isPlaceGivenBack(admin, { uploadId: left, userId });
+  let last: Awaited<ReturnType<typeof dependencies.createTemporaryMediaUploadIntent>> | null = null;
+  const intent = await again(async () => {
+    if (last && !(await hasLeftNothing())) return last;
+    left = null;
+    last = await dependencies.createTemporaryMediaUploadIntent({
+      body: { fileName, mimeType: contentType, kind, sizeBytes: bytes.length },
+      userId,
+      client: admin as never,
+      createUploadId: () => (left = randomUUID()),
+    });
+    return last;
+  }, (answer) => !answer.ok && answer.status >= 500);
+  if (!intent.ok) {
+    await hasLeftNothing();
+    return signRefusal(intent);
+  }
+
+  // A Blob, never a Buffer: a Buffer is UTF-8 stringified in transit (`storage-upload-body.ts`).
+  // Built here rather than with `toStorageUploadBody`, which copies the bytes first: these are a
+  // fresh `Buffer.concat` or a decode, nothing pooled, and the Blob takes its own snapshot, so one
+  // copy is enough for a file that may be 50 MB.
+  const view: BlobPart = new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength);
+  const upload = () => admin.storage
+    .from(intent.response.bucket)
+    .upload(intent.response.path, new Blob([view], { type: intent.response.contentType }), {
+      contentType: intent.response.contentType,
+      // The lifetime the web's own upload sends and `request_upload` prints (max-age=86400): a
+      // staged file can become a post, whose copies keep it. The client's default is an hour.
+      cacheControl: String(SHOWCASE_PUBLIC_MEDIA_CACHE_TTL_SECONDS),
+      upsert: false,
+    });
+  let tries = 0;
+  const uploaded = await again(() => (tries++, upload()), (answer) => Boolean(answer.error) && !isAlreadyStored(answer.error));
+  // Already there on a second try: the first arrived and its answer was lost. Finalize judges it.
+  if (uploaded.error && !(tries > 1 && isAlreadyStored(uploaded.error))) {
+    // The reservation stays issued; the sweep drops it once the signed URL lapses, as it drops any
+    // upload a client abandoned.
+    return { ok: false, code: 'UPLOAD_FAILED', message: 'The file could not be stored. Try again.' };
+  }
+
+  const finalized = await again(() => dependencies.finalizeUploadById(admin, { uploadId: intent.response.uploadId, userId }), (answer) => !answer.ok && answer.status >= 500);
+  if (!finalized.ok) {
+    return {
+      ok: false,
+      code: finalized.code === 'UPLOAD_METADATA_MISMATCH' ? 'UNSUPPORTED_MEDIA' : 'UPLOAD_FAILED',
+      message: finalized.error,
+      details: { finalize_code: finalized.code },
+    };
+  }
+  return { ok: true, descriptor: finalized.descriptor };
+}
+
 /**
  * Stages one file for the creator and answers what `create_media` and `publish_post` take for
  * it. The admin client is the service role's: the sign step reserves and records under it, the
@@ -610,47 +734,13 @@ export async function stageAgentInput({
   if (!obtained.ok) return obtained;
   const { bytes, contentType, kind } = obtained;
 
-  const intent = await dependencies.createTemporaryMediaUploadIntent({
-    body: { fileName: agentUploadFileName(kind, contentType), mimeType: contentType, kind, sizeBytes: bytes.length },
-    userId,
-    client: admin as never,
-  });
-  if (!intent.ok) return signRefusal(intent);
-
-  // A Blob, never a Buffer: a Buffer is UTF-8 stringified in transit (`storage-upload-body.ts`).
-  // Built here rather than with `toStorageUploadBody`, which copies the bytes first: these are a
-  // fresh `Buffer.concat` or a decode, nothing pooled, and the Blob takes its own snapshot, so one
-  // copy is enough for a file that may be 50 MB.
-  const view: BlobPart = new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength);
-  const uploaded = await admin.storage
-    .from(intent.response.bucket)
-    .upload(intent.response.path, new Blob([view], { type: intent.response.contentType }), {
-      contentType: intent.response.contentType,
-      // The lifetime the web's own upload sends and `request_upload` prints (max-age=86400): a
-      // staged file can become a post, whose copies keep it. The client's default is an hour.
-      cacheControl: String(SHOWCASE_PUBLIC_MEDIA_CACHE_TTL_SECONDS),
-      upsert: false,
-    });
-  if (uploaded.error) {
-    // The reservation stays issued; the sweep drops it once the signed URL lapses, as it drops any
-    // upload a client abandoned.
-    return { ok: false, code: 'UPLOAD_FAILED', message: 'The file could not be stored. Try again.' };
-  }
-
-  const finalized = await dependencies.finalizeUploadById(admin, { uploadId: intent.response.uploadId, userId });
-  if (!finalized.ok) {
-    return {
-      ok: false,
-      code: finalized.code === 'UPLOAD_METADATA_MISMATCH' ? 'UNSUPPORTED_MEDIA' : 'UPLOAD_FAILED',
-      message: finalized.error,
-      details: { finalize_code: finalized.code },
-    };
-  }
+  const staged = await stageServerBytes({ admin, userId, bytes, contentType, kind, dependencies });
+  if (!staged.ok) return staged;
 
   return answerStagedInput({
     admin,
     userId,
-    descriptor: finalized.descriptor,
+    descriptor: staged.descriptor,
     kind,
     sourceUrl: obtained.sourceUrl ?? null,
     dependencies,

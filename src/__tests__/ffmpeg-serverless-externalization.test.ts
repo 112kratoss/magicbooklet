@@ -51,9 +51,17 @@ describe('ffmpeg serverless configuration', () => {
     expect(sharpKeys).toContain('/api/webhooks/kie');
   });
 
+  it('ships the canvas and its engine to the route that draws films, and keeps it out of the bundle', () => {
+    expect(nextConfig).toMatch(/serverExternalPackages:\s*\[[^\]]*["']@napi-rs\/canvas["']/);
+    expect(nextConfig).toContain('const CANVAS_TRACE = ["./node_modules/@napi-rs/canvas/**", "./node_modules/@napi-rs/canvas-*/**"];');
+    expect(nextConfig).toContain('"/api/cron/video-edit-film": [...FFMPEG_TRACE, ...SHARP_TRACE, ...CANVAS_TRACE]');
+    expect(nextConfig.match(/\.\.\.CANVAS_TRACE/g)).toHaveLength(1);
+  });
+
   it('still ships the binary to the routes that transcode', () => {
     for (const route of [
       '/api/cron/backend-jobs',
+      '/api/cron/layout-export-draw',
       '/api/cron/media-preview-repair',
       // The MCP server's create_media runs the unified start, which measures reference media.
       '/api/mcp',
@@ -71,6 +79,20 @@ describe('ffmpeg serverless configuration', () => {
     ]) {
       expect(nextConfig).toContain(`"${route}": [...FFMPEG_TRACE, ...SHARP_TRACE]`);
     }
+  });
+});
+
+describe('what the MCP route ships', () => {
+  const source = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
+
+  it('ships what a layout picture needs: its code in the bundle, and libvips, which encodes it', () => {
+    // three.js is bundled with the code that asks for it. As an external package it would be a file
+    // to trace, and one that goes missing answers no picture, quietly, since a failed one is left out.
+    expect(nextConfig).not.toMatch(/serverExternalPackages:\s*\[[^\]]*["']three["']/);
+    expect(source('src/lib/layout-pictures.ts')).toContain("import sharp from './image-decoder';");
+    // An import() with its path written out, which is what a bundler can follow.
+    expect(source('src/lib/mcp-server-service.ts')).toContain("import('@/lib/layout-pictures')");
+    expect(nextConfig).toMatch(/"\/api\/mcp": \[[^\]]*\.\.\.SHARP_TRACE[^\]]*\]/);
   });
 });
 

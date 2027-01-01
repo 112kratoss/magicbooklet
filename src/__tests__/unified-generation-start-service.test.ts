@@ -396,7 +396,7 @@ describe('unified generation start service', () => {
       settings: { duration: 12, resolution: '480p', referenceMode: 'elements' },
       inputs: [
         { slot: 'imageReferences', kind: 'image', url: 'https://signed.example.com/ali.png', label: 'Ali', handle: '@ali', storagePath: 'uploads/user-1/ali.png' },
-        { slot: 'videoReferences', kind: 'video', url: 'https://signed.example.com/dance.mp4', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', durationSeconds: 9 },
+        { slot: 'videoReferences', kind: 'video', url: 'https://signed.example.com/dance.mp4', label: 'Dance clip', handle: '@dance', storagePath: 'uploads/user-1/dance.mp4', durationSeconds: 9 },
         { slot: 'audioReferences', kind: 'audio', url: 'https://signed.example.com/beat.mp3', label: 'Beat', storagePath: 'uploads/user-1/beat.mp3', sourceGenerationId: 'generation-0' },
       ],
     });
@@ -436,19 +436,26 @@ describe('unified generation start service', () => {
 
     expect(startVideo).toHaveBeenCalledWith(expect.objectContaining({
       referenceVideoUrls: ['https://signed.example.com/dance.mp4'],
-      referenceVideos: [{ kind: 'video', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', sourceGenerationId: null, durationSeconds: 9 }],
+      referenceVideos: [{ kind: 'video', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', sourceGenerationId: null, durationSeconds: 9, handle: '@dance' }],
       referenceAudioUrls: ['https://signed.example.com/beat.mp3'],
       referenceAudios: [{ kind: 'audio', label: 'Beat', storagePath: 'uploads/user-1/beat.mp3', sourceGenerationId: 'generation-0', durationSeconds: null }],
     }));
   });
 
-  it('rate limits before resolving the remix source or looking up attempts', async () => {
+  it('rate limits before resolving the remix source, and still answers a run its key has made', async () => {
     // Grants on generations only allow service-role reads of is_public, so the
     // route must hand resolveSource the admin client — passing the user client
     // is the regression that broke every remix-sourced start in production.
     const userSupabase = { label: 'user-client' };
-    const adminSupabase = { label: 'admin-client' };
-    const rateLimitStop = new Error('stop-before-idempotency');
+    let made: Record<string, unknown> | null = null;
+    const adminSupabase = {
+      rpc: async () => ({ data: 'claimed', error: null }),
+      from: (table: string) => {
+        const read = { select: () => read, eq: () => read, maybeSingle: async () => ({ data: table === 'generations' ? made : { credits: 90 }, error: null }) };
+        return read;
+      },
+    };
+    const rateLimitStop = new Error('too-many-starts');
 
     const snapshot = {
       catalog: {
@@ -479,9 +486,9 @@ describe('unified generation start service', () => {
       return null;
     });
 
-    await expect(startUnifiedGenerationForRoute(
+    const ask = () => startUnifiedGenerationForRoute(
       {
-        request: new Request('http://localhost/api/generations'),
+        request: new Request('http://localhost/api/generations', { headers: { 'Idempotency-Key': 'press-1' } }),
         body: {
           kind: 'video',
           modelId: 'catalog-only-video',
@@ -508,8 +515,12 @@ describe('unified generation start service', () => {
           throw rateLimitStop;
         }) as never,
       },
-    )).rejects.toBe(rateLimitStop);
+    );
 
+    await expect(ask()).rejects.toBe(rateLimitStop);
+    // Its answer was lost, and the client asks again at a bad moment: turned away, it would start, and pay for, a second.
+    made = { id: 'generation-1', prediction_id: 'original-task', status: 'processing', cost: 10 };
+    await expect(ask()).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true });
     expect(resolveSource).not.toHaveBeenCalled();
   });
 });
@@ -637,6 +648,7 @@ describe('reference lengths a caller reports', () => {
     operation = SEEDANCE_OPERATION,
     quote = referencePricedQuote,
     existingGeneration = null,
+    headers = {},
     resolveLink = (url: string) => url,
     // Called as the start calls it: the client, the reference, the caller, and the start's options.
     resolveInputSource = vi.fn(async (...call: [unknown, string, string, { recipeCopyReads?: unknown }?]) => resolveLink(call[1])),
@@ -646,6 +658,8 @@ describe('reference lengths a caller reports', () => {
     operation?: typeof SEEDANCE_OPERATION | typeof MOTION_OPERATION;
     quote?: (input: GenerationModelQuoteInput) => ReturnType<typeof referencePricedQuote>;
     existingGeneration?: Record<string, unknown> | null;
+    /** What the caller's request carries besides its key. */
+    headers?: Record<string, string>;
     /** The link a reference resolves to. */
     resolveLink?: (url: string) => string;
     /** How a reference is resolved, where a test needs more than `resolveLink`: a held or refused resolve. */
@@ -659,7 +673,7 @@ describe('reference lengths a caller reports', () => {
       {
         request: new Request('http://localhost/api/generations', {
           method: 'POST',
-          headers: { 'Idempotency-Key': 'reference-length-key' },
+          headers: { 'Idempotency-Key': 'reference-length-key', ...headers },
         }),
         body,
         userId: 'user-1',
@@ -744,6 +758,35 @@ describe('reference lengths a caller reports', () => {
     await expect(run.outcome).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true, catalogRevision: 'catalog-v2' });
     expect(run.startVideo).not.toHaveBeenCalled();
     expect(run.probeInputDuration).not.toHaveBeenCalled();
+  });
+
+  // An app bundle from before the question about one company would send Meta a prompt unasked
+  // (app-model-maker-consent.ts).
+  it('refuses an old app a new run on Muse before anything is measured or sent, and still answers one already made', async () => {
+    const onMuse = {
+      body: { ...seedanceBody(10), modelId: 'muse-video-2.0' },
+      measuredSeconds: 10,
+      operation: { ...SEEDANCE_OPERATION, modelId: 'muse-video-2.0' },
+    };
+    const oldApp = { 'x-magicbooklet-client': 'mobile', 'x-magicbooklet-app-version': '0.2.1' };
+
+    const refused = start({ ...onMuse, headers: oldApp });
+    await expect(refused.outcome).rejects.toMatchObject({ code: 'APP_UPDATE_NEEDED_FOR_MODEL', status: 422 });
+    expect(refused.probeInputDuration).not.toHaveBeenCalled();
+    expect(refused.startVideo).not.toHaveBeenCalled();
+
+    // Started by a newer bundle whose answer was lost, then checked again after a rollback.
+    const replayed = start({
+      ...onMuse, headers: oldApp,
+      existingGeneration: { id: 'generation-1', prediction_id: 'original-task', status: 'processing', cost: 150 },
+    });
+    await expect(replayed.outcome).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true });
+
+    for (const headers of [{ ...oldApp, 'x-magicbooklet-ai-maker': 'Meta' }, {}]) {
+      const allowed = start({ ...onMuse, headers });
+      await expect(allowed.outcome).resolves.toMatchObject({ success: true });
+      expect(allowed.startVideo).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('requires reconfirmation when fractional measured seconds raise the cost', async () => {
@@ -1650,7 +1693,7 @@ describe('a page run the provider is sent', () => {
 
   async function startFromPage(body: Record<string, unknown>, { measuredSeconds = 4 }: { measuredSeconds?: number } = {}) {
     const { startUnifiedGenerationForRoute: startRoute } = await import('@/lib/unified-generation-start-service');
-    const { startCatalogGeneration, startVideoGeneration } = await import('@/lib/generation-services');
+    const { startCatalogGeneration, startImageGeneration, startVideoGeneration } = await import('@/lib/generation-services');
     const { loadPublishedGenerationModelCatalog } = await import('@/lib/generation-model-catalog-store');
     const { catalog } = await loadPublishedGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 
@@ -1704,6 +1747,7 @@ describe('a page run the provider is sent', () => {
         probeInputDuration,
         // The real starts. Keeping a run's inputs has its own suite.
         startCatalog: (params) => startCatalogGeneration({ ...params, persistInputMedia: false }),
+        startImage: (params) => startImageGeneration({ ...params, persistInputMedia: false }),
         startVideo: (params) => startVideoGeneration({ ...params, persistInputMedia: false }),
       },
     );
@@ -2010,6 +2054,50 @@ describe('a page run the provider is sent', () => {
     expect(reservation?.p_workflow_settings).toMatchObject({ compiledPrompt: sent?.input?.prompt });
   });
 
+  // docs/model-api-references/muse-image-2-0.md: Muse Image reads its pictures as @Image1, @Image2 …, not
+  // by a legend, so it stays off the generic adapter, which knows only the legend (PR 1210's review).
+  describe('Muse Image 2.0', () => {
+    const MODEL_SHOT = 'https://signed.example.com/uploads/user-1/model.png';
+    const picture = (url: string, handle?: string) => ({
+      slot: 'imageReferences', kind: 'image', url, storagePath: new URL(url).pathname.slice(1), ...(handle ? { handle } : {}),
+    });
+    const run = (prompt: string, inputs: unknown[]) => ({
+      kind: 'image', modelId: 'muse-image-2.0', prompt, settings: { aspectRatio: '1:1', resolution: '2K' }, inputs,
+    });
+
+    it('is sent each picture by the name of its place, and keeps the prompt as written', async () => {
+      const { outcome, request, reservation } = await startFromPage(run(
+        'Put @hero in the hand of @model.',
+        [picture(MODEL_SHOT, '@model'), picture(HERO, '@hero')],
+      ));
+
+      expect(outcome).toMatchObject({ success: true, modelId: 'muse-image-2.0' });
+      expect(request).toMatchObject({
+        model: 'muse/image-2-0',
+        input: {
+          prompt: 'Put @Image2 in the hand of @Image1.',
+          images: [MODEL_SHOT, HERO],
+          aspect_ratio: '1:1',
+          resolution: '2K',
+          output_format: 'jpeg',
+        },
+      });
+      expect(reservation).toMatchObject({ p_prompt: 'Put @hero in the hand of @model.', p_cost: 1 });
+    });
+
+    it('names the right picture when only a later one came with a name', async () => {
+      const { request } = await startFromPage(run('Put @hero in her hand.', [picture(MODEL_SHOT), picture(HERO, '@hero')]));
+      expect(request).toMatchObject({ input: { prompt: 'Put @Image2 in her hand.', images: [MODEL_SHOT, HERO] } });
+    });
+
+    it('is refused a name with no picture behind it before anything is held', async () => {
+      await expectRefusedFromPage(
+        run('Light it like @Image3.', [picture(HERO, '@hero')]),
+        'Muse Image 2.0 reads @Image3 as an attached picture, and this run has one. Mention a picture by its @name, or attach it.',
+      );
+    });
+  });
+
   // Product decision 20: a motion run on this route is held to Kie's own 2,500 characters.
   describe('a motion run’s prompt', () => {
     // Links the start resolves as they are, as this file's video runs send theirs: the motion start
@@ -2301,6 +2389,7 @@ describe('a run started from someone else’s post', () => {
     id: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
     user_id: 'creator-1',
     is_public: true,
+    model: 'kling-3.0/video',
     template_run_id: null,
     template_run_step_id: null,
     remix_recipe_mode: null,

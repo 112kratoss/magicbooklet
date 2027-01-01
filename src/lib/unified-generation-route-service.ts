@@ -1,3 +1,4 @@
+import { AppUpdateNeededForModelError } from '@/lib/app-model-maker-consent';
 import { generationSafetySurfaceForRequest, withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -185,6 +186,9 @@ export function mapGenerationStartRouteError(
       status: error.status,
     };
   }
+  if (error instanceof AppUpdateNeededForModelError) {
+    return { ok: false, body: { code: error.code, error: error.message }, status: error.status };
+  }
   if (error instanceof ReferenceDurationChangedError) {
     // The measured lengths travel back so a client can re-quote with them
     // instead of repeating the length it measured itself.
@@ -307,8 +311,20 @@ export function mapGenerationStartRouteError(
   };
 }
 
-export async function postUnifiedGenerationForRoute(
+type PaidStartParams = Parameters<typeof startUnifiedGenerationForRoute>[0];
+
+/**
+ * A start a person waits on, whatever it starts: a creator's run, or a sound for an edit
+ * (video-edit-sound-start-service.ts). Who is asking, the queue, the safety rules of the client it
+ * came from and the words of every refusal are the same for all of them.
+ */
+export async function postPaidStartForRoute(
   input: UnifiedGenerationRouteInput,
+  { start, logEvent, fallbackMessage }: {
+    start: (params: PaidStartParams) => Promise<RouteBody>;
+    logEvent: string;
+    fallbackMessage: string;
+  },
 ): Promise<UnifiedGenerationRouteResult> {
   const requestStartedAtMs = Date.now();
   const supabase = input.createUserSupabase() as SupabaseClient;
@@ -344,7 +360,7 @@ export async function postUnifiedGenerationForRoute(
     // and are never queued.
     // The apps' sexual-content rules follow the client (generation-safety-surface.ts).
     const safetySurface = generationSafetySurfaceForRequest(input.request);
-    const payload = await withProviderSubmissionQueue(() => withGenerationSafetySurface(safetySurface, () => startUnifiedGenerationForRoute({
+    const payload = await withProviderSubmissionQueue(() => withGenerationSafetySurface(safetySurface, () => start({
       request: input.request,
       body,
       userId: user.id,
@@ -371,9 +387,16 @@ export async function postUnifiedGenerationForRoute(
     }
     return { ok: true, body: payload };
   } catch (error) {
-    return mapGenerationStartRouteError(error, {
-      logEvent: 'unified_generation_start_failed',
-      fallbackMessage: 'Failed to start generation.',
-    });
+    return mapGenerationStartRouteError(error, { logEvent, fallbackMessage });
   }
+}
+
+export function postUnifiedGenerationForRoute(
+  input: UnifiedGenerationRouteInput,
+): Promise<UnifiedGenerationRouteResult> {
+  return postPaidStartForRoute(input, {
+    start: startUnifiedGenerationForRoute,
+    logEvent: 'unified_generation_start_failed',
+    fallbackMessage: 'Failed to start generation.',
+  });
 }

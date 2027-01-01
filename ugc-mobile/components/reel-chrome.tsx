@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { FileText, Globe, Heart, Images, Link2, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
+import { FileText, Globe, Heart, Images, Layers, Link2, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
 import { cloneElement, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, Text, View } from 'react-native';
 
@@ -10,9 +10,12 @@ import { formatCompactCount } from '@/lib/home-view-model';
 import { getLockedRemixRailLabel, hasImmersiveDetailsPage, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { getPlatformRemixRailButton } from '@/lib/platform-remix-view-model';
+import { useRemixLinkRunning } from '@/lib/remix-link-state';
 import { REEL_RAIL_COLUMN_GAP, reelChromeLayoutFor, splitReelRail } from '@/lib/reel-chrome-layout';
 import { buildReelCaption, getRailCountLabel } from '@/lib/reel-overlay-view-model';
 import { useReelStageSides } from '@/lib/reel-stage-sides';
+import type { ShowcaseMediaItem } from '@/lib/types';
 import { REEL_CREATOR_ROW_HEIGHT, REEL_FOLLOW_PILL_HIT_SLOP, reelCaptionBottom } from '@/lib/reel-progress-view-model';
 import { appTheme, mediaColors, type AppTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -129,7 +132,8 @@ export interface ReelSlideChromeProps {
   onShare: (item: ImmersivePreviewItem) => void;
   onOpenDetails: () => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  /** `media` is the picture the button was drawn for, which a swipe can be ahead of the reel on. */
+  onRecreate: (item: ImmersivePreviewItem, media: ShowcaseMediaItem | null) => void;
   onOwnerAction?: (action: string) => void;
   onActionsOpen: () => void;
   /**
@@ -181,6 +185,7 @@ export function ReelSlideChrome({
   // Remix starts from (`lib/post-creations.ts`). The details page after the media keeps the last.
   const mediaInView = mediaCount > 0 ? item.mediaItems[Math.min(Math.max(pageIndex, 0), mediaCount - 1)] ?? null : null;
   const creationShown = mediaInView?.creation ?? null;
+  const remixLinkRunning = useRemixLinkRunning(item.id);
   const isTextPost = item.previewKind === 'text';
   const canOpenCreator = Boolean(item.creatorUsername);
   // Where the rail, caption and counter go: a phone's places, or the media's
@@ -260,26 +265,42 @@ export function ReelSlideChrome({
         />
       ) : null;
     }
+    if (slot.action === 'view-shots') {
+      // The one button to the details page of a project, which its shots lead.
+      return detailsPage && hasImmersiveDetailsPage(item) ? (
+        <RailActionButton
+          key={slot.id}
+          primary
+          accessibilityLabel={slot.a11yLabel ?? slot.label}
+          icon={<Layers size={appTheme.icon.feature} color="#050505" />}
+          label={slot.label}
+          onPress={onOpenDetails}
+        />
+      ) : null;
+    }
     if (slot.id === 'create') {
       // Behind a paid recipe the lock and the price, as the Home card's
       // pill draws them (B-F15): the tap opens the unlock, not the editor.
       const locked = slot.action === 'unlock-remix' ? getLockedRemixRailLabel(item) : null;
-      const CreateIcon = locked ? Lock : Repeat2;
+      // Media made on another platform: its recipe's link back there (owner, 2026-12-24). The press
+      // names the site and asks before it leaves (`lib/use-platform-remix-press.ts`).
+      const remixLink = slot.action === 'platform-remix' ? getPlatformRemixRailButton(item, mediaInView) : null;
+      const CreateIcon = locked || remixLink?.locked ? Lock : Repeat2;
       return (
         <RailActionButton
           key={slot.id}
           primary
           // Never back to undefined: Android keeps a label that is (hig-accessibility-label-states).
-          accessibilityLabel={locked?.accessibilityLabel ?? slot.label}
+          accessibilityLabel={(locked ?? remixLink)?.accessibilityLabel ?? slot.label}
           icon={<CreateIcon size={26} color="#050505" />}
-          label={locked?.label ?? slot.label}
-          loading={slot.action === 'unlock-remix' ? false : remixLoading}
+          label={(locked ?? remixLink)?.label ?? slot.label}
+          loading={remixLink ? remixLinkRunning : slot.action === 'unlock-remix' ? false : remixLoading}
           // A place whose creation was deleted has nothing to start from, as on the Home card:
           // a press there started another creation of the post than the page showed.
-          disabled={slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown}
+          disabled={remixLink?.disabled ?? (slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown)}
           onPress={slot.action === 'unlock-remix'
             ? () => onUnlockRemix(item)
-            : () => void onRecreate(immersiveItemForCreation(item, mediaInView))}
+            : () => void onRecreate(immersiveItemForCreation(item, mediaInView), mediaInView)}
         />
       );
     }

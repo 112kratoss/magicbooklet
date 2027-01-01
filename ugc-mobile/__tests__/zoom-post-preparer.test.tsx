@@ -9,6 +9,7 @@ import type { CreatorProfileResponse } from '../lib/types';
 const { state } = vi.hoisted(() => ({
   state: {
     user: { id: 'reader' } as { id: string } | null,
+    drawn: null as unknown,
     preparer: null as ((post: ImmersivePreviewItem) => void) | null,
     api: {
       getCreatorFollowState: vi.fn(),
@@ -29,17 +30,23 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: state.user, api: state.api }),
 }));
 // What the chrome draws is not the subject here, only what the preparer asks for.
-vi.mock('@/components/reel-chrome', () => ({ IconShadow: () => null, ReelSlideChrome: () => null }));
+vi.mock('@/components/reel-chrome', () => ({
+  IconShadow: () => null,
+  ReelSlideChrome: ({ item }: { item: unknown }) => {
+    state.drawn = item;
+    return null;
+  },
+}));
 vi.mock('@/components/top-scrim', () => ({ TopScrim: () => null }));
 vi.mock('@/lib/platform-glyphs', () => ({ BackGlyph: () => null }));
 vi.mock('@/lib/safe-area', () => ({ resolvedBottomInset: () => 0, resolvedTopInset: () => 0 }));
 vi.mock('@/lib/viewer-audio', () => ({ useViewerAudioMuted: () => false }));
-vi.mock('react-native', () => ({ View: () => null }));
+vi.mock('react-native', () => ({ useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }), View: () => null }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-import { ZoomPostPreparer } from '../components/zoom-post-chrome';
+import { ZoomPostChrome, ZoomPostPreparer } from '../components/zoom-post-chrome';
 import { prepareCreatorProfile } from '../lib/creator-profile-opening';
 
 const MINUTE = 60 * 1000;
@@ -116,6 +123,24 @@ describe('ZoomPostPreparer', () => {
     mount();
 
     expect(state.preparer).toBeNull();
+  });
+});
+
+describe('ZoomPostChrome', () => {
+  // Review of #1209: a tile hands its post over read for nobody, so a creator's own recipe flew
+  // with the lock and the price, which went as the reel landed under it.
+  it("draws a creator's own recipe as theirs, and everyone else's as the list has it", () => {
+    const priced = (creatorId: string) => ({ ...post(creatorId), platformRemix: { accessMode: 'paid', priceLabel: '900 credits', viewerHasIt: false } }) as unknown as ImmersivePreviewItem;
+    const drawn = (creatorId: string) => {
+      renderer.act(() => {
+        renderer.create(<QueryClientProvider client={client}><ZoomPostChrome post={priced(creatorId)} controls={false} /></QueryClientProvider>);
+      });
+      return (state.drawn as ImmersivePreviewItem).platformRemix?.viewerHasIt;
+    };
+    expect(drawn('reader')).toBe(true);
+    expect(drawn('creator-9')).toBe(false);
+    state.user = null;
+    expect(drawn('creator-9')).toBe(false);
   });
 });
 

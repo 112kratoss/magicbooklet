@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AccountDeletingError, ApiError, SessionMergedError } from '../lib/api-client';
 import { claimPublicIdentity, isPublicIdentityRefusal, readPublicIdentitySaveError } from '../lib/public-identity';
+import { registerPublicIdentityPresenter, sendWithPublicIdentity, type PublicIdentityOutcome } from '../lib/public-identity-prompt';
 
 const placeholderProfile = { id: 'user-1', username: 'creator-a1b2c3d4', displayName: null };
 
@@ -76,5 +77,40 @@ describe('reading a failed save of the name and handle', () => {
     )],
   ])('says a save refused for %s above the fields, in the server\'s words', (_why, refusal) => {
     expect(readPublicIdentitySaveError(refusal)).toEqual({ errors: {}, message: refusal.message });
+  });
+});
+
+// The composers of a post of several and of a project send through it (owner, 2026-12-23).
+describe('sending a post everyone will see', () => {
+  const refused = new ApiError('Complete your profile before publishing publicly.', 400, { field: 'profile' });
+  let unregister = () => undefined as void;
+  const answer = (outcome: PublicIdentityOutcome) => {
+    const ask = vi.fn((settle: (given: PublicIdentityOutcome) => void) => settle(outcome));
+    unregister = registerPublicIdentityPresenter(ask);
+    return ask;
+  };
+  afterEach(() => unregister());
+
+  it('asks for the name and handle it is refused for, and sends it once more', async () => {
+    const ask = answer({ status: 'saved', profile: placeholderProfile as never });
+    const send = vi.fn().mockRejectedValueOnce(refused).mockResolvedValue('made');
+    await expect(sendWithPublicIdentity(send, true)).resolves.toBe('made');
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing more where the question was put away', async () => {
+    answer({ status: 'cancelled' });
+    const send = vi.fn().mockRejectedValue(refused);
+    await expect(sendWithPublicIdentity(send, true)).resolves.toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing for a private post, or for any other refusal', async () => {
+    const ask = answer({ status: 'cancelled' });
+    await expect(sendWithPublicIdentity(vi.fn().mockRejectedValue(refused), false)).rejects.toBe(refused);
+    const other = new ApiError('Add a title.', 400, { field: 'title' });
+    await expect(sendWithPublicIdentity(vi.fn().mockRejectedValue(other), true)).rejects.toBe(other);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

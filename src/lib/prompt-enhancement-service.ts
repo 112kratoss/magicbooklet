@@ -33,8 +33,11 @@ import {
   buildPromptEnhancementArtifacts,
   callPromptEnhancer,
   callPromptEnhancerWithWriter,
+  contextWithoutReferencePictures,
+  enhancerVisionUrls,
   getPlannerResponseSchema,
   getPromptEnhancementCost,
+  isDeclinedRequest,
   promptEnhancerDeadlineMsForWait,
   resolvePromptEnhancerDeadlineMs,
   type EnhancerContext,
@@ -42,7 +45,7 @@ import {
 } from '@/lib/prompt-enhancer';
 import { IMAGE_MODELS } from '@/lib/models';
 import { inspectPromptQuality } from '@/lib/prompt-quality';
-import { logBackendError } from '@/lib/backend-logger';
+import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
 export type PromptEnhancementClient =
   Parameters<typeof enforceBackendRateLimit>[0]
@@ -142,6 +145,7 @@ const VALID_MEDIUMS: Medium[] = ['image', 'video', 'motion', 'audio'];
 
 const MAX_FRAME_IMAGE_URLS = 3;
 const MAX_FRAME_IMAGE_URL_LENGTH = 2048;
+const MAX_REFERENCE_PICTURES = 9;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -161,6 +165,30 @@ function sanitizeFrameImageUrls(value: unknown): string[] {
     .slice(0, MAX_FRAME_IMAGE_URLS);
 }
 
+/**
+ * The run's named references, each with its picture's address only where the enhancer may be
+ * pointed at it, and at most as many of those as a run takes pictures (nine, on Kling 4.5 Preview).
+ */
+function sanitizeElementReferences(value: unknown): EnhancerContext['elementReferences'] {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  let pictures = 0;
+  return value
+    .filter((reference): reference is Record<string, unknown> & { handle: string } => (
+      isRecord(reference) && typeof reference.handle === 'string' && reference.handle.length > 0
+    ))
+    .map((reference) => {
+      const { handle } = reference;
+      const displayName = typeof reference.displayName === 'string' ? reference.displayName : handle.replace(/^@/, '');
+      if (reference.kind === 'video' || reference.kind === 'audio') return { handle, displayName, kind: reference.kind };
+      const [imageUrl] = pictures < MAX_REFERENCE_PICTURES ? sanitizeFrameImageUrls([reference.imageUrl]) : [];
+      pictures += imageUrl ? 1 : 0;
+      return { handle, displayName, ...(imageUrl ? { imageUrl } : {}) };
+    });
+}
+
 function modelTakesGoogleSearch(modelId: string): boolean {
   return Object.hasOwn(IMAGE_MODELS, modelId)
     && (IMAGE_MODELS as Record<string, { supportsGoogleSearch?: boolean }>)[modelId].supportsGoogleSearch === true;
@@ -178,10 +206,12 @@ function sanitizeEnhancerContext(
   // Grounding reaches the planner only for a model that takes it. Kie dropped
   // `google_search` from both Nano Banana tiers (re-read 2026-10-20), so none does now,
   // and a saved draft or remix still carrying `googleSearch: true` must not say it is on.
-  const { googleSearch, ...rest } = context;
+  const { googleSearch, elementReferences, ...rest } = context;
+  const references = sanitizeElementReferences(elementReferences);
   return {
     ...rest,
     ...(googleSearch === true && modelTakesGoogleSearch(selectedModel) ? { googleSearch: true } : {}),
+    ...(references ? { elementReferences: references } : {}),
     frameImageUrls: frameImageUrls.length > 0 ? frameImageUrls : undefined,
   };
 }
@@ -597,23 +627,29 @@ async function writeEnhancement(
   const { ledger, surcharge, cost, fastCost } = charge;
   let written: { enhancedPrompt: string; writer: string; fields: Record<string, unknown> };
   try {
-    const systemPrompt = buildEnhancerSystemPrompt(
-      validated.medium,
-      validated.selectedModel,
-      validated.context,
-      validated.prompt
-    );
-
     const responseSchema = getPlannerResponseSchema(validated.selectedModel);
-    const writerOptions = {
-      ...(validated.context?.frameImageUrls?.length ? { imageUrls: validated.context.frameImageUrls } : {}),
-      ...(responseSchema ? { responseSchema } : {}),
-      deadlineMs: Math.max(0, writeBy - Date.now()),
-      ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
+    const askWriter = async (context: EnhancerContext | undefined) => {
+      const systemPrompt = buildEnhancerSystemPrompt(validated.medium, validated.selectedModel, context, validated.prompt);
+      const imageUrls = enhancerVisionUrls(validated.selectedModel, context);
+      const writerOptions = {
+        ...(imageUrls.length > 0 ? { imageUrls } : {}),
+        ...(responseSchema ? { responseSchema } : {}),
+        deadlineMs: Math.max(0, writeBy - Date.now()),
+        ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
+      };
+      return isAdvancedEnhanceWriter(validated.writer)
+        ? callPromptEnhancerWithWriter(validated.writer, systemPrompt, validated.prompt, writerOptions)
+        : { ...(await callPromptEnhancer(systemPrompt, validated.prompt, writerOptions)), writer: FAST_ENHANCE_WRITER };
     };
-    const result = isAdvancedEnhanceWriter(validated.writer)
-      ? await callPromptEnhancerWithWriter(validated.writer, systemPrompt, validated.prompt, writerOptions)
-      : { ...(await callPromptEnhancer(systemPrompt, validated.prompt, writerOptions)), writer: FAST_ENHANCE_WRITER };
+    const result = await askWriter(validated.context).catch((error: unknown) => {
+      // The reference pictures are a help to the writer, never a condition of the Enhance: where no
+      // writer takes the request with them, it is written from the creator's words, as it was before
+      // writers were shown them.
+      const unseen = isDeclinedRequest(error) ? contextWithoutReferencePictures(validated.selectedModel, validated.context) : null;
+      if (!unseen) throw error;
+      logBackendWarning('enhanceprompt_written_without_reference_pictures', { selectedModel: validated.selectedModel, error });
+      return askWriter(unseen);
+    });
     const artifacts = buildPromptEnhancementArtifacts(
       validated.medium,
       validated.selectedModel,

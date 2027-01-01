@@ -90,6 +90,9 @@ const IMAGE_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // 2026-12-19: Kie's sample Ideogram 4.6 Dev task took 21 s at 2048×2048; the resolution
   // estimate adds the 2K and 4K time on top until real runs give it its own figure.
   'ideogram-4.6-dev': 30_000,
+  // 2026-12-26: Kie's page says "about 30–65 seconds, not counting queue time" at either size; the
+  // resolution estimate adds the 2K time on top until real runs give it its own figure.
+  'muse-image-2.0': 50_000,
 };
 
 const IMAGE_RESOLUTION_ESTIMATE_MS: Record<string, number> = {
@@ -148,6 +151,10 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // (fal reports one to four minutes a render) until real runs give each its own.
   'pixverse-v7': 180_000,
   'muse-video-2.0': 180_000,
+  // 2026-12-24: 2.5 Flash's figure for Seedance 2.6 Flash, and Muse Video 2.0's for MAGI-2 (1080p
+  // with sound, up to 30 s), until real runs give each its own.
+  'seedance-2-6-flash': 120_000,
+  'magi-2': 180_000,
 };
 
 const MOTION_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
@@ -558,7 +565,7 @@ export function estimateGenerationDurationMs(params: {
     // Kling 4.0 (Kie, 2026-12-16). Kling 3.0 Cinematic's 4K mode stores its run as 4k too, so the
     // mode and the resolution count once between them.
     const resolutionMs =
-      params.resolution === '4k' || params.mode === '4K' ? 150_000 :
+      params.resolution === '4k' || params.resolution === '4K' || params.mode === '4K' ? 150_000 :
       params.resolution === '1080p' ? 45_000 :
       params.resolution === '480p' ? -15_000 :
       0;

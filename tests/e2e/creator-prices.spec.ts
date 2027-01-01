@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
  * for the E2E account, which holds 25 credits:
  * - every option of the settings is priced, its total alone (in amber past the balance), and Top up takes
  *   Generate's place for a run past it;
- * - the model list prices every model at this run's settings and splits it by the balance;
+ * - the model list prices every model at this run's settings, in the catalog's places whatever the balance;
  * - a picked model opens on this run's settings where it offers them;
  * - a remix the balance cannot cover stays on its original's model and settings, with
  *   Top up in Generate's place (owner, 2026-11-01);
@@ -13,21 +13,20 @@ import { expect, test, type Page } from '@playwright/test';
  *   (owner, 2026-11-02), never offered an image instead.
  *
  * Offline nothing can be priced, so both quote routes are answered here, at production's
- * prices for Seedance 2 Mini (release mini-default-video-20261028).
+ * prices for the default, Gemini Omni 1.2 Flash (release default-video-omni-20261230).
  */
 
 const COLD_PAGE = { timeout: 45_000 };
 const PROMPT = 'A paper boat drifting across a sunlit pond, gentle ripples, soft morning light, slow push-in.';
-const MINI_PER_LENGTH: Record<number, number> = { 4: 16, 5: 19, 6: 23, 7: 27, 8: 31, 9: 35, 10: 38, 11: 42, 12: 46, 13: 50, 14: 54, 15: 57 };
 
 type Run = { kind?: string; modelId?: string; catalogRevision?: string; settings?: Record<string, unknown> };
 type Prices = (run: Run) => number;
 
-/** Production's Mini; Grok Imagine Video at 7; Seedance 2.5 at 28 a second; every other video at 14 a second. */
+/** Production's Gemini Omni 1.2 Flash, 4 a second at 360p and 9 at 720p; Grok Imagine Video at 7; Seedance 2.5 at 28 a second; every other video at 14 a second. */
 const pricesNearProduction: Prices = (run) => {
   const seconds = Number(run.settings?.duration ?? 5);
   if (run.kind === 'image') return run.modelId === 'z-image' ? 1 : 8;
-  if (run.modelId === 'seedance-2-mini') return run.settings?.resolution === '720p' ? 41 : MINI_PER_LENGTH[seconds] ?? 4 * seconds;
+  if (run.modelId === 'gemini-omni-1.2-flash') return (run.settings?.resolution === '360p' ? 4 : 9) * seconds;
   if (run.modelId === 'grok-imagine-video') return 7;
   if (run.modelId === 'seedance-2-5') return 28 * seconds;
   return 14 * seconds;
@@ -84,36 +83,39 @@ test('every setting and every model is priced against the balance, and a picked 
   // Generate is pressed), and by then the prompt box has taken in what was typed. Pressed before that,
   // the settings chip did nothing.
   await page.getByRole('textbox', { name: 'Prompt' }).fill(PROMPT);
-  await expect(page.getByRole('button', { name: 'Generate · 19 credits' })).toBeEnabled(COLD_PAGE);
+  await expect(page.getByRole('button', { name: 'Generate · 20 credits' })).toBeEnabled(COLD_PAGE);
   const note = page.locator('[data-creator-bar-note]');
   await expect(note).toContainText('Balance 25');
-  await expect(note).toContainText('Leaves 6');
-  await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 480P · 16:9 · 5s · Sound off');
+  await expect(note).toContainText('Leaves 5');
+  await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 360P · 16:9 · 5s');
 
   await settingsChip(page).click();
   const settings = page.getByRole('dialog', { name: 'Generation settings' });
-  await expect(settings.getByRole('radio', { name: '6s, 23 credits' })).toBeVisible();
-  await expect(settings.getByRole('radio', { name: '8s, 31 credits, 6 more than your balance' })).toHaveText(/31$/);
-  await expect(settings).toContainText('This run 19 credits · leaves 6');
+  await expect(settings.getByRole('radio', { name: '5s, 20 credits' })).toBeVisible();
+  await expect(settings.getByRole('radio', { name: '8s, 32 credits, 7 more than your balance' })).toHaveText(/32$/);
+  await expect(settings).toContainText('This run 20 credits · leaves 5');
   await expect(settings).toContainText('Same price for each');
 
   // A run past the balance can still be set up; Top up stands in Generate's place.
   await settings.getByRole('radio', { name: /^8s/ }).click();
   await expect(page.getByRole('button', { name: /Top Up Credits/ })).toBeVisible();
-  await expect(settings).toContainText('This run 31 credits · 6 more than your balance');
+  await expect(settings).toContainText('This run 32 credits · 7 more than your balance');
   await settings.getByRole('radio', { name: /^5s/ }).click();
   await settings.getByRole('radio', { name: '9:16' }).click();
   await settings.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('button', { name: 'Generate · 19 credits' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Generate · 20 credits' })).toBeEnabled();
 
   await page.locator('button[aria-haspopup="listbox"]').click();
-  const fits = page.getByRole('group', { name: 'Fits your 25 credits' });
-  await expect(fits.getByRole('option', { name: /Seedance 2 Mini/ })).toContainText('19 credits480P · 5s');
-  await expect(fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ })).toContainText('7 credits480P · 6s', COLD_PAGE);
-  await expect(page.getByRole('group', { name: 'Needs more credits' }).getByRole('option', { name: /^Seedance 2\.5(?! Flash)/ }))
-    .toContainText('140 credits480P · 5s');
+  const recommended = page.getByRole('group', { name: 'Recommended' });
+  await expect(recommended.getByRole('option', { name: /^Gemini Omni 1\.2 Flash/ })).toContainText('20 credits360P · 5s');
+  await expect(recommended.getByRole('option', { name: /^Seedance 2\.5(?! Flash)/ })).toContainText('140 credits480P · 5s', COLD_PAGE);
 
-  await fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ }).click();
+  // Grok Imagine Video has a newer version, so it is folded away until the creator asks.
+  const grok = page.getByRole('listbox', { name: 'Older versions' }).getByRole('option', { name: /^Grok Imagine Video/ });
+  await expect(grok).toHaveCount(0);
+  await page.getByRole('button', { name: /^Older versions/ }).click();
+  await expect(grok).toContainText('7 credits480P · 6s', COLD_PAGE);
+  await grok.click();
   // The ratio carries over; the length becomes the nearest the model makes (Grok's start at 6s).
   await expect(settingsChip(page)).toHaveAccessibleName(/^Generation settings: 480P · 9:16 · 6s/);
   await expect(page.getByRole('button', { name: 'Generate · 7 credits' })).toBeEnabled();
@@ -175,6 +177,30 @@ test('Seedance 2.5 offers Preview last, priced as 480p, and says what it is', as
   await expect(settings).toContainText('A quick 480p take you can finish in 1080p or 4K within 7 days.');
   await settings.getByRole('button', { name: 'Done' }).click();
   await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: Preview · 9:16 · 5s · Sound off');
+});
+
+// Kling 4.5 Preview's (owner, 2026-12-26) is finished at 1080p alone, for longer, and says so.
+test('Kling 4.5 offers Preview last at the 480p price, in its own words', async ({ page }) => {
+  await signIn(page);
+  await answerQuotes(page, (run) => Math.ceil((run.settings?.resolution === '1080p' ? 44.2 : 11.8) * Number(run.settings?.duration ?? 5)));
+
+  await page.goto('/create-video?model=kling-4.5-preview', COLD_PAGE);
+  await page.getByRole('textbox', { name: 'Prompt' }).fill(PROMPT);
+  // The page's own quote is in, so its script runs and the chip can be pressed.
+  await expect(page.getByRole('button', { name: /^(Top Up Credits|Generate · 59)/ })).toBeEnabled(COLD_PAGE);
+  await settingsChip(page).click();
+  const settings = page.getByRole('dialog', { name: 'Generation settings' });
+  const preview = settings.getByRole('radio', { name: /^Preview, 59 credits/ });
+  await expect(preview).toBeVisible(COLD_PAGE);
+  const resolutions = await settings.getByRole('radio', { name: /^(480p|1080p|Preview), / }).evaluateAll(
+    (radios) => radios.map((radio) => (radio.getAttribute('aria-label') ?? radio.textContent ?? '').split(',')[0]),
+  );
+  expect(resolutions).toEqual(['480p', '1080p', 'Preview']);
+
+  await preview.click();
+  await expect(settings).toContainText('A quick 480p take you can finish in 1080p within 14 days.');
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(settingsChip(page)).toHaveAccessibleName(/^Generation settings: Preview · 16:9 · 5s/);
 });
 
 // A remix keeps no draft, so the pricing page its packs offer is told the remix, and Pricing's way

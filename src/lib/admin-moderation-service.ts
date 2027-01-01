@@ -8,6 +8,9 @@ import {
   type AdminGenerationModerationAction,
   type AdminGenerationModerationResult,
 } from '@/lib/admin-generation-moderation-service';
+import { loadAdminGenerations, type AdminGenerationRow } from '@/lib/admin-generations-service';
+import { loadAdminPeople, type AdminPerson } from '@/lib/admin-people';
+import { loadAdminPostTitles, loadAdminPosts, type AdminPostRow, type AdminPostTitle } from '@/lib/admin-posts-service';
 import {
   applyPostModerationAction,
   listOpenModerationReports,
@@ -39,6 +42,12 @@ import {
 export type AdminModerationQueue = ModerationQueueSnapshot & {
   openCount: number;
   oldestOpenAt: string | null;
+  /** The generations reports name, by id: a report holds an id and the reporter's words. */
+  generations: Map<string, AdminGenerationRow>;
+  /** The reported posts, by id: pictures and titles covered as on the Posts page. */
+  posts: Map<string, AdminPostRow>;
+  /** Everyone the queue names, by id. */
+  people: Map<string, AdminPerson>;
 };
 
 export async function countOpenModerationReports(client: SupabaseClient): Promise<number> {
@@ -67,10 +76,26 @@ export async function collectAdminModerationQueue(
     ...snapshot.subjectReports.map((report) => report.createdAt),
   ].filter(Boolean).sort();
 
+  const present = (ids: Array<string | null | undefined>) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  const [generations, posts] = await Promise.all([
+    loadAdminGenerations(client, present(snapshot.subjectReports.map((report) => report.generationId))),
+    loadAdminPosts(client, present(snapshot.postReports.map((report) => report.post?.id))),
+  ]);
+  const people = await loadAdminPeople(client, [
+    ...snapshot.postReports.map((report) => report.post?.userId),
+    ...snapshot.subjectReports.flatMap((report) => [
+      report.reportedUserId, report.comment?.authorUserId, report.template?.creatorUserId,
+    ]),
+    ...[...generations.values()].map((generation) => generation.userId),
+  ]);
+
   return {
     ...snapshot,
     openCount: snapshot.postReports.length + snapshot.subjectReports.length,
     oldestOpenAt: createdTimestamps[0] ?? null,
+    generations,
+    posts,
+    people,
   };
 }
 
@@ -79,6 +104,8 @@ export const ADMIN_MODERATION_HISTORY_PAGE_SIZE = 25;
 /** A resolved report plus the operator name behind the reviewer id. */
 export type AdminModerationHistory = ModerationHistorySnapshot & {
   reviewers: Record<string, { username: string | null; displayName: string | null }>;
+  /** The posts decided on, by id: titles covered as on the Posts page. One deleted since is not here. */
+  postTitles: Map<string, AdminPostTitle>;
   pageSize: number;
   /**
    * Separate offsets because the two families are separate tables with very
@@ -137,9 +164,15 @@ export async function collectAdminModerationHistory(
     ...snapshot.subjectReports.map((report) => report.reviewedBy),
   ].filter((id): id is string => Boolean(id));
 
+  const [reviewers, postTitles] = await Promise.all([
+    hydrateReviewerNames(client, reviewerIds),
+    loadAdminPostTitles(client, [...new Set(snapshot.postReports.map((report) => report.postId))]),
+  ]);
+
   return {
     ...snapshot,
-    reviewers: await hydrateReviewerNames(client, reviewerIds),
+    reviewers,
+    postTitles,
     pageSize,
     // The snapshot's offsets, not the requested ones: a request past the end
     // falls back to the first page and the pager must say so.

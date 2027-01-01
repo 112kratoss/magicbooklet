@@ -1,5 +1,7 @@
-import { createContext, useContext, useId, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
+
+import { holdUpdatePrompt } from '@/lib/update-prompt-holds';
 
 /**
  * A place to render full-screen surfaces inside the app's own window.
@@ -67,8 +69,22 @@ export function OverlayHost({ children }: { children: React.ReactNode }) {
  * Without a host in the tree — focused component tests mount a screen on its
  * own — it renders in place instead, so a suite can still find the surface it
  * is asserting on.
+ *
+ * The host draws `children` a commit after the owner that hands them over, so a
+ * text field among them is an `OverlayTextInput`, which shows a key meanwhile.
+ *
+ * A routine app update waits while one is up (`lib/update-prompt-holds.ts`),
+ * all but the update's own sheet, which passes `holdsUpdatePrompt={false}`.
  */
-export function Overlay({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+export function Overlay({
+  visible,
+  holdsUpdatePrompt = true,
+  children,
+}: {
+  visible: boolean;
+  holdsUpdatePrompt?: boolean;
+  children: React.ReactNode;
+}) {
   const id = useId();
   const api = useContext(OverlayContext);
 
@@ -83,6 +99,11 @@ export function Overlay({ visible, children }: { visible: boolean; children: Rea
   });
 
   useLayoutEffect(() => () => api?.dismiss(id), [api, id]);
+
+  useEffect(() => {
+    if (!visible || !holdsUpdatePrompt) return;
+    return holdUpdatePrompt();
+  }, [holdsUpdatePrompt, visible]);
 
   if (!api) return visible ? <>{children}</> : null;
 

@@ -13,7 +13,7 @@ import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../seedance
 
 /**
  * The resolution a run shows: the one its mode names ("Pro 1080p"), else its own setting.
- * Seedance 2.5's 480p draft shows its name, Preview, not a resolution.
+ * A preview (Kie's 480p draft) shows its name, Preview, not a resolution.
  */
 function shownVideoResolution(modeLabel: string, resolution: string): string {
   const named = modeLabel.match(/(?:\d{3,4}p|4k)/i)?.[0];

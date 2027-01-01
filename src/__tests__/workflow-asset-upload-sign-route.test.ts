@@ -59,7 +59,7 @@ describe('/api/uploads/workflow-asset/sign route', () => {
       return {
         data: {
           allowed: true,
-          limit: 40,
+          limit: 140,
           remaining: 39,
           retryAfterSeconds: 0,
           resetAt: '2026-06-22T06:30:00.000Z',
@@ -152,7 +152,7 @@ describe('/api/uploads/workflow-asset/sign route', () => {
     expect(rpcMock).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'workflow-asset-upload:sign',
       p_subject_key: 'user-1',
-      p_limit: 40,
+      p_limit: 140,
       p_window_seconds: 600,
     });
     expect(rpcMock).toHaveBeenCalledWith('reserve_upload_bytes_v2', expect.objectContaining({

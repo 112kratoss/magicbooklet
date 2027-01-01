@@ -84,7 +84,15 @@ describe('the vendored layout engine is what its pins say', () => {
 
   it("holds a changed file's upstream ids too, which its own bytes can no longer vouch for", () => {
     // The files we changed are the ones whose recorded upstream blob id nothing else checks.
-    expect(changed).toEqual(['engine/choreography.ts', 'engine/motions.ts', 'viewport/SceneManager.ts', 'viewport/builders.ts']);
+    expect(changed).toEqual([
+      'engine/assets.ts',
+      'engine/choreography.ts',
+      'engine/evaluate.ts',
+      'engine/motions.ts',
+      'engine/types.ts',
+      'viewport/SceneManager.ts',
+      'viewport/builders.ts',
+    ]);
     for (const file of changed) {
       for (const field of ['upstreamGitBlob', 'upstreamSha256'] as const) {
         const edited = structuredClone(pins.files);

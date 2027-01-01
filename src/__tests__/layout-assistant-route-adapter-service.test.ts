@@ -16,6 +16,7 @@ import {
   createLayoutAssistantRouteHandlers,
   type LayoutAssistantRouteAdapterDependencies,
 } from '@/lib/layout-assistant-route-adapter-service';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_ASSISTANT_PRICING, isLayoutAssistantPricing } from '@/lib/layout-assistant';
 import { layoutAssistantIsOffered } from '@/lib/layout-studio-assistant';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
@@ -163,6 +164,12 @@ describe('POST /api/layouts/[id]/assistant', () => {
     isPrivate(response);
     expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
     expect(dependencies.answerLayoutAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('asks admission for a registered account itself: a guest that got past the proxy spends nothing here', async () => {
+    const { dependencies, route } = setup();
+    await route.POST(request({ message: 'x', docVersion: 1 }), context);
+    expect(vi.mocked(dependencies.authenticateRequest).mock.calls[0]![1]).toEqual({ requireIdentity: requireRegisteredUser });
   });
 
   it('counts every message against the account, and stops a loop before the service', async () => {
@@ -416,5 +423,15 @@ describe('POST /api/layouts/[id]/assistant', () => {
     expect(source).toContain('export const { POST } = createLayoutAssistantRouteHandlers();');
     // Longer than a message's own budget of 90 s, so the service ends a slow message itself.
     expect(source).toContain('export const maxDuration = 120;');
+  });
+});
+
+describe('the document an answer carries', () => {
+  it('has the features it uses named beside it, for a page that may be older than they are', async () => {
+    const doc = { scenes: [{ blocking: [{ tracks: [{ marks: [{ keepFacing: true }] }] }] }] };
+    const body = { outcome: 'applied', reply: 'Done.', docVersion: 2, layout: { id: PROJECT, title: 'T', doc } };
+    const { route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => ({ ok: true, status: 200, body })) as never });
+    const response = await route.POST(request({ message: 'Fight.', docVersion: 1, shotId: 'sh1', history: [] }), context);
+    expect(await response.json()).toEqual({ ...body, layout: { ...body.layout, features: ['footwork'] } });
   });
 });

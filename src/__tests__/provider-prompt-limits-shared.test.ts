@@ -64,8 +64,11 @@ const RULES_ADDED_SINCE = {
   // 2026-12-12: ltx-2-5.md (1–5,000 on all four endpoints).
   'ltx-2.5-fast': { maxLength: 5000 },
   'ltx-2.5-pro': { maxLength: 5000 },
-  // 2026-12-16: kling-4-5-preview.md (52,000, or 22,000 with no English), held to the ceiling.
-  'kling-4.5-preview': { maxLength: 20480 },
+  // 2026-12-26: kling-4-5-preview.md (52,000, or 20,000 with no English, and 20,000 in any script
+  // on reference-to-video), held to the figure all three take; muse-image-2-0.md (1–32,000, held
+  // to the ceiling).
+  'kling-4.5-preview': { maxLength: 20000 },
+  'muse-image-2.0': { maxLength: 20480 },
   // 2026-12-19: pixverse-v7.md (up to 20,000 on all three endpoints), muse-video-2-0.md (1–32,000,
   // held to the ceiling), ideogram-4-6-dev.md (1–5,000 on both endpoints).
   'pixverse-v7': { maxLength: 20000 },
@@ -74,6 +77,9 @@ const RULES_ADDED_SINCE = {
   // 2026-12-21: seedance-2-6.md (up to 20,480, no minimum, on 2.6 and 2.5 Flash).
   'seedance-2-6': { maxLength: 20480 },
   'seedance-2-5-flash': { maxLength: 20480 },
+  // 2026-12-24: seedance-2-6-flash.md (up to 20,480, no minimum), magi-2.md (1–15,000).
+  'seedance-2-6-flash': { maxLength: 20480 },
+  'magi-2': { maxLength: 15000 },
 };
 
 /**

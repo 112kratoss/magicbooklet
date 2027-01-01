@@ -9,6 +9,8 @@ import { Surface, Text } from '@/components/DesignSystem';
 import { readJsonResponse } from '@/lib/read-json-response';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 
+import { useAdminNotice } from '../../../AdminNotice';
+
 const INPUT_CLASSES = 'ui-focus-ring w-full rounded-xl border border-[var(--ui-border-default)] '
   + 'bg-[var(--ui-surface-inset)] px-3 py-2.5 text-sm text-[var(--ui-text-primary)] '
   + 'placeholder:text-[var(--ui-text-faint)]';
@@ -33,6 +35,7 @@ export function ReferralPartnerForm({
   programPercent: number | null;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const fieldId = useId();
   const [reason, setReason] = useState('');
   // The page is drawn on the server; a reason typed before its script ran
@@ -53,6 +56,7 @@ export function ReferralPartnerForm({
 
     setPending(true);
     setError(null);
+    say(null);
     setResult(null);
 
     try {

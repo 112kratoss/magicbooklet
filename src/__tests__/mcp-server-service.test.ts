@@ -26,7 +26,14 @@ import {
   SHOWCASE_PUBLISH_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
-import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import {
+  GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
+  buildGenerationModelCatalog,
+  quoteGenerationModel,
+  type GenerationModelQuoteInput,
+} from '@/lib/generation-model-catalog';
+import { quoteInputOf, quoteRefusal } from '@/lib/generation-model-quote-service';
+import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { markGenerationStartRefusal } from '@/lib/generation-public-failure';
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { hashGenerationStartRequest, withGenerationStartIdempotency } from '@/lib/generation-start-idempotency';
@@ -65,6 +72,7 @@ import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
 import { PROMPT_ENHANCEMENT_RUNNING_STATUS } from '@/lib/prompt-enhancement-service';
 import { promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
 import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
+import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 
 const SITE = 'https://magicbooklet.test';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -340,13 +348,28 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     readCreationForPublish: vi.fn(async () => creation()),
     countAgentPublicPublishesSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentPublicPublishesSince'],
     sumAgentSpendSince: vi.fn(async () => 0) as unknown as McpToolServices['sumAgentSpendSince'],
-    // The layout tools have a test file of their own, over the real services.
+    // The layout tools have a test file of their own, over the real services, and so have the edit tools.
     hasOtherAgentChangedLayoutsSince: vi.fn(async () => false) as unknown as McpToolServices['hasOtherAgentChangedLayoutsSince'],
     listLayoutProjects: vi.fn() as unknown as McpToolServices['listLayoutProjects'],
     readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
+    listVideoEdits: vi.fn() as unknown as McpToolServices['listVideoEdits'],
+    readEditForAgent: vi.fn() as unknown as McpToolServices['readEditForAgent'],
+    createEditFromOps: vi.fn() as unknown as McpToolServices['createEditFromOps'],
+    changeEditWithOps: vi.fn() as unknown as McpToolServices['changeEditWithOps'],
+    requestVideoEditFilm: vi.fn() as unknown as McpToolServices['requestVideoEditFilm'],
+    readVideoEditFilm: vi.fn() as unknown as McpToolServices['readVideoEditFilm'],
+    wakeFilmRunAfter: vi.fn(),
+    readMediaFacts: vi.fn() as unknown as McpToolServices['readMediaFacts'],
+    measuredMedia: new Map(),
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
+    drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
+    chooseLayoutClipDrawer: vi.fn() as unknown as McpToolServices['chooseLayoutClipDrawer'],
+    wakeLayoutClipDrawing: vi.fn() as unknown as McpToolServices['wakeLayoutClipDrawing'],
+    isLayoutClipThisServers: vi.fn(async () => false),
+    estimateLayoutClipMs: vi.fn() as unknown as McpToolServices['estimateLayoutClipMs'],
     requestLayoutExport: vi.fn() as unknown as McpToolServices['requestLayoutExport'],
+    countAgentLayoutExportRequestsSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentLayoutExportRequestsSince'],
     readLayoutExportRequest: vi.fn() as unknown as McpToolServices['readLayoutExportRequest'],
     readRequestedLayoutClip: vi.fn() as unknown as McpToolServices['readRequestedLayoutClip'],
     isOwnOrLinkedAccountId: vi.fn(async (_admin: unknown, userId: string, ownerUserId: string | null | undefined) => ownerUserId === userId) as unknown as McpToolServices['isOwnOrLinkedAccountId'],
@@ -391,9 +414,10 @@ describe('MCP tool registry', () => {
       'list_models', 'get_model', 'quote_generation', 'upload_input', 'request_upload', 'create_media', 'get_generation', 'list_creations',
       'publish_post', 'get_post', 'delete_post', 'enhance_prompt',
       'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
+      'list_edits', 'create_edit', 'get_edit', 'change_edit', 'make_film', 'get_film',
     ]);
-    expect(MCP_TOOLS).toHaveLength(19);
-    expect(MCP_SERVER_VERSION).toBe('1.4.0');
+    expect(MCP_TOOLS).toHaveLength(25);
+    expect(MCP_SERVER_VERSION).toBe('1.6.0');
     for (const entry of MCP_TOOLS) {
       expect(entry.title.length, entry.name).toBeGreaterThan(3);
       // A description says when to call the tool and what to do with the answer, so it names
@@ -407,7 +431,7 @@ describe('MCP tool registry', () => {
     const readOnly = MCP_TOOLS.filter((entry) => entry.annotations.readOnlyHint).map((entry) => entry.name);
     expect(readOnly).toEqual([
       'list_models', 'get_model', 'quote_generation', 'get_generation', 'list_creations', 'get_post',
-      'list_layout_assets', 'list_layouts', 'get_layout', 'get_layout_export',
+      'list_layout_assets', 'list_layouts', 'get_layout', 'get_layout_export', 'list_edits', 'get_edit', 'get_film',
     ]);
     // Open world: a publish is seen by everyone, and an upload by URL reaches hosts outside Magicbooklet.
     const openWorld = MCP_TOOLS.filter((entry) => entry.annotations.openWorldHint).map((entry) => entry.name);
@@ -656,6 +680,24 @@ describe('get_model', () => {
     expect(text(result)).toContain('quote_generation');
   });
 
+  it('says what a model is in a full sentence, where the published line is the model list\'s short one', async () => {
+    const listed = {
+      id: 'pixverse-v6', kind: 'video' as const, displayName: 'PixVerse V6', description: 'Newer version: PixVerse V7',
+      badge: null, recommended: false, sortOrder: 9010,
+    };
+    const { context } = harness({
+      readModelCatalogPage: vi.fn(async () => [listed]) as never,
+      readModelCatalogDetails: vi.fn(async () => [{ ...DESCRIPTOR, ...listed }]) as never,
+    });
+    const sentence = 'PixVerse video from text, a start frame, a frame pair, or named references, with optional audio';
+    const list = structured(await tool('list_models').handle({}, context)).models as Array<Record<string, unknown>>;
+    expect(list).toEqual([expect.objectContaining({ model_id: 'pixverse-v6', description: sentence })]);
+    const described = await tool('get_model').handle({ model_id: 'pixverse-v6' }, context);
+    expect(structured(described).model).toMatchObject({ id: 'pixverse-v6', description: sentence });
+    expect(text(described)).toContain(sentence);
+    expect(text(described)).not.toContain('Newer version');
+  });
+
   it('answers an unknown model NOT_FOUND with the revision it looked in', async () => {
     const { context } = harness({ readModelCatalogDetails: vi.fn(async () => []) as never });
     const result = await tool('get_model').handle({ model_id: 'nope' }, context);
@@ -723,6 +765,344 @@ describe('quote_generation', () => {
       if (code === 'RATE_LIMITED') expect(structured(result).error).toMatchObject({ retry_after_seconds: 33 });
       if (code === 'INVALID_REQUEST') expect(structured(result).error).toMatchObject({ field_errors: refusal.fieldErrors });
     }
+  });
+});
+
+// A model whose only input is reference pictures lists no `referenceMode` control, so an agent
+// that builds its run from get_model sends none. These act quote_generation and create_media
+// through the catalog's own quote and the start's own pricing, over the code catalog, as the
+// live server does over the published one (found there with Muse Video 2.0, 2026-12-24).
+describe('a run of reference pictures on a model that takes nothing else', () => {
+  const codeCatalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION });
+  const codeOperations = new Map(buildCodeGenerationModelOperations().map((entry) => [entry.modelId, entry]));
+  const muse = codeCatalog.models.find((model) => model.id === 'muse-video-2.0')!;
+
+  /** The quote service over the catalog's own engine. */
+  const quoteFromCatalog = (async ({ body }: { body: Partial<GenerationModelQuoteInput> }) => {
+    try {
+      return { ok: true as const, quote: quoteGenerationModel(quoteInputOf(body as GenerationModelQuoteInput)) };
+    } catch (error) {
+      return quoteRefusal(error);
+    }
+  }) as unknown as McpToolServices['createGenerationModelQuote'];
+
+  /** The start route over the start's own parsing, pricing and dispatch; the provider call is the stand-in. */
+  function startFromCatalog({ measuredSeconds = null }: { measuredSeconds?: number | null } = {}) {
+    const startVideo = vi.fn(async () => ({ predictionId: 'provider-task', generationId: GENERATION_ID, remainingCredits: 40, cost: 60 }));
+    const postUnifiedGenerationForRoute = (async (input: { request: Request; readRequestBody: () => Promise<unknown> }) => {
+      try {
+        const body = await input.readRequestBody() as Record<string, unknown>;
+        const payload = await startUnifiedGenerationForRoute(
+          {
+            request: input.request,
+            body,
+            userId: USER_ID,
+            callerIsGuest: false,
+            supabase: { tag: 'user' } as never,
+            adminSupabase: {
+              rpc: vi.fn(async (fn: string) => (
+                fn === 'claim_generation_start_request' ? { data: 'claimed', error: null } : { data: true, error: null }
+              )),
+              from: vi.fn(() => {
+                const builder = { select: () => builder, eq: () => builder, maybeSingle: async () => ({ data: null, error: null }) };
+                return builder;
+              }),
+            } as never,
+          },
+          {
+            loadCatalog: vi.fn(async () => ({
+              catalog: codeCatalog,
+              operations: codeOperations,
+              source: 'code' as const,
+              releaseId: null,
+              releaseSchemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
+            })) as never,
+            resolveSource: vi.fn(async () => null) as never,
+            enforceRateLimit: vi.fn(async () => undefined) as never,
+            startVideo: startVideo as never,
+            startMotion: vi.fn() as never,
+            resolveInputSource: vi.fn(async (...call: [unknown, string]) => call[1]) as never,
+            probeInputDuration: vi.fn(async () => measuredSeconds),
+          },
+        );
+        return { ok: true as const, body: payload };
+      } catch (error) {
+        return mapGenerationStartRouteError(error, { logEvent: 'unified_generation_start_failed', fallbackMessage: 'Failed to start generation.' });
+      }
+    }) as unknown as McpToolServices['postUnifiedGenerationForRoute'];
+    return { startVideo, postUnifiedGenerationForRoute };
+  }
+
+  /** The run an agent builds from get_model's answer for Muse Video 2.0: its three settings and its one slot. */
+  function museRun(pictures: number) {
+    const [slot] = muse.inputModes!.flatMap((mode) => mode.slots);
+    return {
+      kind: 'video' as const,
+      model_id: muse.id,
+      catalog_revision: codeCatalog.revision,
+      prompt: 'A woman in a red raincoat hails a taxi on a rainy street at night.',
+      settings: { aspectRatio: '16:9', resolution: '720p', duration: 10 },
+      inputs: Array.from({ length: pictures }, (_, index) => ({
+        slot: slot!.key,
+        kind: 'image' as const,
+        url: `https://project.supabase.test/storage/v1/object/sign/uploads/reference-${index + 1}.png?token=read`,
+        storage_path: `uploads/${USER_ID}/reference-${index + 1}.png`,
+      })),
+      expected_cost_credits: 60,
+      idempotency_key: `muse-run-${pictures}`,
+    };
+  }
+
+  it('is what get_model describes: three settings, one slot of reference pictures, no referenceMode', () => {
+    expect(muse.controls.map((control) => control.key)).toEqual(['aspectRatio', 'resolution', 'duration']);
+    expect(muse.inputModes!.map((mode) => [mode.key, mode.slots.map((slot) => slot.key)])).toEqual([['references', ['imageReferences']]]);
+  });
+
+  it('prices it from input_counts alone, at the price the same run has with the mode spelled out', async () => {
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog });
+    const run = { kind: 'video' as const, model_id: muse.id, settings: { aspectRatio: '16:9', resolution: '720p', duration: 10 }, input_counts: { images: 6 } };
+    const followed = await tool('quote_generation').handle(run, context);
+    expect(followed.isError).toBeUndefined();
+    expect(structured(followed)).toMatchObject({ cost_credits: 60, model_id: muse.id, normalized_settings: { referenceMode: 'elements', duration: 10 } });
+
+    const spelled = await tool('quote_generation').handle({ ...run, settings: { ...run.settings, referenceMode: 'elements' } }, context);
+    expect(structured(spelled)).toEqual(structured(followed));
+
+    const thirty = await tool('quote_generation').handle({ ...run, settings: { ...run.settings, duration: 30 } }, context);
+    expect(structured(thirty)).toMatchObject({ cost_credits: 180 });
+  });
+
+  it('starts it from the slot get_model names, as a references run at the quoted price', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle(museRun(6), context);
+    expect(result.isError).toBeUndefined();
+    expect(structured(result)).toMatchObject({ generation_id: GENERATION_ID, status: 'processing', model_id: muse.id });
+    expect(startVideo).toHaveBeenCalledTimes(1);
+    expect(startVideo).toHaveBeenCalledWith(expect.objectContaining({
+      model: muse.id,
+      referenceMode: 'elements',
+      quotedCostCredits: 60,
+      duration: 10,
+      startImageUrl: null,
+      endImageUrl: null,
+    }));
+    const [[started]] = startVideo.mock.calls as unknown as [[{ imageUrls: string[] }]];
+    expect(started.imageUrls).toHaveLength(6);
+  });
+
+  it('names the field a refused quote or start turns on, in the words the agent reads', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+
+    // Eleven pictures where the slot takes ten.
+    const quoted = await tool('quote_generation').handle({ kind: 'video', model_id: muse.id, input_counts: { images: 11 } }, context);
+    expect(toolFailureCode(quoted)).toBe('INVALID_REQUEST');
+    expect(text(quoted)).toContain('imageReferences: Reference images supports up to 10.');
+    expect(text(quoted)).toMatch(/Check the settings and input_counts against get_model\.$/u);
+    // Said once: the count of all pictures is a rule's name and no slot. The data keeps both.
+    expect(text(quoted)).not.toContain('images: ');
+    expect(structured(quoted).error).toMatchObject({
+      field_errors: { imageReferences: 'Reference images supports up to 10.', images: 'Muse Video 2.0 requires at most 10 images.' },
+    });
+
+    const started = await tool('create_media').handle(museRun(11), context);
+    expect(toolFailureCode(started)).toBe('INVALID_REQUEST');
+    expect(text(started)).toContain('imageReferences: Reference images supports up to 10.');
+    expect(text(started)).toContain('This call started nothing.');
+    expect(startVideo).not.toHaveBeenCalled();
+
+    // A mode's key in place of its slot's: the answer says which input the model does not take.
+    const misnamed = museRun(2);
+    const wrongSlot = await tool('create_media').handle({ ...misnamed, inputs: misnamed.inputs.map((input) => ({ ...input, slot: 'references' })) }, context);
+    expect(toolFailureCode(wrongSlot)).toBe('INVALID_REQUEST');
+    expect(text(wrongSlot)).toContain('references: Muse Video 2.0 does not support the references input.');
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('sends every picture it charges for when only some have a handle', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = museRun(6);
+    const result = await tool('create_media').handle({
+      ...run,
+      prompt: '@june waits by the kerb.',
+      inputs: run.inputs.map((input, index) => (index === 2 ? { ...input, handle: '@june' } : input)),
+    }, context);
+    expect(result.isError).toBeUndefined();
+    const [[sent]] = startVideo.mock.calls as unknown as [[{ elementImageUrls: string[]; elements: Array<{ handle: string }>; quotedCostCredits: number }]];
+    expect(sent.elementImageUrls).toEqual(run.inputs.map((input) => input.url));
+    expect(sent.elements[2]!.handle).toBe('@june');
+    expect(new Set(sent.elements.map((element) => element.handle)).size).toBe(6);
+    expect(sent.quotedCostCredits).toBe(60);
+  });
+
+  it('refuses, before anything starts, a picture with no url and a handle no prompt can name', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = museRun(3);
+    const byId = await tool('create_media').handle({ ...run, inputs: [run.inputs[0]!, { slot: 'imageReferences', kind: 'image' as const, asset_id: 'asset-1' }] }, context);
+    expect(toolFailureCode(byId)).toBe('INVALID_REQUEST');
+    expect(Object.keys((structured(byId).error as { field_errors: object }).field_errors)).toEqual(['inputs.1.url']);
+    for (const handle of ['mia', '@Mia', '@red-coat']) {
+      const misnamed = await tool('create_media').handle({ ...run, inputs: run.inputs.map((input, index) => (index === 1 ? { ...input, handle } : input)) }, context);
+      expect(toolFailureCode(misnamed), handle).toBe('INVALID_REQUEST');
+      expect(text(misnamed), handle).toContain('inputs.1.handle: A handle is @ and lowercase letters');
+    }
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  // Pictures alone went by name until 2026-12-28; the start now writes each clip's and track's handle as
+  // the words the model reads it by. One no prompt can name would be dropped, and its mention sent as text.
+  it('names a clip and a track by their handles, and refuses one no prompt can name', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog({ measuredSeconds: 4 });
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = (spin: string, beat: string) => ({
+      ...museRun(0),
+      model_id: 'happywan',
+      settings: { duration: 5 },
+      prompt: '@spin lands on @beat.',
+      expected_cost_credits: 9_000,
+      inputs: [
+        { slot: 'videoReferences', kind: 'video' as const, url: 'https://project.supabase.test/spin.mp4', duration_seconds: 4, handle: spin },
+        { slot: 'audioReferences', kind: 'audio' as const, url: 'https://project.supabase.test/beat.mp3', duration_seconds: 4, handle: beat },
+      ],
+    });
+    for (const [index, misnamed] of [run('spin', '@beat'), run('@spin', '@Beat')].entries()) {
+      const refused = await tool('create_media').handle(misnamed, context);
+      expect(toolFailureCode(refused)).toBe('INVALID_REQUEST');
+      expect(text(refused)).toContain(`inputs.${index}.handle: A handle is @ and lowercase letters`);
+    }
+    expect(startVideo).not.toHaveBeenCalled();
+
+    const result = await tool('create_media').handle(run('@spin', '@beat'), context);
+    expect(text(result)).not.toContain('INVALID_REQUEST');
+    const [[sent]] = startVideo.mock.calls as unknown as [[{ referenceVideos: Array<{ handle?: string }>; referenceAudios: Array<{ handle?: string }> }]];
+    expect(sent.referenceVideos.map((clip) => clip.handle)).toEqual(['@spin']);
+    expect(sent.referenceAudios.map((track) => track.handle)).toEqual(['@beat']);
+  });
+
+  // The prompt names a run's pictures, clips and tracks from one set, so a handle two of them carry meant
+  // the first of them, unsaid: "@dance" went as the picture's, and the clip it was given to was paid for
+  // and never named (2026-12-28 review).
+  it.each([
+    { label: 'a picture and a clip', handles: ['@dance', '@dance', '@beat'], refused: ['inputs.0.handle', 'inputs.1.handle'] },
+    { label: 'a clip and a track, one with spaces around it', handles: ['@mia', '@dance', ' @dance '], refused: ['inputs.1.handle', 'inputs.2.handle'] },
+    { label: 'all three', handles: ['@dance', '@dance', '@dance'], refused: ['inputs.0.handle', 'inputs.1.handle', 'inputs.2.handle'] },
+  ])('refuses, before anything starts, one handle on $label', async ({ handles: [picture, clip, track], refused }) => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog({ measuredSeconds: 4 });
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      model_id: 'happywan',
+      settings: { duration: 5 },
+      prompt: 'She moves like @dance.',
+      expected_cost_credits: 9_000,
+      inputs: [
+        { slot: 'imageReferences', kind: 'image' as const, url: 'https://project.supabase.test/mia.png', handle: picture },
+        { slot: 'videoReferences', kind: 'video' as const, url: 'https://project.supabase.test/spin.mp4', duration_seconds: 4, handle: clip },
+        { slot: 'audioReferences', kind: 'audio' as const, url: 'https://project.supabase.test/beat.mp3', duration_seconds: 4, handle: track },
+      ],
+    }, context);
+    expect(toolFailureCode(result)).toBe('INVALID_REQUEST');
+    expect(Object.keys((structured(result).error as { field_errors: object }).field_errors)).toEqual(refused);
+    expect(text(result)).toContain('More than one input has the handle @dance');
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('lets pictures share a handle, as photos of one person or of one subject do, and inputs without one be many', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const picture = (index: number, handle?: string) => ({ slot: 'subjectImages', kind: 'image' as const, url: `https://project.supabase.test/${index}.png`, handle });
+    const subjects = await tool('create_media').handle({
+      ...museRun(0), model_id: 'kling-o3', settings: { duration: 5, referenceMode: 'subjects' }, prompt: '@hero waits.', expected_cost_credits: 9_000,
+      inputs: [picture(0, '@hero'), picture(1, '@hero')],
+    }, context);
+    expect(text(subjects)).not.toContain('INVALID_REQUEST');
+    const unnamed = await tool('create_media').handle({ ...museRun(3), inputs: museRun(3).inputs.map((input) => ({ ...input, handle: ' ' })) }, context);
+    expect(text(unnamed)).not.toContain('INVALID_REQUEST');
+    const photos = await tool('create_media').handle({ ...museRun(3), inputs: museRun(3).inputs.map((input) => ({ ...input, handle: '@mia' })) }, context);
+    expect(text(photos)).not.toContain('INVALID_REQUEST');
+    expect(startVideo).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { label: 'an empty handle', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: '' }, { slot: 'imageReferences', handle: '@mia' }] },
+    { label: 'a handle with spaces around it', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: ' @mia ' }] },
+    { label: 'a subject named without the @', model: 'kling-o3', inputs: [{ slot: 'subjectImages', handle: 'hero' }, { slot: 'subjectImages', handle: 'hero' }] },
+    { label: 'a start frame under a name nothing reads', model: 'seedance-2-5', inputs: [{ slot: 'startFrame', handle: 'Opening' }] },
+  ])('starts a run the start can read: $label', async ({ model, inputs }) => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      model_id: model,
+      settings: model === 'kling-o3' ? { duration: 5, referenceMode: 'subjects' } : { duration: 5 },
+      prompt: 'She waits by the kerb.',
+      expected_cost_credits: 9_000,
+      inputs: inputs.map((input, index) => ({ ...input, kind: 'image' as const, url: `https://project.supabase.test/${index}.png` })),
+    }, context);
+    expect(text(result)).not.toContain('INVALID_REQUEST');
+    expect(startVideo).toHaveBeenCalledTimes(1);
+    const [[sent]] = startVideo.mock.calls as unknown as [[{
+      startImageUrl: string | null; elements: Array<{ handle: string }>; elementImageUrls: string[]; klingSubjects: Array<{ handle: string; images: unknown[] }>;
+    }]];
+    if (model === 'kling-o3') expect(sent.klingSubjects).toMatchObject([{ handle: 'hero', images: [{}, {}] }]);
+    else if (model === 'seedance-2-5') expect(sent.startImageUrl).toBe('https://project.supabase.test/0.png');
+    else {
+      expect(sent.elementImageUrls).toHaveLength(inputs.length);
+      expect(sent.elements.map((element) => element.handle)).toContain('@mia');
+    }
+  });
+
+  it('refuses the other two inputs a start would price and leave out', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const url = 'https://project.supabase.test/hero.png';
+    const refused = async (input: { slot: string; kind: 'image' | 'character'; url: string; handle?: string }) =>
+      structured(await tool('create_media').handle({ ...museRun(0), inputs: [input] }, context)).error;
+    expect(await refused({ slot: 'subjectImages', kind: 'image', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.handle': expect.any(String) } });
+    expect(await refused({ slot: 'characters', kind: 'character', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.asset_id': expect.any(String) } });
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('says no sentence of a refusal twice', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    // Shots of 10 s under a length of 5 s: the message and its field end in the same advice.
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      settings: { duration: 5 },
+      shots: [{ prompt: 'She waits.', duration: 5 }, { prompt: 'The taxi stops.', duration: 5 }],
+    }, context);
+    expect(toolFailureCode(result)).toBe('INVALID_REQUEST');
+    expect(text(result)).toContain("settings.duration: The run's length must equal its shots' total.");
+    expect(text(result).split('Update the app, then generate again.')).toHaveLength(2);
+    expect(startVideo).not.toHaveBeenCalled();
+
+    // A slot and the rule that counts it say the same: once, after both names.
+    const over = await tool('quote_generation').handle({ kind: 'video', model_id: 'gemini-omni-video', input_counts: { images: 8 } }, context);
+    const words = 'Gemini Omni supports seven reference slots; videos use two and characters use one.';
+    expect(structured(over).error).toMatchObject({ field_errors: { imageReferences: words, references: words } });
+    expect(text(over)).toContain(`imageReferences, references: ${words}`);
+    expect(text(over).split(words)).toHaveLength(2);
+  });
+
+  it('leaves out the count of all pictures beside the slot, and keeps what else that rule says', async () => {
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog });
+    const none = await tool('quote_generation').handle({ kind: 'video', model_id: 'vidu-q4', settings: { referenceMode: 'elements' } }, context);
+    expect(structured(none).error).toMatchObject({ field_errors: { imageReferences: expect.any(String), images: expect.any(String) } });
+    expect(text(none)).toContain('imageReferences: Reference images requires at least 1.');
+    expect(text(none)).toContain('images: Vidu Q4 needs a start frame or at least one reference picture.');
+  });
+
+  it('gives slot keys, not mode keys, as its examples of a slot', () => {
+    const slotKeys = new Set(codeCatalog.models.flatMap((model) => (model.inputModes ?? []).flatMap((mode) => mode.slots.map((slot) => slot.key))));
+    const inputs = tool('create_media').inputSchema.shape.inputs as unknown as { unwrap(): { element: { shape: Record<string, z.ZodType> } } };
+    const words = inputs.unwrap().element.shape.slot!.description!;
+    const examples = /\(for example ([^)]+)\)/u.exec(words)?.[1]?.split(/,\s*/u) ?? [];
+    expect(examples.length).toBeGreaterThan(1);
+    for (const example of examples) expect(slotKeys.has(example), example).toBe(true);
   });
 });
 
@@ -1120,6 +1500,17 @@ describe('the agents\' daily spend cap', () => {
 });
 
 describe('get_generation', () => {
+  it('gives a run whose prompt was saved cut its whole prompt', async () => {
+    const { context } = harness({
+      listOwnerGenerationsForRoute: vi.fn(async () => ({
+        generations: [generation({ status: 'succeeded', prompt: 'A cat runs and', whole_prompt: 'A cat runs and jumps.' })],
+        pagination: { limit: 80, hasMore: false, nextCursor: null },
+      })) as never,
+    });
+    const result = await tool('get_generation').handle({ generation_id: GENERATION_ID }, context);
+    expect(structured(result)).toMatchObject({ prompt: 'A cat runs and jumps.' });
+  });
+
   function pollingList(statuses: string[]) {
     let statusReads = 0;
     return vi.fn(async ({ searchParams }: { searchParams: URLSearchParams }) => {
@@ -1481,7 +1872,7 @@ describe('upload_input', () => {
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
     ]);
-    expect(AGENT_UPLOAD_INPUT_RATE_LIMIT).toEqual({ scope: 'agent:upload-input', limit: 30, windowSeconds: 10 * 60 });
+    expect(AGENT_UPLOAD_INPUT_RATE_LIMIT).toEqual({ scope: 'agent:upload-input', limit: 140, windowSeconds: 10 * 60 });
   });
 
   it('asks for a clip’s length with the input, which the server that posts only has no use for', async () => {
@@ -3682,6 +4073,11 @@ describe('tool results', () => {
     expect(JSON.stringify(result.structuredContent).length).toBeLessThanOrEqual(MCP_RESULT_CHARACTER_CAP);
     expect(result.structuredContent).toMatchObject({ truncated: true });
 
+    // What is short stays, so that the audit and the agent still know what the answer was of.
+    const long = Array.from({ length: 2_000 }, () => 'z'.repeat(80));
+    expect(toolSuccess('ok', { edit_id: 'e1', doc_version: 7, changed: true, rows: long }).structuredContent).toEqual({ edit_id: 'e1', doc_version: 7, changed: true, truncated: true, note: expect.any(String) });
+    expect(toolFailure('EDIT_VERSION_CONFLICT', 'It has moved on.', { doc_version: 8, rows: long }).structuredContent).toMatchObject({ error: { code: 'EDIT_VERSION_CONFLICT', message: 'It has moved on.', doc_version: 8 }, truncated: true });
+
     const small = capToolResult(toolSuccess('ok', { rows: [1, 2, 3] }));
     expect(small.structuredContent).toEqual({ rows: [1, 2, 3] });
   });
@@ -3689,7 +4085,7 @@ describe('tool results', () => {
 
 describe('the posting-only server', () => {
   // The tools the full server has and the posting server must not, from the registry itself: each
-  // starts a run, prices one, reads the model catalog, follows a run, spends a credit or works on a layout.
+  // starts a run, prices one, reads the model catalog, follows a run, spends a credit or works on a layout or an edit.
   const ABSENT = MCP_TOOLS.map((entry) => entry.name).filter((name) => !MCP_POSTS_TOOL_NAMES.includes(name));
   const ABSENT_PATTERN = new RegExp(ABSENT.join('|'), 'u');
 
@@ -3700,6 +4096,7 @@ describe('the posting-only server', () => {
     expect(ABSENT).toEqual([
       'list_models', 'get_model', 'quote_generation', 'create_media', 'get_generation', 'enhance_prompt',
       'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
+      'list_edits', 'create_edit', 'get_edit', 'change_edit', 'make_film', 'get_film',
     ]);
     for (const name of ABSENT) expect(tools.map((entry) => entry.name)).not.toContain(name);
     // The full server is every tool, in the registry's order; no surface is the full one.

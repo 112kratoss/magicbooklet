@@ -88,7 +88,7 @@ const LEGACY_SIZES: Record<string, number> = {
   'components/home-dashboard.tsx': 0,
   'components/home-feed-card.tsx': 0,
   'components/home-side-menu.tsx': 11,
-  'components/media-creation-screen.tsx': 24,
+  'components/media-creation-screen.tsx': 13,
   'components/media-lightbox.tsx': 2,
   'components/media-preview.tsx': 1,
   // 6 → 8 in S8, same cause: an aliased `OutputIcon` at 42 and `SlotIcon` at

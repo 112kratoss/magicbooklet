@@ -1,3 +1,4 @@
+import { assertAppNamedModelMaker } from '@/lib/app-model-maker-consent';
 import { isQueuedRunHandle } from '@/lib/generation-run-handle';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -43,10 +44,12 @@ import {
   type VideoMultiPromptInput,
 } from '@/lib/generation-services';
 import {
+  assignElementHandles,
   compileImagePromptWithElements,
+  extractMentionedHandles,
   findUnknownPromptHandles,
-  isValidElementHandle,
   type ImageElementDescriptor,
+  isValidElementHandle,
 } from '@/lib/image-elements';
 import {
   getGenerationStartIdempotencyKey,
@@ -81,7 +84,11 @@ const INPUT_KINDS = new Set<CatalogGenerationInputKind>([
   'preparedVoice',
 ]);
 const SLOT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-const MAX_INPUT_ASSETS = 64;
+/**
+ * The most files one start may name. HappyWan takes the most of any model: 50 pictures, 10 clips
+ * and 10 tracks. `generation-input-asset-cap.test.ts` fails for a model that takes more than this.
+ */
+export const MAX_INPUT_ASSETS = 80;
 const MAX_SHOTS = 20;
 
 export class UnifiedGenerationRequestError extends Error {
@@ -605,6 +612,8 @@ function referenceMediaDescriptor(asset: CatalogGenerationInputAsset): Reference
     sourceGenerationId: asset.sourceGenerationId ?? null,
     // Measured before the run was priced, where the model reads reference lengths.
     durationSeconds: asset.durationSeconds ?? null,
+    // The @handle the prompt mentions it by, which the video start writes as the model's own name.
+    ...(asset.handle ? { handle: asset.handle } : {}),
   };
 }
 
@@ -671,6 +680,29 @@ function preparedSeedanceAssets(
   };
 }
 
+/**
+ * A run's reference pictures, every one under an @handle or none of them. The image start pairs
+ * names with pictures by place, so a name on a later picture alone went to the first one. The video
+ * start takes them as one list or as named elements, never both, so a picture without a handle
+ * beside one that has it was priced and not sent (Muse Video 2.0, six pictures and one name: one
+ * was). It is named as the creators name theirs, and never by a handle the words mention, which
+ * would bind that mention to a picture it did not mean. A handle no prompt can mention counts as none.
+ */
+function nameEveryPictureOrNone(
+  pictures: CatalogGenerationInputAsset[],
+  words: readonly string[],
+): CatalogGenerationInputAsset[] {
+  const read = pictures.map((picture) => (
+    picture.handle && !isValidElementHandle(picture.handle) ? { ...picture, handle: null } : picture
+  ));
+  if (!read.some((picture) => picture.handle) || read.every((picture) => picture.handle)) return read;
+  const named = assignElementHandles(
+    read.map((picture, index) => ({ handle: picture.handle, displayName: picture.label ?? `Reference ${index + 1}` })),
+    extractMentionedHandles(words),
+  );
+  return read.map((picture, index) => (picture.handle ? picture : { ...picture, handle: named[index]!.handle }));
+}
+
 export async function dispatchCatalogGenerationAdapter({
   request,
   quote,
@@ -729,8 +761,10 @@ export async function dispatchCatalogGenerationAdapter({
   }
 
   if (operation.adapterKey === 'image-v1' && request.kind === 'image') {
-    const imageInputs = request.inputs
-      .filter((asset) => asset.kind === 'image' && asset.url);
+    const imageInputs = nameEveryPictureOrNone(
+      request.inputs.filter((asset) => asset.kind === 'image' && asset.url),
+      [request.prompt],
+    );
     return dependencies.startImage({
       supabase,
       creditSupabase: adminSupabase,
@@ -769,8 +803,10 @@ export async function dispatchCatalogGenerationAdapter({
     ));
     const subjectImageInputs = referenceInputs
       .filter((asset) => asset.slot === 'subjectImages' && asset.kind === 'image' && asset.url && asset.handle);
-    const referenceImageInputs = referenceInputs
-      .filter((asset) => asset.kind === 'image' && asset.url && asset.slot !== 'subjectImages');
+    const referenceImageInputs = nameEveryPictureOrNone(
+      referenceInputs.filter((asset) => asset.kind === 'image' && asset.url && asset.slot !== 'subjectImages'),
+      [request.prompt, ...request.shots.map((shot) => shot.prompt)],
+    );
     const referenceImageUrls = referenceImageInputs.map((asset) => asset.url!);
     const referenceVideoInputs = referenceInputs.filter((asset) => asset.kind === 'video' && asset.url);
     const referenceAudioInputs = referenceInputs.filter((asset) => asset.kind === 'audio' && asset.url);
@@ -782,8 +818,7 @@ export async function dispatchCatalogGenerationAdapter({
     const characterIds = referenceInputs
       .filter((asset) => asset.kind === 'character' && asset.assetId)
       .map((asset) => asset.assetId!);
-    const namedImageInputs = referenceInputs
-      .filter((asset) => asset.kind === 'image' && asset.url && asset.handle && asset.slot !== 'subjectImages');
+    const namedImageInputs = referenceImageInputs.filter((asset) => asset.handle);
     // Group subject images into named subjects by their shared handle, keeping
     // first-seen order for both subjects and their images.
     const klingSubjects: Array<{
@@ -956,11 +991,6 @@ export async function startUnifiedGenerationForRoute(
   const quoteModel = dependencies.quoteModel ?? quoteGenerationModel;
   const resolveSource = dependencies.resolveSource ?? resolveSourceGenerationId;
   const applyRateLimit = dependencies.enforceRateLimit ?? enforceBackendRateLimit;
-  await applyRateLimit(adminSupabase, {
-    ...MEDIA_GENERATION_RATE_LIMIT,
-    key: userId,
-  });
-
   const resolveInputSource = dependencies.resolveInputSource ?? resolveGenerationMediaSource;
   const probeInputDuration = dependencies.probeInputDuration
     ?? ((url: string) => probeMediaDurationSeconds(url));
@@ -971,9 +1001,12 @@ export async function startUnifiedGenerationForRoute(
     idempotencyKey: getGenerationStartIdempotencyKey(request, body),
     requestHash: hashGenerationStartRequest(body),
     owner: getGenerationStartLockOwner(request),
+    admit: () => applyRateLimit(adminSupabase, { ...MEDIA_GENERATION_RATE_LIMIT, key: userId }),
     // Accepted attempts replay before mutable catalog/source validation. A
     // later model release or privacy change cannot hide an already-started run.
     start: async (clientRequestKeyHash) => {
+      // Here, so that a run a newer bundle started is still answered to an older one after a rollback.
+      assertAppNamedModelMaker(request, parsed.modelId);
       const run = withShotsDuration(parsed);
       const platform = platformForRequest(request);
       const snapshot = await loadUnifiedGenerationCatalog(loadCatalog, platform);

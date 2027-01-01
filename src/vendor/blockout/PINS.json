@@ -36,7 +36,7 @@
       "upstreamPath": "src/engine/assets.ts",
       "upstreamGitBlob": "e0ba5867288d7f3e319f7eaf5f94223ba8fca513",
       "upstreamSha256": "74bef85d8c02ddf7146b0750d794e6b63f51ad1d5a90351e0028713c2880a732",
-      "sha256": "74bef85d8c02ddf7146b0750d794e6b63f51ad1d5a90351e0028713c2880a732"
+      "sha256": "faed0d3d4ced01017bf96b7c08a3c388492821a57f3ec7c260a05bd6c4d5d2b1"
     },
     "engine/camera-moves.ts": {
       "upstreamPath": "src/engine/camera-moves.ts",
@@ -66,7 +66,7 @@
       "upstreamPath": "src/engine/evaluate.ts",
       "upstreamGitBlob": "4a39a3d93d5522a02af3a31d395354a95d5fe397",
       "upstreamSha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b",
-      "sha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b"
+      "sha256": "320384dfd2577dd54f4813c812ad1dbdee109461802a9d3a085c2329a2b5d0ad"
     },
     "engine/gaits.ts": {
       "upstreamPath": "src/engine/gaits.ts",
@@ -138,7 +138,7 @@
       "upstreamPath": "src/engine/types.ts",
       "upstreamGitBlob": "f4349c6442c9dd49448240882f788e29102540c0",
       "upstreamSha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742",
-      "sha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742"
+      "sha256": "5ad5bef0808e28bd0ac6f76a8751341722722399ad25b7beba7cb4f87f0216b1"
     },
     "shared/portable-paths.ts": {
       "upstreamPath": "src/shared/portable-paths.ts",
@@ -150,13 +150,13 @@
       "upstreamPath": "src/renderer/viewport/SceneManager.ts",
       "upstreamGitBlob": "feed350268286f610691badf3dbcaa141447fa23",
       "upstreamSha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76",
-      "sha256": "ad6e0a11cb0067af9f51c777886390ac52a25da0dd18d37f57c17a6d987b4981"
+      "sha256": "7c8034655926e00abf77a19210afb8a68bfaefe6a27cfb628d95cd95049d6130"
     },
     "viewport/builders.ts": {
       "upstreamPath": "src/renderer/viewport/builders.ts",
       "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
       "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
-      "sha256": "e60ffecaede766f1835c7702fa87b36c1633796eea039f51ad91ab0dfcebe17b"
+      "sha256": "639074805eb6e34467a682d1772861b45cf9a7f1b7339394cd179665307b6bbc"
     }
   }
 }

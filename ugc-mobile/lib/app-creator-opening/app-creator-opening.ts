@@ -37,9 +37,9 @@ export const APP_CREATOR_OPENINGS: Readonly<Record<AppCreatorTool, AppCreatorOpe
     settings: { aspectRatio: 'auto', resolution: '1K', outputFormat: 'jpg' },
   },
   video: {
-    modelId: 'seedance-2-mini',
-    displayName: 'Seedance 2 Mini',
-    settings: { aspectRatio: '16:9', resolution: '480p', duration: 5, sound: false, referenceMode: 'frames' },
+    modelId: 'gemini-omni-1.2-flash',
+    displayName: 'Gemini Omni 1.2 Flash',
+    settings: { aspectRatio: '16:9', resolution: '360p', duration: 5, referenceMode: 'frames' },
   },
   motion: {
     modelId: 'kling-2.6',

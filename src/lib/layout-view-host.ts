@@ -16,9 +16,11 @@ export type ViewSelection =
   | { kind: 'camera' }
   /** One mark of a subject, or one key of the camera (`entityId: 'camera'`), picked on the timeline. */
   | { kind: 'mark'; entityId: string; markId: string }
+  /** One of the scene's effects: a fire, the snow. */
+  | { kind: 'effect'; effectId: string }
   | null;
 
-/** What the next press on the ground does, when it does anything. */
+/** What the next press on the ground does, when it does anything. An effect is placed under its library id, "effect.fire". */
 export type ViewTool = { kind: 'place'; assetId: string } | { kind: 'mark' } | null;
 
 export type ViewPreviewSize = 'off' | 'small' | 'medium' | 'large';
@@ -38,6 +40,12 @@ export interface ViewportHostState {
   pipSize: ViewPreviewSize;
   showMarks: boolean;
   showPaths: boolean;
+  /**
+   * Subjects put out of sight in the free view, to work on what is behind them. An aid of the
+   * studio's own and not part of the layout: the shot's camera, its corner preview and every clip
+   * draw them as ever, nothing of it is saved, and it is gone with the page.
+   */
+  hidden: readonly string[];
   playing: boolean;
   /** Seconds from the start of the shot. */
   time: number;
@@ -57,11 +65,13 @@ export interface ViewEntityMove {
   dz: number;
   /** How far it was turned about the vertical, counter-clockwise seen from above. */
   dRotationY: number;
+  /** Its size as a ratio of what it was, where a held transform changed it. A gizmo drag leaves it out. */
+  scale?: number;
 }
 
 export type ViewportGesture =
   /** A press on a subject, the camera or nothing. `additive` is a shift-press. */
-  | { kind: 'picked'; target: { kind: 'entity'; entityId: string } | { kind: 'camera' } | null; additive: boolean }
+  | { kind: 'picked'; target: { kind: 'entity'; entityId: string } | { kind: 'camera' } | { kind: 'effect'; effectId: string } | null; additive: boolean }
   /** The place tool was pressed on the ground. `keepTool` asks for another of the same. */
   | { kind: 'placed'; assetId: string; x: number; y: number; z: number; keepTool: boolean }
   /** The mark tool was pressed on the ground for the selected subject. */
@@ -79,6 +89,8 @@ export type ViewportGesture =
     }
   /** A gizmo drag ended, or the selection was dropped to the ground. One entry per subject moved. */
   | { kind: 'moved'; moves: ViewEntityMove[] }
+  /** An effect that stands in a place of its own was dragged this far, metres. */
+  | { kind: 'effectMoved'; effectId: string; dx: number; dy: number; dz: number }
   /** The camera's body was dragged at this time. */
   | { kind: 'cameraMoved'; time: number; x: number; y: number; z: number; pan: number; tilt: number; roll: number };
 

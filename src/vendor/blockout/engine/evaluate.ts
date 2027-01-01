@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * The heart of Blockout: state(t).
  *
@@ -25,7 +26,8 @@ import type {
   Scene,
   Shot,
   ShotState,
-  V3
+  V3,
+  PoseBeat,
 } from './types'
 
 /**
@@ -90,8 +92,8 @@ function evaluateTrack<M extends MarkBase>(
   atMark: M | null
   legProgress: number
 } {
-  const sorted = [...marks].sort((a, b) => a.time - b.time)
-  const first = sorted[0]!
+  // Magic Booklet: the legs are in order of time already, and there are none of a single mark.
+  const first = legs[0]?.from ?? marks[0]!
   // Only handle "before the first mark" here — holding AT a mark is the
   // legs loop's job, which respects the truncated departure time (a hold
   // reaching past the next mark's arrival is shortened, not honored).
@@ -151,6 +153,24 @@ function evaluateTrack<M extends MarkBase>(
   }
 }
 
+/** Magic Booklet: a leg that goes nowhere, out of footwork: they stand there as they are. */
+function standsAfterFootwork(leg: Leg<ActorMark>): boolean {
+  return !!leg.from.keepFacing && !leg.to.keepFacing && leg.path.length <= 0.001
+}
+
+/**
+ * Magic Booklet: the heading of footwork, a leg whose arrival mark keeps its
+ * facing: turned the short way from one mark's heading to the next, with the
+ * same easing as the travel. Null on any other leg but the one they stand
+ * still on after it, which keeps the last of those headings.
+ */
+function footworkHeading(leg: Leg<ActorMark> | null, legProgress: number): number | null {
+  if (leg && standsAfterFootwork(leg)) return leg.from.arriveHeading ?? null
+  if (!leg?.to.keepFacing || leg.to.arriveHeading === undefined) return null
+  const from = leg.from.arriveHeading ?? leg.to.arriveHeading
+  return lerpAngle(from, leg.to.arriveHeading, easedProgress(legProgress, leg.from.easeOut, leg.to.easeIn))
+}
+
 export interface SpeedWarning {
   entityId: string | 'camera'
   entityName: string
@@ -169,7 +189,11 @@ export class ShotEvaluator {
   private rigNoise: RigNoise
   private staticEntities: Entity[] = []
 
-  constructor(scene: Scene, shot: Shot) {
+  /**
+   * Magic Booklet: `built` is another evaluator of the same document, whose paths are taken over where
+   * it has the very same list of marks. They are most of what one costs, in time and in memory.
+   */
+  constructor(scene: Scene, shot: Shot, built?: ShotEvaluator) {
     this.scene = scene
     this.shot = shot
     this.cameraLegs = shot.camera.marks.length >= 2 ? buildLegs(shot.camera.marks) : []
@@ -180,12 +204,15 @@ export class ShotEvaluator {
     if (take) {
       for (const track of take.tracks) {
         const entity = scene.entities.find((e) => e.id === track.entityId)
+        // Magic Booklet: a layer plays over marks, and over someone who has none.
+        if (entity && track.layers) this.poseLayers.set(entity.id, track.layers)
         if (!entity || track.marks.length === 0) continue
         tracked.add(entity.id)
+        const same = built?.entityLegs.get(entity.id)
         this.entityLegs.set(entity.id, {
           entity,
           marks: track.marks,
-          legs: track.marks.length >= 2 ? buildLegs(track.marks) : []
+          legs: same?.marks === track.marks ? same.legs : track.marks.length >= 2 ? buildLegs(track.marks) : []
         })
         const sorted = [...track.marks].sort((a, b) => a.time - b.time)
         this.trackFirstTime.set(entity.id, sorted[0]!.time)
@@ -200,6 +227,8 @@ export class ShotEvaluator {
     this.staticEntities = scene.entities.filter((e) => !tracked.has(e.id))
   }
 
+  /** Magic Booklet: the poses that lie over an entity's marks. */
+  private poseLayers = new Map<string, NonNullable<import('./types').EntityTrack['layers']>>()
   /** First mark time per tracked entity (marriage applies before this). */
   private trackFirstTime = new Map<string, number>()
   /** Boarding marks per entity, in time order. */
@@ -213,6 +242,7 @@ export class ShotEvaluator {
     if (trackInfo) {
       const r = evaluateTrack(trackInfo.marks, trackInfo.legs, t)
       const heading =
+        footworkHeading(r.leg, r.legProgress) ??
         r.travelHeading ??
         r.atMark?.arriveHeading ??
         this.lastTravelHeading(trackInfo.legs, t) ??
@@ -281,7 +311,11 @@ export class ShotEvaluator {
       const r = evaluateTrack(marks, legs, time)
       const arriveHeading = r.atMark?.arriveHeading
       const heading =
-        r.travelHeading ?? arriveHeading ?? this.lastTravelHeading(legs, time) ?? entity.transform.rotationY
+        footworkHeading(r.leg, r.legProgress) ??
+        r.travelHeading ??
+        arriveHeading ??
+        this.lastTravelHeading(legs, time) ??
+        entity.transform.rotationY
       // Gait: while travelling, the gait of the mark we travel toward;
       // while holding, the gait of the mark we're at.
       const gait: GaitId = r.leg ? r.leg.to.gait : (r.atMark?.gait ?? 'stand')
@@ -302,7 +336,7 @@ export class ShotEvaluator {
         entityId: entity.id,
         position: r.position,
         heading,
-        gait: r.leg && spec.travels ? gait : r.leg ? 'walk' : gait,
+        gait: r.leg && spec.travels ? gait : r.leg && standsAfterFootwork(r.leg) ? 'stand' : r.leg && !r.leg.to.keepFacing ? 'walk' : gait,
         distanceTravelled: r.distanceTravelled,
         speed: r.speed,
         joints
@@ -322,8 +356,25 @@ export class ShotEvaluator {
 
     this.resolveBoardings(entities, time)
     this.resolveMarriages(entities, time)
+    // Magic Booklet: last, so a layer lies over a walk, a boarding and a ride alike.
+    if (this.poseLayers.size > 0) {
+      for (const state of entities) {
+        const layers = this.poseLayers.get(state.entityId)
+        if (!layers) continue
+        const joints = layeredJoints(state.joints, layers, time)
+        if (joints) state.joints = joints
+      }
+    }
 
     return { time, camera: this.evaluateCamera(time, entities), entities }
+  }
+
+  /**
+   * Magic Booklet: the camera at time t, over entities worked out already. Where they are does not
+   * depend on the camera, so the shots that film one take can share them.
+   */
+  cameraOver(entities: EntityState[], t: number): CameraState {
+    return this.evaluateCamera(Math.min(Math.max(0, t), this.shot.duration), entities)
   }
 
   /**
@@ -372,13 +423,16 @@ export class ShotEvaluator {
     }
   }
 
-  private lastTravelHeading<M extends MarkBase>(legs: Leg<M>[], t: number): number | null {
+  private lastTravelHeading(legs: Leg<ActorMark>[], t: number): number | null {
     // Heading held after finishing a leg = tangent at that leg's end.
-    let latest: Leg<M> | null = null
+    // Magic Booklet: footwork ends facing as its mark says, wherever it went.
+    const footwork = ({ to }: Leg<ActorMark>) => !!to.keepFacing && to.arriveHeading !== undefined
+    let latest: Leg<ActorMark> | null = null
     for (const leg of legs) {
-      if (t >= leg.arriveTime && leg.path.length > 0.001) latest = leg
+      if (t >= leg.arriveTime && (leg.path.length > 0.001 || footwork(leg))) latest = leg
     }
     if (!latest) return null
+    if (footwork(latest)) return latest.to.arriveHeading!
     return latest.path.headingAt(latest.path.length)
   }
 
@@ -500,7 +554,10 @@ export class ShotEvaluator {
         const duration = leg.arriveTime - leg.departTime
         if (duration <= 0 || leg.path.length < 0.05) return
         const impliedSpeed = leg.path.length / duration
-        const verdict = checkSpeed(leg.to.gait, impliedSpeed, spec.speedScale)
+        // Footwork has no gait to be too fast for; past a running pace it is still told.
+        const gait = leg.to.keepFacing ? 'run' : leg.to.gait
+        const verdict = checkSpeed(gait, impliedSpeed, spec.speedScale)
+        if (leg.to.keepFacing && !verdict.ok && verdict.kind === 'tooSlow') return
         if (!verdict.ok) {
           out.push({
             entityId: entity.id,
@@ -509,7 +566,7 @@ export class ShotEvaluator {
             toMarkId: leg.to.id,
             legIndex: i,
             verdict,
-            gait: leg.to.gait
+            gait
           })
         }
       })
@@ -579,4 +636,46 @@ export class ShotEvaluator {
     if (!e) return 1.7
     return entityHeight(e.assetId, e.transform.scale, e.params)
   }
+}
+
+// Magic Booklet: poses that lie over what a person's marks do.
+// Everything that moves a person (a walk, a motion preset, a routine, a fight) writes the whole list
+// of marks. What a person does at the same time, such as a face, is a layer beside the marks: a list
+// of beats of its own on the same track, so whoever replaces the marks leaves the layers. They are
+// added last, so the view, an export and the report see one result. Pure, with no memory.
+/** How far a head nods, turns and tilts, radians: what a face may ask for by itself (`FACE_HEAD_LIMITS`). */
+const NECK: Readonly<Record<string, number>> = { headX: 0.8, headY: 1.4, headZ: 0.65 };
+const easeLayer = (share: number): number => share * share * (3 - 2 * share);
+
+/** One layer at a time: the beat reached last is held until the next one starts to arrive. */
+function layerAt(beats: readonly PoseBeat[], time: number, into: Record<string, number>): void {
+  let index = -1;
+  for (let i = 0; i < beats.length && beats[i]!.time - beats[i]!.over <= time; i++) index = i;
+  if (index < 0) return;
+  const to = beats[index]!;
+  const share = time >= to.time || to.over <= 0 ? 1 : easeLayer((time - (to.time - to.over)) / to.over);
+  // Before the first beat the layer does nothing, so the first one arrives from rest.
+  const from = beats[index - 1]?.joints;
+  if (share < 1 && from) for (const key of Object.keys(from)) into[key] = (into[key] ?? 0) + from[key]! * (1 - share);
+  for (const key of Object.keys(to.joints)) into[key] = (into[key] ?? 0) + to.joints[key]! * share;
+}
+
+/** A body's pose with its layers over it. The very same object where no layer says anything at this time. */
+export function layeredJoints(
+  body: Record<string, number> | undefined,
+  layers: Readonly<Record<string, readonly PoseBeat[] | undefined>>,
+  time: number,
+): Record<string, number> | undefined {
+  const over: Record<string, number> = {};
+  for (const beats of Object.values(layers)) if (beats) layerAt(beats, time, over);
+  if (Object.keys(over).length === 0) return body;
+  const joints = { ...body };
+  for (const key of Object.keys(over)) {
+    const own = joints[key] ?? 0;
+    const sum = own + over[key]!;
+    // A head the body has turned already goes no further than a neck does, unless its marks say so.
+    const most = Math.max(NECK[key] ?? Infinity, Math.abs(own));
+    joints[key] = Math.min(most, Math.max(-most, sum));
+  }
+  return joints;
 }

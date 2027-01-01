@@ -8,6 +8,7 @@ import { siteConfig } from "@/lib/seo";
 import { TYPED_BEFORE_HYDRATION_CAPTURE } from "@/lib/typed-before-hydration";
 import { buildAppShellAccountRestore } from "@/lib/app-shell-account-restore";
 import { APP_SHELL_SIDEBAR_RESTORE } from "@/lib/app-shell-sidebar-restore";
+import { WELCOME_OFFER_RESTORE } from "@/lib/welcome-offer-restore";
 import { WELCOME_PROMISE_RESTORE } from "@/lib/welcome-promise-restore";
 import { REEL_OPENING_RESTORE } from "@/lib/reel-opening-restore";
 import { SCROLLBAR_ROOM_RESTORE } from "@/lib/scrollbar-room-restore";
@@ -111,6 +112,8 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: APP_SHELL_SIDEBAR_RESTORE }} />
         {/* No promise of the welcome credits where an account has signed in on this browser, from the first paint (`src/lib/welcome-promise-restore.ts`). */}
         <script dangerouslySetInnerHTML={{ __html: WELCOME_PROMISE_RESTORE }} />
+        {/* How many credits the top bar promises, as the server last told this browser, from the first paint (`src/lib/welcome-offer-restore.ts`). */}
+        <script dangerouslySetInnerHTML={{ __html: WELCOME_OFFER_RESTORE }} />
         {/* A browser that holds a session, and the width of its last balance, marked on the root element so the top bar's account slot draws its signed-in shape from the first paint (`src/lib/app-shell-account-restore.ts`). */}
         <script dangerouslySetInnerHTML={{ __html: appShellAccountRestore }} />
         {/* An address that opens a post in its page's reel (`?post=`), marked on the root element so the reel's stage, below, covers the page from the first paint until the reel attaches (`src/lib/reel-opening-restore.ts`). */}

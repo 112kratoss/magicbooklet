@@ -30,6 +30,20 @@ describe('what a layout can hold, as an agent looks it up', () => {
     expect(all('people')[0]).toEqual({ kind: 'people', id: 'person.man', name: 'Man', height_m: 1.78 });
   });
 
+  it('gives every set the size of its floor, and a street its road', () => {
+    const sets = Object.fromEntries(all('sets').map((item) => [item.id, item]));
+    expect(sets['env.cityStreet']).toEqual({
+      kind: 'sets',
+      id: 'env.cityStreet',
+      name: 'City street',
+      floor_m: { x: [-15, 15], z: [-15, 15] },
+      road: { runs_along: 'z', centre_x: 0, width_m: 8 },
+    });
+    expect(sets['env.alley']).toEqual({ kind: 'sets', id: 'env.alley', name: 'Alley', floor_m: { x: [-2.5, 2.5], z: [-10, 10] } });
+    expect(sets['env.sky']!.floor_m).toBeNull();
+    for (const item of all('sets')) expect(item, item.id).toHaveProperty('floor_m');
+  });
+
   it('finds by every word of the search, in a kind or across all of them, and pages', () => {
     const cars = searchLayoutCatalogue({ kind: 'vehicles', search: 'SEDAN', limit: 10, offset: 0 });
     expect(cars.items.map((item) => item.id)).toEqual(['vehicle.sedan']);
@@ -72,7 +86,7 @@ describe('the operations, as an agent reads them', () => {
     expect(mark).toMatchObject({ op: 'add_mark', does: LAYOUT_OP_DOCS.add_mark, required: ['shotId', 'entityId', 'mark'] });
     const fields = mark!.fields as Record<string, { properties?: Record<string, unknown>; required?: string[] }>;
     expect(Object.keys(fields)).toEqual(['shotId', 'entityId', 'mark']);
-    expect(fields.mark!.required).toEqual(['time', 'x', 'z', 'gait']);
+    expect(fields.mark!.required).toEqual(['time', 'x', 'z']);
     for (const described of describeLayoutOperations(LAYOUT_OP_NAMES)) {
       expect(new Set(['op', ...Object.keys(described.fields)]), described.op).toEqual(new Set(Object.keys(LAYOUT_OPS[described.op].shape)));
       expect(JSON.stringify(described).length, described.op).toBeLessThan(2_600);
@@ -88,6 +102,10 @@ describe('the operations, as an agent reads them', () => {
     expect(notes.apply_camera_move).toMatch(/camera_moves/);
     for (const op of ['set_camera', 'add_camera_mark', 'set_camera_marks']) expect(notes[op], op).toMatch(/either lookAt or both panDeg and tiltDeg/);
     expect(notes.update_camera_mark).toMatch(/not both/);
+    // The words of a gait are a person's: what a vehicle takes is said where the field is.
+    for (const described of describeLayoutOperations(['add_mark', 'update_mark', 'set_marks'])) {
+      expect(JSON.stringify(described.fields), described.op).toMatch(/person or an animal.*Leave it out for a vehicle or any other thing/u);
+    }
     // A list read and sent back would drop what the operation has no field for, or was not sent.
     expect(notes.set_marks).toMatch(/replaces the whole list.*goes back to its default.*a pose is lost.*update_mark, shift_marks .*move_entity/u);
     expect(notes.set_camera_marks).toMatch(/replaces the whole list.*goes back to its default.*without focalLengthMm keeps the lens of the key before it.*update_camera_mark/u);

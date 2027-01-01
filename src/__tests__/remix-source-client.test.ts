@@ -273,17 +273,19 @@ describe('a remix’s empty slots in the web creators', () => {
   it('opens the video creator’s inputs where the empty boxes are', () => {
     const start = { role: 'start_frame', handle: null } as const;
     const clip = { role: 'reference_video', handle: null } as const;
-    expect(remixSlotsInputSide([start, { role: 'end_frame', handle: null }], { clipsBesideSides: false })).toBe('frames');
+    expect(remixSlotsInputSide([start, { role: 'end_frame', handle: null }], { clipsBesideSides: false, clipsTakeHandles: false })).toBe('frames');
     // A model that keeps its start image beside its references (Wan 2.7) shows the frame's box there too.
-    expect(remixSlotsInputSide([start, clip], { clipsBesideSides: false })).toBe('references');
-    expect(remixSlotsInputSide([{ role: 'reference_audio', handle: null }], { clipsBesideSides: false })).toBe('references');
+    expect(remixSlotsInputSide([start, clip], { clipsBesideSides: false, clipsTakeHandles: false })).toBe('references');
+    expect(remixSlotsInputSide([{ role: 'reference_audio', handle: null }], { clipsBesideSides: false, clipsTakeHandles: false })).toBe('references');
     // Kling 3.0's clips are named video elements beside either side, and a subject is neither.
-    expect(remixSlotsInputSide([clip], { clipsBesideSides: true })).toBeNull();
-    expect(remixSlotsInputSide([clip, start], { clipsBesideSides: true })).toBe('frames');
-    expect(remixSlotsInputSide([{ role: 'subject', handle: '@lead' }], { clipsBesideSides: false })).toBeNull();
-    expect(remixSlotsInputSide([], { clipsBesideSides: false })).toBeNull();
+    expect(remixSlotsInputSide([clip], { clipsBesideSides: true, clipsTakeHandles: true })).toBeNull();
+    expect(remixSlotsInputSide([clip, start], { clipsBesideSides: true, clipsTakeHandles: true })).toBe('frames');
+    expect(remixSlotsInputSide([{ role: 'subject', handle: '@lead' }], { clipsBesideSides: false, clipsTakeHandles: false })).toBeNull();
+    expect(remixSlotsInputSide([], { clipsBesideSides: false, clipsTakeHandles: false })).toBeNull();
     // A clip the prompt names has no place on a model whose clips take no handle: it opens no side.
-    expect(remixSlotsInputSide([{ role: 'reference_video', handle: '@dance' }, start], { clipsBesideSides: false })).toBe('frames');
+    expect(remixSlotsInputSide([{ role: 'reference_video', handle: '@dance' }, start], { clipsBesideSides: false, clipsTakeHandles: false })).toBe('frames');
+    // Where they do, its box is under References: a remix whose one box it was opened on Frames, with none to fill (2026-12-28).
+    expect(remixSlotsInputSide([{ role: 'reference_video', handle: '@dance' }], { clipsBesideSides: false, clipsTakeHandles: true })).toBe('references');
   });
 });
 

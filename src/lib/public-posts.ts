@@ -44,6 +44,7 @@ import {
   readPublicGenerationSetupRow,
   selectWithGenerationSetup,
 } from '@/lib/public-generation-setup';
+import { isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import { composeShowcaseDescription } from '@/lib/showcase-seo';
@@ -353,8 +354,8 @@ async function loadPublicPostGeneration(
   const setupCatalog = withSetup ? await catalog : null;
   return {
     model: shownGenerationModel({ ...generation, model: generation.model ?? '' }),
-    // A one-tap template's result is offered no Remix either: the template is its remix.
-    templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation),
+    // A one-tap template's result is offered no Remix either: the template is its remix. Nor is a film cut in Edit.
+    templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation) || isEditedFilm(generation),
     ...(setupCatalog ? { generationSetup: buildPublicGenerationSetup(generation, setupCatalog) } : {}),
   };
 }

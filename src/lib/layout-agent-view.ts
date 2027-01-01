@@ -11,16 +11,24 @@
  * (LAYOUT_CREATOR_WORDS), and who shows them to a model says so.
  */
 
+import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
-import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { layoutFaceBeats, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
+import { hiddenByEffectsLines } from './layout-effects-report';
+import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
+import type { LayoutHiddenFinder } from './layout-hidden';
+import type { LayoutFinishedLook } from './layout-look';
+import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
-import { buildLayoutShotReport, renderLayoutReport, type LayoutProblem } from './layout-shot-report';
+import { layoutEntityPlace } from './layout-ops';
+import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
  * problem's `message` is a sentence of ours with people's labels in it.
  */
-export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report', 'message'] as const;
+export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report', 'message', 'text', 'delivery', 'words'] as const;
 
 /** A layout with this many marks or fewer, camera keys included, is given with all of them. */
 export const LAYOUT_VIEW_MARKS_INLINE = 120;
@@ -36,7 +44,6 @@ export const LAYOUT_REPORTS_PER_ANSWER = 4;
  * about an eighth of a second a report; one at every cap, several times that.
  */
 export const LAYOUT_REPORT_TIME_MS = 250;
-const PROBLEMS_PER_REPORT = 12;
 
 const DEGREES = 180 / Math.PI;
 const metres = (value: number): number => Math.round(value * 1000) / 1000 || 0;
@@ -65,7 +72,7 @@ const MOUNTED_KEYS_WORDS =
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
   omitted = 0;
-  /** Whether any mark given has a pose, or easing of its own. */
+  /** Whether any mark given has a pose, a fight's or its own, or easing of its own. */
   holdMore = false;
 
   take(marks: View[]): View[] {
@@ -80,7 +87,7 @@ class MarkBudget {
       }
       this.left -= size;
       taken.push(mark);
-      if ('posed' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
+      if ('posed' in mark || 'fight' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
     }
     return taken;
   }
@@ -89,30 +96,88 @@ class MarkBudget {
 const viaOf = (via: { x: number; y: number; z: number }[] | undefined): View =>
   via && via.length > 0 ? { via: via.map((point) => ({ x: metres(point.x), y: metres(point.y), z: metres(point.z) })) } : {};
 
+/** What was set of a scene's light beyond its preset, by the names set_light takes it under. */
+function lightView(environment: LayoutScene['environment']): View {
+  const light = {
+    ...(lightDirectionIsSet(environment) ? { from: { heading_deg: metres(sunHeadingDeg(environment)) }, elevation_deg: degrees(environment.sunElevation) } : {}),
+    ...(environment.sunColor ? { color: environment.sunColor } : {}),
+    ...(environment.lamps ? { lamps: environment.lamps.map(({ id, ...lamp }) => ({ lamp_id: id, ...lamp })) } : {}),
+  };
+  return Object.keys(light).length > 0 ? { light } : {};
+}
+
+const lookView = (look: LayoutFinishedLook | undefined): View =>
+  look ? { look: { ...(look.words ? { words: look.words } : {}), ...(look.generationId ? { generation_id: look.generationId } : {}) } } : {};
+/** A face in `perform_face`'s own fields, so that the list can be changed and sent back. */
+const faceView = (beats: readonly FaceBeat[]): View[] =>
+  faceBeatInputs(beats).map((beat) => ({ ...beat, atS: metres(beat.atS), ...(beat.overS !== undefined ? { overS: metres(beat.overS) } : {}) }));
+
+/** When something is there, as `set_presence` takes it. */
+const presenceView = ({ presence }: LayoutEntity): View =>
+  presence
+    ? {
+        there: presence.map((span) => ({
+          from_s: metres(span.from),
+          ...(span.to !== undefined ? { to_s: metres(span.to) } : {}),
+          ...(span.fadeIn ? { fade_in_s: metres(span.fadeIn) } : {}),
+          ...(span.fadeOut ? { fade_out_s: metres(span.fadeOut) } : {}),
+        })),
+      }
+    : {};
+
+const anchorView = (at: LayoutEffectAnchor): View =>
+  'entityId' in at ? { on: at.entityId, part: at.part } : { x: metres(at.x), ...(at.y ? { y: metres(at.y) } : {}), z: metres(at.z) };
+
+function effectView(effect: LayoutEffect): View {
+  return {
+    effect_id: effect.id,
+    kind: effect.kind,
+    ...(effect.at ? anchorView(effect.at) : {}),
+    ...(effect.to ? { to: anchorView(effect.to) } : {}),
+    ...(effect.family ? { family: effect.family } : {}),
+    ...(effect.blow ? { on_blow_by: effect.blow.by } : {}),
+    start_s: metres(effect.start),
+    ...(effect.length !== undefined ? { length_s: metres(effect.length) } : {}),
+    ...(effect.size !== undefined ? { size_m: metres(effect.size) } : {}),
+    strength: metres(effect.strength),
+  };
+}
+
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
+  const faces = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.layers?.face ?? []]));
   const shows = (id: string) => wanted === null || wanted.has(id);
+  // Footwork is a fight's for those who are in one: a crawl of the motion library beside it is posed, and no fight.
+  const fighters = new Set([...tracks].flatMap(([entityId, marks]) => marks.flatMap((mark) => (mark.hit ? [entityId, mark.hit.on] : []))));
   return {
     scene_id: scene.id,
     name: scene.name,
     set: scene.entities.find((entity) => entity.id === kitId)?.assetId ?? null,
+    ...lookView(scene.look),
     lighting: scene.environment.lighting,
+    ...lightView(scene.environment),
     entities: scene.entities
       .filter((entity) => entity.id !== kitId)
       .map((entity) => {
         const marks = tracks.get(entity.id) ?? [];
-        const { position, rotationY, scale } = entity.transform;
+        // Where it is placed, which for what rides something is its seat: a layout stored before
+        // riders went with their vehicles can hold one whose stored place is somewhere else.
+        const { position, rotationY } = layoutEntityPlace(scene, entity);
+        const { scale } = entity.transform;
+        const face = faces.get(entity.id) ?? [];
         return {
           entity_id: entity.id,
           asset_id: entity.assetId,
           ...(entity.label ? { label: entity.label.text } : {}),
+          ...lookView(entity.look),
           x: metres(position.x),
           ...(position.y !== 0 ? { y: metres(position.y) } : {}),
           z: metres(position.z),
           heading_deg: degrees(rotationY),
           ...(scale !== 1 ? { scale } : {}),
           ...(entity.attachedTo ? { rides: entity.attachedTo } : {}),
+          ...presenceView(entity),
           mark_count: marks.length,
           ...(marks.length > 0 && shows(entity.id)
             ? {
@@ -123,18 +188,28 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     x: metres(mark.position.x),
                     ...(mark.position.y !== 0 ? { y: metres(mark.position.y) } : {}),
                     z: metres(mark.position.z),
-                    gait: mark.gait,
-                    ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
-                    ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
-                    ...viaOf(mark.via),
-                    ...easeOf(mark, DEFAULT_EASE.mark),
-                    ...(mark.joints ? { posed: true } : {}),
+                    // A fight's own steps: how they are posed, turned and eased is the fight's, and
+                    // there are five a second of them.
+                    ...(mark.fallen === 'rises'
+                      ? { getting_up: true }
+                      : fighters.has(entity.id) && mark.keepFacing && !mark.fallen
+                      ? { fight: true }
+                      : {
+                          gait: mark.fallen ? 'lie' : mark.gait,
+                          ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
+                          ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
+                          ...viaOf(mark.via),
+                          ...easeOf(mark, DEFAULT_EASE.mark),
+                          ...(mark.joints && !mark.fallen ? { posed: true } : {}),
+                        }),
                   })),
                 ),
               }
             : {}),
+          ...(face.length > 0 ? { face: shows(entity.id) ? budget.take(faceView(face)) : `${face.length} beats` } : {}),
         };
       }),
+    ...(scene.effects ? { effects: scene.effects.map(effectView) } : {}),
     shots: scene.shots.map((shot) => shotView(shot, shows(shot.id), budget)),
   };
 }
@@ -145,6 +220,7 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
     shot_id: shot.id,
     name: shot.name,
     ...(shot.notes ? { notes: shot.notes } : {}),
+    ...(shot.cues ? { cues: shot.cues.map(({ id, at, length, ...cue }) => ({ cue_id: id, at_s: metres(at), ...(length ? { length_s: metres(length) } : {}), ...cue })) } : {}),
     duration_s: shot.duration,
     fps: shot.fps,
     aspect: shot.aspect,
@@ -182,10 +258,14 @@ const marksOf = (doc: LayoutDoc): number =>
   doc.scenes.reduce(
     (total, scene) =>
       total +
-      scene.blocking.reduce((sum, take) => sum + take.tracks.reduce((n, track) => n + track.marks.length, 0), 0) +
+      scene.blocking.reduce((sum, take) => sum + take.tracks.reduce((n, track) => n + track.marks.length + (track.layers?.face?.length ?? 0), 0), 0) +
       scene.shots.reduce((sum, shot) => sum + shot.camera.marks.length, 0),
     0,
   );
+
+/** What a view that counts a list of expressions says of them, or nothing where nobody has any: the list is replaced whole. */
+export const countedFacesWords = (doc: LayoutDoc): string =>
+  layoutFaceBeats(doc) > 0 ? ' Expressions (face) are counted with them, and perform_face replaces a person\'s whole list: read theirs before you change one.' : '';
 
 export interface LayoutView {
   scenes: View[];
@@ -243,10 +323,12 @@ export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<str
 
 /**
  * The shots a batch changed, the ones it names first and then the other shots of the scenes it
- * changed (shots of a scene film the same people), as the document has them after it. For a batch
- * that names none, the first shot.
+ * changed (shots of a scene film the same people), as the document has them after it. A subject
+ * that was removed is in no scene any more: its scene is the one `before`, the document the batch
+ * was applied to, has it in. Without that document, or for a removal it does not explain, every
+ * scene's shots count.
  */
-export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string[] {
+export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const named = new Set<string>();
   for (const op of ops) {
     for (const [key, value] of Object.entries(op)) {
@@ -255,21 +337,118 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
       else if (Array.isArray(value)) for (const item of value) if (typeof item === 'string') named.add(item);
     }
   }
+  // What a batch took away is in no scene of the document after it, so its scene cannot be told
+  // from that document. The document from before says where it stood, and the batch itself names
+  // the scene of what it placed and took away again. A removal neither explains may have been in
+  // any scene, and every scene counts.
+  const there = new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id)));
+  const placed = new Set(ops.flatMap((op) => (op.op === 'add_entity' ? [op.entityId] : [])));
+  let tookAway = false;
+  for (const op of ops) {
+    if (op.op !== 'remove_entity') continue;
+    // Where it stood comes first: a subject taken away and placed again under the same id may be
+    // in another scene now, and the scene it left is changed all the same.
+    const stoodIn = before?.scenes.find((scene) => scene.entities.some((entity) => entity.id === op.entityId));
+    if (stoodIn) {
+      const stillThere = doc.scenes.some((scene) => scene.id === stoodIn.id && scene.entities.some((entity) => entity.id === op.entityId));
+      if (!stillThere) named.add(stoodIn.id);
+      continue;
+    }
+    if (there.has(op.entityId)) continue;
+    if (!before || !placed.has(op.entityId)) tookAway = true;
+  }
+  // A routine or a fight names only the shot it is staged in, and moves people of the whole scene.
+  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' || op.op === 'perform_fight' ? [op.shotId] : [])));
   const direct: string[] = [];
   const beside: string[] = [];
+  // The scenes that count only because something was taken away from one of them, nobody can say
+  // which. They come last: a report holds a few shots, and the ones known to be changed go first.
+  const maybe: string[] = [];
   for (const scene of doc.scenes) {
-    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id));
-    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : []).push(shot.id);
+    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.effects?.some((effect) => named.has(effect.id)) || scene.shots.some((shot) => staged.has(shot.id));
+    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : tookAway ? maybe : []).push(shot.id);
   }
-  const touched = [...direct, ...beside];
-  return touched.length > 0 ? touched : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
+  return [...direct, ...beside, ...maybe];
+}
+
+/** The shots to report on after a batch: the ones it changed, or the first shot where it changed none that is still here. */
+export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
+  const changed = shotsChangedBy(ops, doc, before);
+  return changed.length > 0 ? changed : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 
 export interface LayoutAgentReport {
   shot_id: string;
-  /** What the camera sees, in plain text (`renderLayoutReport`). Holds names and labels. */
+  /** What the camera sees, in plain text (`renderLayoutShot`). Holds names and labels. */
   report: string;
-  problems: Pick<LayoutProblem, 'kind' | 'severity' | 'message'>[];
+  /** What the text calls PROBLEMS: what is wrong, and to be fixed. */
+  problems: LayoutAgentProblem[];
+  /** What the text calls WARNINGS: advice. */
+  warnings: LayoutAgentProblem[];
+  /** The moves of a fight in time order, where the shot has one: at most LAYOUT_HITS_PER_REPORT. */
+  hits?: LayoutShotHit[];
+  hits_per_second?: number;
+  /** The ids of the labelled subjects the text had no room for, when there are any. */
+  not_shown?: string[];
+  /** The names of the features' lines it had no room for (layout-report-lines.ts), when there are any. */
+  lines_not_shown?: string[];
+}
+
+export type LayoutAgentProblem = Pick<LayoutProblem, 'kind' | 'severity' | 'message'>;
+
+const saidOf = (found: readonly LayoutProblem[]): LayoutAgentProblem[] =>
+  found.slice(0, LAYOUT_PROBLEMS_PER_REPORT).map(({ kind, severity, message }) => ({ kind, severity, message }));
+
+export interface ReportShotsOptions {
+  now?: () => number;
+  /** Report on these subjects, labelled or not, and on no other; and on these lines, by name. */
+  reportOn?: readonly string[];
+  /** The groups of operations just used: their lines are the last to be left out. */
+  first?: readonly string[];
+  /** How the reader asks for the subjects a shot's text leaves out (`renderLayoutShot`). */
+  askWords?: (shotId: string) => string;
+  /** Who is hidden behind something (`loadLayoutHidden`), asked once for all of these shots: whoever reads a report as the last word on a shot gives this. */
+  hidden?: LayoutHiddenFinder;
+}
+
+/**
+ * What finds who is hidden, for the reports of one answer. It draws the shots small, so it brings
+ * three.js and is loaded here, when a report is made. Never throws: where it cannot be had or fails,
+ * the report says that it is not known.
+ */
+export async function loadLayoutHidden(load: () => Promise<Pick<typeof import('./layout-hidden'), 'findLayoutHidden'>> = () => import('./layout-hidden')): Promise<LayoutHiddenFinder> {
+  const unknown = (error: unknown, shotIds: readonly string[]): ReadonlyMap<string, LayoutProblem[]> => {
+    logBackendError('layout_hidden_failed', { error });
+    // In the words of the module, which may be what could not be had.
+    return new Map(shotIds.map((shotId) => [shotId, [{ kind: 'hidden_unknown', severity: 'warning', message: 'who is hidden could not be worked out: look at the shot' }]]));
+  };
+  try {
+    const { findLayoutHidden } = await load();
+    return (doc, shotIds, asked) => {
+      try {
+        return findLayoutHidden(doc, shotIds, asked);
+      } catch (error) {
+        return unknown(error, shotIds);
+      }
+    };
+  } catch (error) {
+    return (_doc, shotIds) => unknown(error, shotIds);
+  }
+}
+
+/** The names a report on this shot can be asked for in `reportOn`, beside its subjects' ids: `FIGHT`, `EFFECTS`. */
+export const reportLineNamesOf = (doc: LayoutDoc, shotId: string): string[] => layoutReportLineNames(buildLayoutShotReport(doc, shotId));
+
+/** A report with who is behind something solid at its head. Whoever is among those is not told of again as behind smoke or in fog. */
+function withTheHidden(doc: LayoutDoc, built: LayoutShotReport, hidden: readonly LayoutProblem[]): LayoutShotReport {
+  const told = new Set(hidden.flatMap(({ entityIds = [] }) => entityIds));
+  const isOfEffects = ({ kind }: LayoutProblem): boolean => kind === 'effect_hides_subject' || kind === 'fog_hides_subject';
+  const at = built.problems.findIndex(isOfEffects);
+  if (told.size === 0 || at < 0 || !built.hiddenByEffects) return { ...built, problems: [...hidden, ...built.problems] };
+  const entities = new Map(doc.scenes.flatMap((scene) => scene.entities.map((entity) => [entity.id, entity] as const)));
+  const lines = hiddenByEffectsLines(built.hiddenByEffects, (id) => layoutProblemSubject(entities.get(id), id), told);
+  const others = built.problems.filter((problem) => !isOfEffects(problem));
+  return { ...built, problems: [...hidden, ...others.slice(0, at), ...lines, ...others.slice(at)] };
 }
 
 /**
@@ -277,17 +456,34 @@ export interface LayoutAgentReport {
  * four, and fewer where they are slow to make (LAYOUT_REPORT_TIME_MS). Always the first ones asked
  * for, in order, so whoever asked can say which were left out.
  */
-export function reportShots(doc: LayoutDoc, shotIds: readonly string[], now: () => number = () => performance.now()): LayoutAgentReport[] {
+export function reportShots(
+  doc: LayoutDoc,
+  shotIds: readonly string[],
+  { now = () => performance.now(), reportOn, askWords, first, hidden }: ReportShotsOptions = {},
+): LayoutAgentReport[] {
   const began = now();
-  const reports: LayoutAgentReport[] = [];
+  const made: LayoutShotReport[] = [];
   for (const shotId of shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER)) {
-    if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
-    const report = buildLayoutShotReport(doc, shotId);
-    reports.push({
-      shot_id: shotId,
-      report: renderLayoutReport(report),
-      problems: report.problems.slice(0, PROBLEMS_PER_REPORT).map(({ kind, severity, message }) => ({ kind, severity, message })),
-    });
+    if (made.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
+    made.push(buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined }));
   }
-  return reports;
+  const whoIsHidden = hidden?.(doc, made.map(({ shotId }) => shotId), reportOn);
+  return made.map((built) => {
+    const { shotId } = built;
+    // First of its problems, so it is the last a report too long for them leaves out.
+    const report = whoIsHidden ? withTheHidden(doc, built, whoIsHidden.get(shotId) ?? []) : built;
+    // The report is given all the same, and only here is there somebody who can put the fault right.
+    for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
+    const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });
+    const { problems, warnings } = layoutProblemsAndWarnings(report);
+    return {
+      shot_id: shotId,
+      report: text,
+      problems: saidOf(problems),
+      warnings: saidOf(warnings),
+      ...(report.hits.length ? { hits: report.hits.slice(0, LAYOUT_HITS_PER_REPORT), hits_per_second: report.hitsPerSecond } : {}),
+      ...(notShown.length ? { not_shown: notShown } : {}),
+      ...(linesNotShown.length ? { lines_not_shown: linesNotShown } : {}),
+    };
+  });
 }

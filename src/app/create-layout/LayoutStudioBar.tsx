@@ -12,7 +12,7 @@ import type { LayoutStudioMode } from '@/lib/layout-view-host';
 import { layoutExportIsDrawing } from '@/lib/layout-studio-store';
 import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
-import { STUDIO_PRESSED_STYLE, STUDIO_REFUSED_STYLE } from './layout-studio-styles';
+import { STUDIO_PRESSED_STYLE, STUDIO_REFUSED_STYLE, STUDIO_TITLE_STYLE } from './layout-studio-styles';
 import { StudioIconButton } from './LayoutStudioFields';
 
 /** How long the way back waits for a save before it goes all the same. */
@@ -96,7 +96,8 @@ export default function LayoutStudioBar({
       >
         <ChevronLeft className="h-4 w-4" aria-hidden />
       </Link>
-      <div className="min-w-0 shrink-0" data-layout-studio-title>
+      {/* A long name gives way to the controls beside it, which do not shrink, and is told whole on hover. */}
+      <div className="min-w-0" style={STUDIO_TITLE_STYLE} title={title} data-layout-studio-title>
         <Text as="p" variant="cardTitle" className="truncate">
           {title}
         </Text>

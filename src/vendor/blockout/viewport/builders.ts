@@ -12,6 +12,8 @@
 import * as THREE from 'three'
 import type { GaitId } from '../engine/types'
 import { assetSpec } from '../engine/assets'
+import { hasFace } from '../../../lib/layout-face'
+import { buildFaceHead, type FaceHead } from '../../../lib/layout-face-head'
 
 export interface AnimInput {
   gait: GaitId
@@ -25,13 +27,21 @@ export interface AnimInput {
   time: number
   /**
    * Per-joint pose offsets in radians, applied AFTER the gait pose (people
-   * only). Keys: shoulderLX/RX (arm forward/up, negative raises), shoulderLZ/RZ
-   * (arm out to the side), elbowL/R (bend), hipLX/RX (leg forward/back),
-   * hipLZ/RZ (leg abduction, positive = outward), kneeL/R (bend), torsoX (lean),
-   * torsoY (twist), torsoZ (lateral lean, positive = right), headX (nod),
-   * headY (turn), headZ (tilt, positive = right).
+   * only). Magic Booklet: the signs below are what `animatePerson` draws,
+   * measured; upstream's notes had several the other way. Keys: shoulderLX/RX
+   * (positive = arm ahead and up), shoulderLZ/RZ (positive = arm across the
+   * body, negative = out to its side), elbowL/R (negative = forearm ahead),
+   * hipLX/RX (positive = leg ahead), hipLZ/RZ (positive = leg across, negative =
+   * out to its side), kneeL/R (positive = shin folds back), torsoX (lean,
+   * negative = ahead), torsoY (twist, positive = to its left), torsoZ
+   * (lateral lean, positive = right), headX (nod, negative = chin down), headY
+   * (turn, positive = to its left), headZ (tilt, positive = right). And two of
+   * the whole body: bodyPitch (about the ground, positive = onto its back) and
+   * bodyLift (metres up).
    */
   overrides?: Record<string, number>
+  /** Magic Booklet: whose body it is, for what differs from one person to the next (when they blink). */
+  who?: string
 }
 
 export interface BuiltAsset {
@@ -171,7 +181,8 @@ interface PersonJoints {
   elbowR: THREE.Group
   legLen: number
   scale: number
-  baseLean: number // constant forward lean (elderly)
+  baseLean: number // constant lean (elderly); below 0 is drawn leaning ahead
+  face?: FaceHead // a sculpted head whose face is posed (Magic Booklet)
 }
 
 function buildPerson(assetId: string, params?: Record<string, number | string>): BuiltAsset {
@@ -184,7 +195,10 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
 
   const legLen = H * 0.47
   const headR = H * 0.13 * 0.5
-  const torsoLen = H - legLen - headR * 2
+  // Magic Booklet: the neck and the pelvis's rise add 0.14 * s above the catalogue's height, which
+  // the framing rules never see. A stand-in with a face gives that up from its torso, so its crown
+  // stands at the height a close-up is aimed by.
+  const torsoLen = H - legLen - headR * 2 - (hasFace(assetId) ? 0.14 * s : 0)
   const bodyW = 0.34 * s * w
 
   const group = new THREE.Group()
@@ -205,19 +219,34 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
   // Torso pivots at pelvis, extends up.
   const torso = grp(0, 0.08 * s, 0)
   pelvis.add(torso)
-  const torsoMesh = capsule(bodyW * 0.5, torsoLen * 0.7, 0x8f8f97)
-  torsoMesh.position.y = torsoLen * 0.5
+  // Magic Booklet: upstream's torso is a capsule whose round top rises past the neck, which a ball
+  // of a head hides. Under a sculpted head it would bury the chin and an open jaw, so a stand-in
+  // with a face has a torso that ends just under the base of its neck, its foot where it was.
+  const faced = hasFace(assetId)
+  const torsoTop = torsoLen - 0.02 * s
+  const torsoFoot = 0.15 * torsoLen - bodyW * 0.5
+  const torsoMesh = capsule(bodyW * 0.5, faced ? Math.max(0.04, torsoTop - torsoFoot - bodyW) : torsoLen * 0.7, 0x8f8f97)
+  torsoMesh.position.y = faced ? (torsoTop + torsoFoot) / 2 : torsoLen * 0.5
   torso.add(torsoMesh)
 
   // Neck + head.
   const head = grp(0, torsoLen, 0)
   torso.add(head)
-  const neck = cyl(0.05 * s, 0.05 * s, 0.08 * s, 0x83838b)
-  neck.position.y = 0.04 * s
-  head.add(neck)
-  const headMesh = sphere(headR, 0x94949c)
-  headMesh.position.y = headR + 0.06 * s
-  head.add(headMesh)
+  // Magic Booklet: a stand-in with a face has a sculpted head in place of the neck and ball.
+  let face: FaceHead | undefined
+  if (hasFace(assetId)) {
+    face = buildFaceHead({ height: headR * 2, chinY: 0.06 * s, shoulderWidth: bodyW * 1.1, wire: params?.wire !== 0 })
+    head.add(face.head)
+    face.yoke.position.y = torsoLen
+    torso.add(face.yoke)
+  } else {
+    const neck = cyl(0.05 * s, 0.05 * s, 0.08 * s, 0x83838b)
+    neck.position.y = 0.04 * s
+    head.add(neck)
+    const headMesh = sphere(headR, 0x94949c)
+    headMesh.position.y = headR + 0.06 * s
+    head.add(headMesh)
+  }
 
   // Arms — shoulders at top of torso.
   const shoulderY = torsoLen * 0.92
@@ -266,7 +295,7 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
   const legL = mkLeg(-1)
   const legR3 = mkLeg(1)
 
-  const baseLean = assetId === 'person.elderly' ? 0.18 : 0
+  const baseLean = assetId === 'person.elderly' ? -0.18 : 0
 
   const j: PersonJoints = {
     root,
@@ -282,7 +311,8 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
     elbowR: armR2.elbow,
     legLen,
     scale: s,
-    baseLean
+    baseLean,
+    face
   }
 
   const setTint = makeSetTint(group)
@@ -308,6 +338,13 @@ function resetPersonPose(j: PersonJoints): void {
   j.elbowR.rotation.set(0, 0, 0)
 }
 
+/**
+ * Magic Booklet: which way a joint's rotation.x takes a body that faces -Z. An
+ * arm, a leg or a forearm above 0 goes ahead; a shin below 0 folds back; a
+ * torso or a head below 0 leans or nods ahead. Upstream bent a sitter's legs, a
+ * walker's elbows, a talker's arm and a runner's and a croucher's back the
+ * other way; those are turned round here, each by the angle it had.
+ */
 function animatePerson(j: PersonJoints, input: AnimInput): void {
   resetPersonPose(j)
   const t = input.time
@@ -322,9 +359,9 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       j.root.position.y = Math.sin(t * 1.5) * 0.005
       if (input.gait === 'gesture') {
         // One forearm raised, gently waving.
-        j.shoulderR.rotation.x = -2.3
+        j.shoulderR.rotation.x = 2.3
         j.elbowR.rotation.z = Math.sin(t * 2) * 0.3
-        j.elbowR.rotation.x = -0.4
+        j.elbowR.rotation.x = 0.4
       }
       break
     }
@@ -342,10 +379,10 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       // Lower legs bend on the back-swing.
       j.kneeL.rotation.x = -Math.max(0, -Math.sin(p * TAU)) * 0.8
       j.kneeR.rotation.x = -Math.max(0, -Math.sin(p * TAU + Math.PI)) * 0.8
-      j.elbowL.rotation.x = -0.3
-      j.elbowR.rotation.x = -0.3
+      j.elbowL.rotation.x = 0.3
+      j.elbowR.rotation.x = 0.3
       j.root.position.y = Math.abs(swing) * bobAmp
-      if (input.gait === 'run') j.torso.rotation.x = j.baseLean + 0.15
+      if (input.gait === 'run') j.torso.rotation.x = j.baseLean - 0.15
       break
     }
     case 'crouch': {
@@ -355,7 +392,7 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       j.hipR.rotation.x = 0.9
       j.kneeL.rotation.x = -1.4
       j.kneeR.rotation.x = -1.4
-      j.torso.rotation.x = j.baseLean + 0.3
+      j.torso.rotation.x = j.baseLean - 0.3
       if (input.speed > 0) {
         const legAngle = swing * 0.25
         j.hipL.rotation.x += legAngle
@@ -367,10 +404,10 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       const chairH = 0.45 * j.scale
       j.root.position.y = -(j.legLen - chairH)
       // Thighs horizontal, lower legs vertical.
-      j.hipL.rotation.x = -Math.PI / 2
-      j.hipR.rotation.x = -Math.PI / 2
-      j.kneeL.rotation.x = Math.PI / 2
-      j.kneeR.rotation.x = Math.PI / 2
+      j.hipL.rotation.x = Math.PI / 2
+      j.hipR.rotation.x = Math.PI / 2
+      j.kneeL.rotation.x = -Math.PI / 2
+      j.kneeR.rotation.x = -Math.PI / 2
       j.torso.rotation.x = j.baseLean
       break
     }
@@ -405,8 +442,8 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.elbowR.rotation.x -= ov.elbowR ?? 0
     j.hipL.rotation.x += ov.hipLX ?? 0
     j.hipR.rotation.x += ov.hipRX ?? 0
-    // Leg abduction (out to the side); mirrored on the right like the arms so
-    // positive reads as "outward" on both legs.
+    // A leg to the side; mirrored on the right like the arms, so positive takes
+    // either leg across the body and negative out to its own side.
     j.hipL.rotation.z += ov.hipLZ ?? 0
     j.hipR.rotation.z -= ov.hipRZ ?? 0
     j.kneeL.rotation.x -= ov.kneeL ?? 0
@@ -418,7 +455,15 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.head.rotation.x += ov.headX ?? 0
     j.head.rotation.y += ov.headY ?? 0
     j.head.rotation.z -= ov.headZ ?? 0
+    // Magic Booklet: the whole body, about the ground it stands on. Positive
+    // pitch tips it onto its back; lift is in metres (negative: knees bent).
+    j.root.rotation.x += ov.bodyPitch ?? 0
+    j.root.position.y += ov.bodyLift ?? 0
   }
+  // Magic Booklet: a stoop is of somebody on their feet. Lying down, an older
+  // person is as flat as anyone.
+  j.torso.rotation.x += j.baseLean * (Math.max(0, Math.cos(j.root.rotation.x)) - 1)
+  j.face?.setPose(ov, t, input.who)
 }
 
 // ---------------------------------------------------------------------------

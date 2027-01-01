@@ -9,7 +9,7 @@ import {
   statusAfterWrite,
   type AnimeStudioRunState,
 } from '@/lib/anime-studio-run-machine';
-import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
+import { GENERATION_PICTURE_UNCHECKED_MESSAGE, GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
 import { describeProviderFailure, providerRefusalKind } from '@/lib/provider-failure-messages';
 
 // The provider's own words, as Kie's task records gave them on 2026-12-21 (Phase 0).
@@ -58,6 +58,22 @@ describe('sortGenerationFailure', () => {
     expect(sortGenerationFailure('Image dimensions are too small')).toBe('final');
     expect(sortGenerationFailure(null)).toBe('final');
   });
+
+  // The characters are what the person asked for: a rewrite keeps them, so the
+  // scene would be paid for again to be refused again. It ends the run, as it
+  // did when no rule knew the words.
+  it('ends the run on a copyright refusal, raw or as stored, at the film and at the start', () => {
+    const raw = 'The input or output may be related to copyright restrictions. Please replace the material and try again.';
+    for (const words of [raw, describeProviderFailure(raw)]) {
+      expect(providerRefusalKind(words)).toBe('copyright');
+      expect(sortGenerationFailure(words)).toBe('final');
+      expect(sortStartFailure('provider_rejected', words)).toBe('final');
+    }
+  });
+
+  it('rewrites on Kling\'s other wording of the same content refusal', () => {
+    expect(sortGenerationFailure('Generation failed because the content includes sensitive information.')).toBe('content_filter');
+  });
 });
 
 describe('sortStartFailure', () => {
@@ -71,6 +87,7 @@ describe('sortStartFailure', () => {
     expect(sortStartFailure('insufficient_credits', null)).toBe('credits');
     expect(sortStartFailure('cost_changed', null)).toBe('price');
     expect(sortStartFailure('invalid_input_media', null)).toBe('final');
+    expect(sortStartFailure('invalid_input_media', GENERATION_PICTURE_UNCHECKED_MESSAGE)).toBe('unchecked');
   });
 });
 
@@ -141,6 +158,30 @@ describe('nextAnimeStudioAction', () => {
       .toEqual({ type: 'fail', reason: 'provider' });
   });
 
+  it('sends a film that was made and then refused once more as it is, and only then writes it again', () => {
+    // Of seven films refused and sent again word for word, four passed (2026-12-26).
+    const judged = { generationId: 'v', status: 'failed' as const, errorMessage: STORED_REFUSAL, tookMs: 390_000 };
+    expect(nextAnimeStudioAction(state({ video: judged }))).toEqual({ type: 'resend', step: 'video', refused: true });
+    expect(nextAnimeStudioAction(state({ video: judged, filmRefusals: 1 })))
+      .toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmJudged: true } });
+    // One written again before, for its words or its frame, was never judged as a film: it is sent again too.
+    for (const rewritesUsed of [1, 2]) expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed }))).toEqual({ type: 'resend', step: 'video', refused: true });
+    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 1, filmRefusals: 1 }))).toMatchObject({ type: 'rewrite', rewrite: { level: 2, filmJudged: true } });
+    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 2, filmRefusals: 1 }))).toEqual({ type: 'fail', reason: 'refused' });
+    // Its count is not the glitches' one.
+    expect(nextAnimeStudioAction(state({ video: judged, resendsUsed: ANIME_STUDIO_MAX_RESENDS }))).toMatchObject({ type: 'resend' });
+  });
+
+  it('never sends again what was refused unmade, looks like a real person, or began with a photo of one', () => {
+    const refusedAfter = (tookMs?: number, errorMessage = STORED_REFUSAL) => ({ generationId: 'v', status: 'failed' as const, errorMessage, ...(tookMs === undefined ? {} : { tookMs }) });
+    for (const video of [refusedAfter(24_000), refusedAfter(), refusedAfter(390_000, STORED_REAL_PERSON)]) {
+      const action = nextAnimeStudioAction(state({ video }));
+      expect(action.type).toBe('rewrite');
+      expect(action).not.toHaveProperty('rewrite.filmJudged');
+    }
+    expect(nextAnimeStudioAction(state({ video: refusedAfter(390_000), photographed: true }))).toEqual({ type: 'fail', reason: 'refused' });
+  });
+
   it('stops on a failure it does not know', () => {
     expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'failed', errorMessage: 'Unsupported input' } })))
       .toEqual({ type: 'fail', reason: 'provider' });
@@ -164,5 +205,29 @@ describe('statusAfterWrite', () => {
     const rewrite = { level: 1 as const, refusedStep: 'video' as const, refusal: 'content_filter' as const, redrawFrame: false };
     expect(statusAfterWrite({ givenFrame: false, pendingRewrite: rewrite, frame: null }, true)).toBe('filming');
     expect(statusAfterWrite({ givenFrame: false, pendingRewrite: { ...rewrite, redrawFrame: true }, frame: null }, false)).toBe('drawing');
+  });
+});
+
+describe('a run whose person turned the editing off', () => {
+  const refused = (tookMs: number) => ({ generationId: 'film-1', status: 'failed' as const, errorMessage: STORED_REFUSAL, tookMs });
+
+  it('ends at its first refusal, whatever refused it, with nothing edited and nothing sent again', () => {
+    const ended = { type: 'fail', reason: 'refused' };
+    for (const tookMs of [10_000, 600_000]) {
+      expect(nextAnimeStudioAction(state({ video: refused(tookMs) })).type).not.toBe('fail');
+      expect(nextAnimeStudioAction(state({ editIfRefused: false, video: refused(tookMs) }))).toEqual(ended);
+    }
+    expect(nextAnimeStudioAction(state({ status: 'drawing', editIfRefused: false, frame: refused(10_000) }))).toEqual(ended);
+    for (const refusal of ['prompt_gate', 'content_filter', 'real_person'] as const) {
+      expect(rewriteAfterRefusal(state({ editIfRefused: false }), 'video', refusal)).toBeNull();
+    }
+    // Words our own check refused would be told another way by the writer.
+    expect(nextAnimeStudioAction(state({ status: 'writing', editIfRefused: false, ideaRefused: true }))).toEqual(ended);
+    expect(nextAnimeStudioAction(state({ status: 'writing', editIfRefused: false, ideaRefused: false }))).toEqual({ type: 'write' });
+    expect(nextAnimeStudioAction(state({ status: 'writing', ideaRefused: true }))).toEqual({ type: 'write' });
+  });
+
+  it('is still sent again when the service only lost it, which is no refusal', () => {
+    expect(nextAnimeStudioAction(state({ editIfRefused: false, video: { generationId: 'film-1', status: 'failed', errorMessage: 'Request timed out' } }))).toEqual({ type: 'resend', step: 'video' });
   });
 });

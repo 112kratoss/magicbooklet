@@ -4,11 +4,12 @@
  * what it did; nothing here reads the database, calls a model or spends a credit, so every row of
  * the plan's failure table is a unit test (docs/plans/anime-studio-plan-2026-12-21.md).
  *
- * A run walks writing → drawing (only when it draws its own frame) → filming → succeeded. A try
- * the provider refuses sends it back to writing with a rewrite, at most twice for the whole run.
+ * A run walks writing → drawing (only when it draws its own frame) → filming → succeeded. The first
+ * film the provider refuses is sent once more as it is; any other refused try sends the run back to
+ * writing with a rewrite, at most twice for the whole run.
  */
 
-import { GENERATION_PROMPT_BLOCKED_MESSAGE, type GenerationStartFailureCode } from '@/lib/generation-public-failure';
+import { GENERATION_PICTURE_UNCHECKED_MESSAGE, GENERATION_PROMPT_BLOCKED_MESSAGE, type GenerationStartFailureCode } from '@/lib/generation-public-failure';
 import { providerRefusalKind } from '@/lib/provider-failure-messages';
 import {
   ANIME_STUDIO_MAX_REWRITES,
@@ -19,12 +20,22 @@ import {
 /** Sends of the same request after a provider glitch, for the whole run. */
 export const ANIME_STUDIO_MAX_RESENDS = 2;
 
+/**
+ * A film refused after this long was made first and then judged; one refused sooner was turned down
+ * for its words or its pictures. Of 50 refusals of Kling 4.5 until 2026-12-26, 47 took over two
+ * minutes and the other three under half a minute. What is judged is that one take: of seven films
+ * refused and sent again word for word, four passed.
+ */
+export const FILM_JUDGED_AFTER_MS = 60_000;
+
 export type AnimeStudioStep = 'frame' | 'video';
 
 export type AnimeStudioTry = Readonly<{
   generationId: string | null;
   status: 'processing' | 'succeeded' | 'failed';
   errorMessage: string | null;
+  /** How long the try took to settle, where that is known. */
+  tookMs?: number;
 }>;
 
 export type AnimeStudioRunState = Readonly<{
@@ -37,8 +48,14 @@ export type AnimeStudioRunState = Readonly<{
   video: AnimeStudioTry | null;
   rewritesUsed: number;
   resendsUsed: number;
+  /** Films of this run refused before the one it now holds. */
+  filmRefusals?: number;
   /** Set when a rewrite is due: the next write is a rewrite at this level, not a first write. */
   pendingRewrite: AnimeStudioRewrite | null;
+  /** False when the person took the tick box off: the first refusal ends the run, with nothing changed. */
+  editIfRefused?: boolean;
+  /** Our own prompt check refused the words as they were typed. */
+  ideaRefused?: boolean;
   /** The template's own choice (`StudioRecipe.filmsWithoutRefusedFrame`). */
   filmsWithoutRefusedFrame?: boolean;
   /** The frame or the film is made from a photo of a real person (`AnimeStudioScene.photographed`). */
@@ -61,6 +78,8 @@ export type AnimeStudioRewrite = Readonly<{
    * without a refused frame, also a frame the image model turned down twice.
    */
   filmWithoutFrame?: boolean;
+  /** The film was finished and then refused, so it is what is seen in it, and not its words, that was turned down. */
+  filmJudged?: true;
 }>;
 
 export type AnimeStudioAction =
@@ -68,7 +87,8 @@ export type AnimeStudioAction =
   | { type: 'write' }
   | { type: 'start'; step: AnimeStudioStep }
   | { type: 'wait'; step: AnimeStudioStep }
-  | { type: 'resend'; step: AnimeStudioStep }
+  /** `refused`: a film sent again after a refusal, not after a glitch, which has a count of its own. */
+  | { type: 'resend'; step: AnimeStudioStep; refused?: true }
   | { type: 'rewrite'; rewrite: AnimeStudioRewrite }
   | { type: 'advance'; to: 'filming' }
   | { type: 'succeed'; generationId: string }
@@ -92,10 +112,19 @@ const GLITCH_PATTERNS: readonly RegExp[] = [
   /rate limit/i,
 ];
 
+/**
+ * The refusals a rewritten scene can answer. A copyright refusal is not one: the characters are
+ * what the person asked for, so the scene would be filmed, and paid for, to be refused again.
+ */
+function rewritableRefusal(message: string | null | undefined): 'real_person' | 'content_filter' | null {
+  const kind = providerRefusalKind(message);
+  return kind === 'copyright' ? null : kind;
+}
+
 export function sortGenerationFailure(errorMessage: string | null | undefined): AnimeStudioFailureSort {
   const message = typeof errorMessage === 'string' ? errorMessage.trim() : '';
   if (message === GENERATION_PROMPT_BLOCKED_MESSAGE) return 'prompt_gate';
-  const kind = providerRefusalKind(message);
+  const kind = rewritableRefusal(message);
   if (kind) return kind;
   if (GLITCH_PATTERNS.some((pattern) => pattern.test(message))) return 'glitch';
   return 'final';
@@ -108,6 +137,8 @@ export type AnimeStudioStartFailureSort =
   | 'busy'
   /** Credits are held for a submission whose outcome is not known yet: the same start, sent again, replays it. */
   | 'pending'
+  /** Our safety check could not read a picture just then, which says nothing of the picture: it is asked again. */
+  | 'unchecked'
   | 'credits'
   | 'price';
 
@@ -119,7 +150,7 @@ export function sortStartFailure(
     case 'prompt_blocked':
       return 'prompt_gate';
     case 'provider_rejected':
-      return providerRefusalKind(message) ?? 'final';
+      return rewritableRefusal(message) ?? 'final';
     case 'provider_busy':
     case 'provider_unavailable':
       return 'busy';
@@ -130,6 +161,7 @@ export function sortStartFailure(
     case 'cost_changed':
       return 'price';
     case 'invalid_input_media':
+      return message === GENERATION_PICTURE_UNCHECKED_MESSAGE ? 'unchecked' : 'final';
     case 'service_misconfigured':
     default:
       return 'final';
@@ -148,13 +180,15 @@ export function sortStartFailure(
  * the image model nor the film model says when it is the person it refuses, only that something was
  * flagged, so any refusal ends the run. Our own check, which reads the words and the pictures, sent
  * nothing: the scene is written again once, and never as far as a film made without the person.
+ *
+ * A person who took the tick box off has nothing edited, so their run ends at the first refusal.
  */
 export function rewriteAfterRefusal(
-  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'filmsWithoutRefusedFrame' | 'photographed'>,
+  state: Pick<AnimeStudioRunState, 'rewritesUsed' | 'givenFrame' | 'drawsFrame' | 'editIfRefused' | 'filmsWithoutRefusedFrame' | 'photographed'>,
   refusedStep: AnimeStudioStep,
   refusal: AnimeStudioRewrite['refusal'],
 ): AnimeStudioRewrite | null {
-  if (state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
+  if (state.editIfRefused === false || state.rewritesUsed >= ANIME_STUDIO_MAX_REWRITES) return null;
   if (state.photographed && (refusal !== 'prompt_gate' || state.rewritesUsed > 0)) return null;
   const level = (state.rewritesUsed + 1) as 1 | 2;
   const ownFrame = !state.givenFrame && state.drawsFrame === true;
@@ -176,15 +210,19 @@ function afterFailedTry(
       : { type: 'fail', reason: 'provider' };
   }
   if (sort === 'final') return { type: 'fail', reason: 'provider' };
+  // What a person's photo began is sent to a model once (`rewriteAfterRefusal`).
+  const filmJudged = step === 'video' && sort === 'content_filter' && (state.video?.tookMs ?? 0) >= FILM_JUDGED_AFTER_MS;
+  if (filmJudged && state.editIfRefused !== false && !state.photographed && !state.filmRefusals) return { type: 'resend', step, refused: true };
   const rewrite = rewriteAfterRefusal(state, step, sort);
-  return rewrite ? { type: 'rewrite', rewrite } : { type: 'fail', reason: 'refused' };
+  return rewrite ? { type: 'rewrite', rewrite: { ...rewrite, ...(filmJudged ? { filmJudged } : {}) } } : { type: 'fail', reason: 'refused' };
 }
 
 /** The next thing to do for a run, from what it holds now. */
 export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAction {
   switch (state.status) {
     case 'writing':
-      return { type: 'write' };
+      // The writer would tell refused words another way, which is the edit this person turned off.
+      return state.ideaRefused && state.editIfRefused === false ? { type: 'fail', reason: 'refused' } : { type: 'write' };
     case 'drawing': {
       const frame = state.frame;
       if (!frame) return { type: 'start', step: 'frame' };

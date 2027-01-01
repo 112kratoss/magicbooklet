@@ -43,8 +43,12 @@ export interface LayoutStudioTestHandle {
   ): number;
   /** Runs the view's drop-to-the-ground ray under the selection: upstream issue 8 threw here. */
   snapSelectionToGround(): void;
-  /** Where the view has a subject now, on the ground and on the page, and whether the gizmo is on it. */
-  subject(id: string): { x: number; z: number; page: { x: number; y: number }; gizmo: boolean } | null;
+  /**
+   * Where the view has a subject now, on the ground and on the page, and whether the gizmo is on
+   * it. `page` is where its feet are drawn and `body` a metre above them, in the view that is up:
+   * the free view, or the shot's own picture (letterboxed) when the studio looks through it.
+   */
+  subject(id: string): { x: number; z: number; page: { x: number; y: number }; body: { x: number; y: number }; gizmo: boolean } | null;
   /** The gestures the view has reported that would change the document. */
   gestures(): ViewportGesture[];
   /** Hands the controller a gesture as the view would after a drag or a press the spec cannot aim. */
@@ -121,12 +125,30 @@ export function createLayoutStudioTestHandle(
       // Private to the view: read here alone, so the vendored class need not open them.
       const root = view['visuals'].get(id)?.root;
       if (!root) return null;
-      const seen = root.position.clone().project(view['freeCam']);
-      const box = view.renderer.domElement.getBoundingClientRect();
+      const canvas = view.renderer.domElement.getBoundingClientRect();
+      const through = store.getState().lookThrough;
+      const camera = through ? view['shotCam'] : view['freeCam'];
+      // The shot's picture is drawn letterboxed in the middle of the canvas.
+      let box = { left: canvas.left, top: canvas.top, width: canvas.width, height: canvas.height };
+      if (through) {
+        const aspect = camera.aspect;
+        let width = canvas.width;
+        let height = canvas.width / aspect;
+        if (height > canvas.height) {
+          height = canvas.height;
+          width = canvas.height * aspect;
+        }
+        box = { left: canvas.left + (canvas.width - width) / 2, top: canvas.top + (canvas.height - height) / 2, width, height };
+      }
+      const drawn = (lift: number) => {
+        const seen = root.position.clone().setY(root.position.y + lift).project(camera);
+        return { x: box.left + ((seen.x + 1) / 2) * box.width, y: box.top + ((1 - seen.y) / 2) * box.height };
+      };
       return {
         x: root.position.x,
         z: root.position.z,
-        page: { x: box.left + ((seen.x + 1) / 2) * box.width, y: box.top + ((1 - seen.y) / 2) * box.height },
+        page: drawn(0),
+        body: drawn(1),
         gizmo: view['transform'].object === root,
       };
     },

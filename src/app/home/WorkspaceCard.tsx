@@ -211,7 +211,7 @@ export default function WorkspaceCard({
               <li key={view.id} className="rounded-2xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-2)] p-3">
                 <div className="mb-2 flex items-center gap-2 text-xs font-bold text-[var(--ui-text-muted)]">
                   <KindGlyph kind={kind} className="h-3.5 w-3.5" />
-                  <span className="truncate">{view.title ?? `${KIND_LABELS[kind]} · ${view.model}`}</span>
+                  <span className="truncate">{view.title ?? [KIND_LABELS[kind], view.modelName].filter(Boolean).join(' · ')}</span>
                 </div>
                 {timing && nowMs !== null ? <StudioGenerationStatus accent={KIND_ACCENTS[kind]} timing={timing} nowMs={nowMs} /> : null}
               </li>

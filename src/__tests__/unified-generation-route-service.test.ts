@@ -474,7 +474,7 @@ describe('unified generation route service', () => {
     });
 
     it('answers a provider rejection at task creation as provider_rejected, and keeps its words in the log', async () => {
-      // `createKieTask` throws a plain Error with the provider's text for a
+      // `postKieTask` throws a plain Error with the provider's text for a
       // body-level rejection; the start then fails the row and returns the hold.
       const providerText = 'Your prompt was flagged by the safety filter (request 4f1c-kling).';
       const result = await postRefusedStart(refundedProviderRejection(providerText));

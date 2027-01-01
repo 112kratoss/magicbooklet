@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
+import { createLayoutDoc } from '@/lib/layout-doc';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 
 // What the studio opens on: a stored layout, the sample, or a blank layout, as the page's entry
@@ -77,6 +78,18 @@ describe('what the studio opens on', () => {
     await waitFor(() => expect(title()).toBe('Rooftop chase'));
     expect(fetched).toHaveBeenCalledWith('/api/layouts/layout-7', expect.objectContaining({ method: 'GET' }));
     expect(saveWord()).toBe('Saved');
+  });
+
+  it('asks for a reload in place of a layout that uses something newer than the page, and draws nothing of it', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(200, { layout: { id: 'layout-7', title: 'Rooftop chase', docVersion: 4, doc: createLayoutDoc(), features: ['fight', 'from-tomorrow'] } }));
+    render(<LayoutStudioClient open={{ kind: 'layout', id: 'layout-7' }} />);
+    expect(await screen.findByRole('heading', { name: 'Reload to open this layout' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reload the page' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Your layouts' }).getAttribute('href')).toBe('/create-layout');
+    expect(document.querySelector('[data-layout-studio="outdated"]')).toBeTruthy();
+    expect(document.querySelector('[data-layout-studio-title]')).toBeNull();
+    // Nothing asks before the page goes.
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
   });
 
   it('leads back to the list from a layout that is not there', async () => {

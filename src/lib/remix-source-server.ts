@@ -25,6 +25,8 @@ import { isAudioModel, isImageModel, isMotionModel } from '@/lib/models';
 import {
   REMIX_UNLOCK_REQUIRED_CODE,
   REMIX_UNLOCK_REQUIRED_MESSAGE,
+  EDITED_FILM_REMIX_CODE,
+  EDITED_FILM_REMIX_MESSAGE,
   TEMPLATE_RESULT_REMIX_CODE,
   TEMPLATE_RESULT_REMIX_MESSAGE,
   resolveRemixAccess,
@@ -54,6 +56,7 @@ import {
 } from '@/lib/storage-ownership';
 import type { ShowcaseItemCategory } from '@/lib/showcase';
 import { loadProfileHandle } from '@/lib/profile-server';
+import { wholeSavedPrompt } from '@/lib/whole-saved-prompt';
 import type { PresetRunLink } from '@/lib/preset-result';
 import type { TemplateRunLink } from '@/lib/template-result';
 
@@ -369,6 +372,7 @@ export async function loadRemixSourceBundle(
       template_run_id: typedGeneration.template_run_id ?? null,
       template_run_step_id: typedGeneration.template_run_step_id ?? null,
       preset_version_id: typedGeneration.preset_version_id ?? null,
+      model: typedGeneration.model,
       remix_recipe_mode: typedGeneration.remix_recipe_mode ?? null,
     },
     requestedPostId: options?.postId ?? null,
@@ -379,6 +383,9 @@ export async function loadRemixSourceBundle(
     }
     if (access.reason === 'template_result') {
       throw new RemixSourceError(TEMPLATE_RESULT_REMIX_MESSAGE, 400, TEMPLATE_RESULT_REMIX_CODE);
+    }
+    if (access.reason === 'edited_film') {
+      throw new RemixSourceError(EDITED_FILM_REMIX_MESSAGE, 400, EDITED_FILM_REMIX_CODE);
     }
     throw new RemixSourceError('Remix source not found', 404);
   }
@@ -406,6 +413,11 @@ export async function loadRemixSourceBundle(
     typedGeneration.workflow_settings && typeof typedGeneration.workflow_settings === 'object'
       ? typedGeneration.workflow_settings
       : {};
+  // The creator's own reuse of a creation whose prompt was saved cut gets the rest back where the run
+  // kept it. Anyone else is given the saved prompt, as ever.
+  const prompt = isOwner
+    ? wholeSavedPrompt({ prompt: typedGeneration.prompt, model: typedGeneration.model, workflowSettings })
+    : typedGeneration.prompt;
   const isMotionWorkflow = isMotionGeneration({
     category: typedGeneration.category,
     creationMode: typedGeneration.creation_mode,
@@ -415,7 +427,7 @@ export async function loadRemixSourceBundle(
   // creator shared them with. A bought recipe's come from its post, below.
   const readsRunInputs = isOwner || access.includeSharedInputMedia;
   const slotTool = isMotionWorkflow ? 'motion' : category === 'image' ? 'image' : 'video';
-  const slotWords = remixSlotWords(typedGeneration.prompt, workflowSettings);
+  const slotWords = remixSlotWords(prompt, workflowSettings);
   let effectiveWorkflowSettings = sanitizeWorkflowSettingsForRemix(workflowSettings, isOwner ? 'owner' : 'without-inputs');
   const durableInputMediaMap = readsRunInputs
     ? await loadGenerationInputMediaMap({
@@ -678,7 +690,7 @@ export async function loadRemixSourceBundle(
     generation: {
       id: typedGeneration.id,
       title: typedGeneration.title?.trim() || 'Untitled Creation',
-      prompt: typedGeneration.prompt?.trim() || '',
+      prompt: prompt?.trim() || '',
       category,
       model: typedGeneration.model || '',
     },

@@ -20,6 +20,7 @@ import {
   type GenerationModelValidationRuleType,
 } from '@/lib/generation-model-runtime';
 import { referenceMediaSlotMinSeconds } from '@/lib/provider-input-limits';
+import { referenceMediaName } from '@/lib/reference-media-names';
 import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export const GENERATION_MODEL_CATALOG_SCHEMA_VERSION = 3;
@@ -233,11 +234,13 @@ export function isRetiredGenerationModel(modelId: string): boolean {
   return MODEL_STATUS[modelId] === 'retired';
 }
 
-// Video opens on Seedance 2 Mini at 480p for 5 s without sound, 19 credits, so a new
-// account's 25 welcome credits cover one run (owner, 2026-10-28; Kling 3.0's 5 s was 70).
+// Video opens on Gemini Omni 1.2 Flash at 360p for 5 s with sound, 20 credits, so a new account's
+// 25 welcome credits cover one run and an Enhance or two before it. It took the place of Seedance 2 Mini, the default
+// from 2026-10-28, on 2026-12-30: the owner asked for a model with fewer restrictions under 25
+// credits (2026-12-25).
 const DEFAULT_MODEL_IDS: Record<GenerationModelKind, string> = {
   image: 'nano-banana-2',
-  video: 'seedance-2-mini',
+  video: 'gemini-omni-1.2-flash',
   motion: 'kling-2.6',
 };
 
@@ -253,8 +256,8 @@ export class CatalogError extends Error {
   }
 }
 
-// A choice whose value is not its own best name. Seedance 2.5's 'preview' resolution is Kie's
-// 480p draft, which both creators call Preview (ugc-mobile/lib/seedance-preview).
+// A choice whose value is not its own best name. The 'preview' resolution of Seedance 2.5 and
+// Kling 4.5 is Kie's 480p draft, which both creators call Preview (ugc-mobile/lib/seedance-preview).
 const CHOICE_OPTION_LABELS: Readonly<Record<string, string>> = {
   [SEEDANCE_PREVIEW_RESOLUTION]: SEEDANCE_PREVIEW_WORDS.optionLabel,
 };
@@ -398,6 +401,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // checks or scales them (docs/model-api-references/seedance-2-6.md).
   'seedance-2-6': { images: 30, videos: 10, audios: 10, startFrame: true, endFrame: true },
   'seedance-2-5-flash': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // seedance-2-6-flash (2026-12-24): 2.6's fields with 10 images, 5 clips and 5 tracks. Its clips
+  // have no resolution or pixel rule, unlike 2.5 Flash's (docs/model-api-references/seedance-2-6-flash.md).
+  'seedance-2-6-flash': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
   // Kling O3 has no discrete frame slots — image-to-video and reference-to-video both
   // take `image_urls`, so the start frame stands in for the single-image variant.
   'kling-o3': { images: 7, videos: 0, audios: 0, startFrame: true, endFrame: false },
@@ -451,18 +457,19 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // last_frame_url needs the first. Its video edit is not offered.
   'gemini-omni-1.2-flash': { images: 6, videos: 0, audios: 0, startFrame: true, endFrame: true },
   // happywan/video (2026-12-12): Wan 3.0's fields with 50 reference_image_urls, 10 clips and 10
-  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. Wan 3.0's 10 /
-  // 5 / 5 are offered. Prime takes no clip: its clip seconds bill at a rate the catalog cannot
-  // express (docs/model-api-references/happywan.md).
-  'happywan': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
-  'happywan-prime': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. All of them are
+  // offered since 2026-12-28 (Wan 3.0's 10 / 5 / 5 until then). Prime takes no clip: its clip
+  // seconds bill at a rate the catalog cannot express (docs/model-api-references/happywan.md).
+  'happywan': { images: 50, videos: 10, audios: 10, startFrame: true, endFrame: true },
+  'happywan-prime': { images: 50, videos: 0, audios: 10, startFrame: true, endFrame: true },
   // ltx/2-5-{fast,pro}-{text,image}-to-video (2026-12-12): text, or image-to-video's one
   // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   'ltx-2.5-pro': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   // kling-4.5-preview/image-to-video (2026-12-16): `first_frame_url`, and `last_frame_url` only
-  // with it; no reference pictures, clips or tracks (docs/model-api-references/kling-4-5-preview.md).
-  'kling-4.5-preview': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: true },
+  // with it. reference-to-video (2026-12-26): 1 to 9 `image_urls`, an endpoint of its own with no
+  // frame field. No clips or tracks (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview': { images: 9, videos: 0, audios: 0, startFrame: true, endFrame: true },
   // pixverse-v7 (2026-12-19): image-to-video takes one start frame, reference-to-video up to 30
   // named pictures (the app offers ten); no transition endpoint, so no end frame. Its clips and
   // tracks are not sent yet (docs/model-api-references/pixverse-v7.md).
@@ -471,6 +478,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // ten), and no frame fields: a picture opens the clip only when the prompt says so. Clips,
   // tracks and `previous_video` are not sent yet (docs/model-api-references/muse-video-2-0.md).
   'muse-video-2.0': { images: 10, videos: 0, audios: 0, startFrame: false, endFrame: false },
+  // magi-2 (2026-12-24): image-to-video's first and last frame, or reference-to-video's 10
+  // pictures, 5 clips and 5 tracks, on endpoints of their own (docs/model-api-references/magi-2.md).
+  'magi-2': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
 };
 
 /**
@@ -487,9 +497,11 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 (ShengShu) and LTX 2.5
  * (Lightricks) were kept here from 2026-11-05 and 2026-12-12 until the apps named both makers
  * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turned mobile on for them.
- * Muse Video 2.0 is Meta's (2026-12-19), a maker the apps do not name yet.
+ * Muse Video 2.0 (Meta, 2026-12-19) and MAGI-2 (Sand AI, 2026-12-24) went the same way: the apps
+ * name both from consent version 5 (2026-12-25), and release muse-magi-mobile-20261225 turns
+ * mobile on for them. None is kept here today.
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>(['muse-video-2.0']);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>([]);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor
@@ -511,9 +523,9 @@ export function getVideoInputLimits(modelId: VideoModelId): VideoInputLimits {
  * is the weighted slot count, which `videoInputConstraints` returns first.
  */
 function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
-  // seedance-2-6: each clip and track 2–30 s, 30 s of each kind in total. seedance-2-5-flash
-  // takes tracks only (referenceAudioCapSeconds).
-  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return 30;
+  // seedance-2-6 and -2-6-flash: each clip and track 2–30 s, 30 s of each kind in total.
+  // seedance-2-5-flash takes tracks only (referenceAudioCapSeconds).
+  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'seedance-2-6-flash') return 30;
   if (modelId === 'seedance-2-5-flash') return undefined;
   if (modelId.startsWith('seedance-2')) return 15;
   if (modelId === 'minimax-h3') return 15;
@@ -523,6 +535,8 @@ function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
   // tracks only (referenceAudioCapSeconds).
   if (modelId === 'happywan') return 45;
   if (modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash') return 30;
+  // magi-2/reference-to-video: each clip and track 2–30 s, each kind 30 s in total.
+  if (modelId === 'magi-2') return 30;
   return undefined;
 }
 
@@ -623,7 +637,9 @@ function videoInputModes(
       label: isNamedVideoElementSlot ? 'Video elements' : 'Reference videos',
       min: 0,
       max: limits.videos,
-      ...(isNamedVideoElementSlot ? { supportsNaming: true } : {}),
+      // A named element is read by its own @name; any other clip by the model's word for it, which
+      // the start writes in the handle's place (reference-media-names.ts).
+      ...(isNamedVideoElementSlot || referenceMediaName(modelId, 'video', 1) ? { supportsNaming: true } : {}),
       // A combined-duration ceiling is only enforceable when every asset reports its
       // length — a client that stays silent would otherwise sum to zero and sail past
       // it. So the models that carry one demand the metadata, and the manifest
@@ -647,6 +663,7 @@ function videoInputModes(
       label: 'Reference audio',
       min: 0,
       max: limits.audios,
+      ...(referenceMediaName(modelId, 'audio', 1) ? { supportsNaming: true } : {}),
       durationMetadata: 'optional',
       ...(audioCapSeconds !== undefined ? { maxDurationSeconds: audioCapSeconds } : {}),
       ...slotMinDurationSeconds(modelId, 'video', 'audioReferences', 'audio'),
@@ -874,12 +891,14 @@ function videoDescriptors(): GenerationModelDescriptor[] {
       kind: 'video',
       displayName: model.displayName,
       description: model.description,
+      // What the older releases published, kept because their tests hold this build to them. The
+      // word and line people see, and a new model's, are in src/lib/model-list-order.ts.
       badge: [
         'grok-imagine-video', 'kling-3.0-turbo', 'seedance-2-mini', 'wan-2.7', 'hailuo-2.3',
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
         'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
-        'pixverse-v7', 'muse-video-2.0', 'seedance-2-6', 'seedance-2-5-flash',
+        'pixverse-v7', 'muse-video-2.0', 'seedance-2-6', 'seedance-2-5-flash', 'seedance-2-6-flash', 'magi-2',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,
@@ -905,7 +924,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
       // A model whose maker the installed apps do not yet name in the AI-data question
       // (ugc-mobile/lib/ai-data-consent.ts) stays off mobile in the published release until
       // an app update that names it is in users' hands on both platforms
-      // (WEB_ONLY_VIDEO_MODEL_IDS). PixVerse V6 went that way in October 2026.
+      // (WEB_ONLY_VIDEO_MODEL_IDS, empty today). PixVerse V6 went that way in October 2026.
       availability: { web: true, mobile: !WEB_ONLY_VIDEO_MODEL_IDS.has(model.id) },
       inputModes: videoInputModes(model.id, limits),
       inputConstraints: videoInputConstraints(model.id),
@@ -1170,6 +1189,23 @@ function normalizeControlCandidate(
     : stringValue;
 }
 
+/**
+ * A video model with reference slots and no frame slot. Its references mode is gated on no
+ * setting and it publishes no `referenceMode` control, there being one way it takes a
+ * picture, so a run that follows its description states no mode. Its inputs are references
+ * all the same (`getVideoInputAffordances` answers both creators so): left at the default,
+ * "frames", such a run was held to the two pictures a start and an end frame make, and
+ * Muse Video 2.0 could not be priced or started with a third (2026-12-24).
+ */
+function takesReferencesAndNoFrame(descriptor: GenerationModelDescriptor): boolean {
+  if (descriptor.kind !== 'video') return false;
+  const slots = (descriptor.inputModes ?? []).flatMap((mode) => mode.slots);
+  return !slots.some((slot) => slot.role === 'startFrame' || slot.role === 'endFrame')
+    && slots.some((slot) => (
+      slot.key === 'imageReferences' || slot.key === 'videoReferences' || slot.key === 'audioReferences'
+    ));
+}
+
 function normalizeDescriptorSettings(
   descriptor: GenerationModelDescriptor,
   rawSettings: Record<string, unknown>,
@@ -1241,14 +1277,17 @@ function normalizeDescriptorSettings(
   if (
     rawSettings.referenceMode === undefined
     && hasReusableReferenceInputs
-    && (descriptor.inputModes ?? []).some((mode) => (
-      mode.conditions?.some((condition) => (
-        condition.source === 'setting'
-        && condition.key === 'referenceMode'
-        && condition.operator === 'equals'
-        && condition.value === 'elements'
+    && (
+      (descriptor.inputModes ?? []).some((mode) => (
+        mode.conditions?.some((condition) => (
+          condition.source === 'setting'
+          && condition.key === 'referenceMode'
+          && condition.operator === 'equals'
+          && condition.value === 'elements'
+        ))
       ))
-    ))
+      || takesReferencesAndNoFrame(descriptor)
+    )
   ) {
     // V1 clients predate the generic input-mode control. Preserve their
     // reference uploads by selecting the reusable-reference mode from the

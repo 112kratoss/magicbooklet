@@ -16,6 +16,7 @@ export const reelIconAssets: Record<string, number> = {
   "Repeat2|26|#050505|none|2.2|false": require('../assets/reel-icons/repeat-2-050505-plain.png'),
   "Globe|26|#050505|none|2.2|false": require('../assets/reel-icons/globe-050505-plain.png'),
   "Lock|26|#050505|none|2.2|false": require('../assets/reel-icons/lock-050505-plain.png'),
+  "Layers|26|#050505|none|2.2|false": require('../assets/reel-icons/layers-050505-plain.png'),
   "ChevronLeft|24|#ffffff|none|2.2|true": require('../assets/reel-icons/chevron-left-ffffff-shadow.png'),
   "ArrowLeft|24|#ffffff|none|2.2|true": require('../assets/reel-icons/arrow-left-ffffff-shadow.png'),
   "Volume2|24|#ffffff|none|2.2|true": require('../assets/reel-icons/volume-2-ffffff-shadow.png'),

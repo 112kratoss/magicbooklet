@@ -13,7 +13,7 @@ import { isCreationLibraryMember } from '../lib/creation-library';
 import type { ShowcaseMediaItem } from '../lib/types';
 import { creationItemLabel } from '../lib/multi-creation-post-policy/multi-creation-post-policy';
 import { creationInView, holdsCreations } from '../lib/post-creations';
-import { projectOfMedia } from '../lib/post-project-policy/post-project-policy';
+import { projectOfMedia, type ProjectEditBody } from '../lib/post-project-policy/post-project-policy';
 import { buildPostTogetherFormData } from '../lib/post-together-composer';
 import { shareCreationByLink } from '../lib/creation-share-link';
 import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
@@ -465,10 +465,10 @@ it("names no model and offers no Remix for a template result's post, on its card
   expect(buildPostDetailsMeta(reelItem).metaParts.join(' · ')).not.toMatch(/Made with|template-workflow/i);
 });
 
-it("hands on the server's words when it refuses to remix a template result, from either remix route", async () => {
+it.each(['templateResult', 'editedFilm'] as const)("hands on the server's words when it refuses to remix what has no recipe (%s), from either remix route", async (kind) => {
   // The owner's own Recreate still reaches these routes; the creator shows the
   // refusal's message, and the code says it is final.
-  const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.templateResult;
+  const refusal = mobileApiContract.endpoints.remixShowcasePost.errors[kind];
   const api = createApiClient({
     baseUrl: 'https://example.test',
     getAccessToken: async () => 'test-token',
@@ -591,6 +591,12 @@ const successCases: Array<{
     }),
   },
   {
+    key: 'quoteGenerationModels',
+    call: (api) => api.quoteGenerationModels(
+      mobileApiContract.endpoints.quoteGenerationModels.request.quotes as Parameters<MagicbookletApiClient['quoteGenerationModels']>[0],
+    ),
+  },
+  {
     key: 'signPostResourceFileUpload',
     call: (api) => api.signPostResourceFileUpload({
       fileName: 'prompt.txt',
@@ -689,6 +695,7 @@ const successCases: Array<{
         idempotencyKey: '11111111-1111-4111-8111-111111111111',
         idea: 'one punch man vs luffy, rooftop at sunset',
         settings: { durationSeconds: 10, quality: '480p' },
+        editIfRefused: true,
         startFrame: { url: 'https://project.supabase.co/storage/v1/object/sign/uploads/user-1/frame.jpg?token=signed', storagePath: 'user-1/frame.jpg' },
         endFrame: { url: 'https://project.supabase.co/storage/v1/object/sign/uploads/user-1/end.jpg?token=signed', storagePath: 'user-1/end.jpg' },
         expectedCostCredits: 100,
@@ -728,6 +735,7 @@ const extendedOperationCases: Array<{
   { key: 'getSupportRoadmap', call: (api) => api.getSupportRoadmap() },
   { key: 'reactToSupportRoadmapItem', call: (api) => api.reactToSupportRoadmapItem('item-1', '🙏') },
   { key: 'revealNsfwPost', call: (api) => api.revealNsfwPost('post-1') },
+  { key: 'saveProject', call: (api) => api.saveProject('post-1', mobileApiContract.endpoints.createPost.project.edit.request as ProjectEditBody) },
   { key: 'getGenerationDetails', call: (api) => api.getGenerationDetails('generation-1') },
   { key: 'deleteGeneration', call: (api) => api.deleteGeneration('generation-1') },
   { key: 'getSeedancePreviewFinish', call: (api) => api.getSeedancePreviewFinish('generation-1') },
@@ -773,6 +781,7 @@ const extendedOperationCases: Array<{
   { key: 'getOnboardingState', call: (api) => api.getOnboardingState() },
   { key: 'updateOnboardingState', call: (api) => api.updateOnboardingState({ status: 'in_progress' }) },
   { key: 'getWelcomeCredits', call: (api) => api.getWelcomeCredits() },
+  { key: 'getWelcomeOffer', call: (api) => api.getWelcomeOffer() },
   { key: 'claimWelcomeCredits', call: (api) => api.claimWelcomeCredits() },
   {
     key: 'recordOnboardingEvent',

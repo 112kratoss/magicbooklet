@@ -18,7 +18,7 @@ import {
 } from '@/lib/unified-generation-route-service';
 
 /**
- * `/api/generations/[id]/finish`: a Seedance 2.5 preview's finish offer (GET) and start (POST),
+ * `/api/generations/[id]/finish`: a preview's finish offer (GET) and start (POST),
  * answered as the creators' own starts are: the same sign-in, the same refusals, the same
  * queue (seedance-preview-finish-service.ts).
  */

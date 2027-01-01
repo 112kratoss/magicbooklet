@@ -2,11 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AGENT_LAYOUT_EXPORT_RECORD_CODES,
   AGENT_PUBLISH_RECORD_CODES,
   AGENT_SPEND_SUM_MAX_PAGES,
   AGENT_SPEND_SUM_PAGE_SIZE,
   AGENT_TOOL_CALLS_TABLE,
   buildAgentToolCallRow,
+  countAgentLayoutExportRequestsSince,
   countAgentPublicPublishesSince,
   listAgentPublishedPosts,
   nextUtcMidnight,
@@ -94,6 +96,28 @@ describe('the daily cap\'s count', () => {
     expect(await countAgentPublicPublishesSince({ from: () => empty } as unknown as SupabaseClient, { userId: USER_ID, since })).toBe(0);
     const broken = { select: () => broken, eq: () => broken, gte: async () => ({ count: null, error: { message: 'down' } }) };
     await expect(countAgentPublicPublishesSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
+  });
+
+  it('counts the UTC day\'s layout clips agents asked for, and not the repeats of one', async () => {
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      gte: vi.fn(async () => ({ count: 20, error: null })),
+    };
+    const admin = { from: vi.fn(() => query) } as unknown as SupabaseClient;
+    const since = new Date('2026-12-24T00:00:00.000Z');
+    expect(await countAgentLayoutExportRequestsSince(admin, { userId: USER_ID, since })).toBe(20);
+    expect(vi.mocked(admin.from)).toHaveBeenCalledWith(AGENT_TOOL_CALLS_TABLE);
+    expect(query.select).toHaveBeenCalledWith('id', { count: 'exact', head: true });
+    expect(query.eq.mock.calls).toEqual([
+      ['user_id', USER_ID],
+      ['tool', 'request_layout_export'],
+      ['ok', true],
+      ['code', AGENT_LAYOUT_EXPORT_RECORD_CODES.REQUESTED],
+    ]);
+    expect(query.gte).toHaveBeenCalledWith('created_at', '2026-12-24T00:00:00.000Z');
+    const broken = { select: () => broken, eq: () => broken, gte: async () => ({ count: null, error: { message: 'down' } }) };
+    await expect(countAgentLayoutExportRequestsSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
   });
 
   /**

@@ -204,17 +204,18 @@ describe('MiniMax H3 takes the five reference images Kie includes', () => {
   });
 });
 
-describe('Nano Banana 2 takes ten references and no Google Search', () => {
-  // docs.kie.ai/market/google/nanobanana2.md, 2026-10-20: image_input maxItems 10; the input
+describe('Nano Banana 2 takes fourteen references and no Google Search', () => {
+  // docs.kie.ai/market/google/nanobanana2.md, 2026-12-26: image_input maxItems 14 again, where the
+  // 2026-10-20 re-check read 10; the input
   // schema lists prompt, image_input, aspect_ratio, resolution and output_format only.
-  it('publishes and quotes at most ten references', () => {
-    expect(IMAGE_MODELS['nano-banana-2'].maxImages).toBe(10);
-    expect(CLIENT_IMAGE_MODELS['nano-banana-2'].maxImages).toBe(10);
-    expect(descriptor('nano-banana-2').inputs.imageReferences?.max).toBe(10);
-    expect(slot('nano-banana-2', 'references', 'imageReferences').max).toBe(10);
+  it('publishes and quotes at most fourteen references', () => {
+    expect(IMAGE_MODELS['nano-banana-2'].maxImages).toBe(14);
+    expect(CLIENT_IMAGE_MODELS['nano-banana-2'].maxImages).toBe(14);
+    expect(descriptor('nano-banana-2').inputs.imageReferences?.max).toBe(14);
+    expect(slot('nano-banana-2', 'references', 'imageReferences').max).toBe(14);
     const settings = { aspectRatio: '1:1', resolution: '1K' };
-    expect(credits(runQuote('nano-banana-2', settings, times(10, picture), 'image'))).toBe(8);
-    expect(fieldErrorsFor(() => credits(runQuote('nano-banana-2', settings, times(11, picture), 'image'))))
+    expect(credits(runQuote('nano-banana-2', settings, times(14, picture), 'image'))).toBe(8);
+    expect(fieldErrorsFor(() => credits(runQuote('nano-banana-2', settings, times(15, picture), 'image'))))
       .toHaveProperty('references');
   });
 

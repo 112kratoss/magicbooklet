@@ -82,8 +82,11 @@ import { formatDurationShort, formatTimeAgoShort } from '@/lib/generation-timing
 import type { GenerationPaywallPrefill } from '@/lib/generation-paywall';
 import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
+import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
+import { getCreationModelName } from '@/lib/creation-model-name';
+import { isEditedFilm } from '@/lib/edited-film';
 import { pushToast, requestConfirmation } from '@/components/feedback-state';
 import { HOME_WORKSPACE_ACTIVE_STATUSES } from '@/lib/home-dashboard';
 import { reportGeneration } from '@/lib/moderation-client';
@@ -114,6 +117,7 @@ import {
   SHARE_CREATION_LINK_MADE,
 } from '../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
+import { videoEditAddress } from '@/lib/video-edit-address';
 import UnavailableMediaNote from '@/components/UnavailableMediaNote';
 import IntentLink from '@/components/IntentLink';
 
@@ -141,6 +145,8 @@ interface Generation {
     title?: string | null;
     description?: string | null;
     prompt?: string | null;
+    /** The whole of a prompt that was saved cut, where the run kept it: what Copy prompt copies. */
+    whole_prompt?: string;
     archived_at?: string | null;
     linked_post_id?: string | null;
     linked_post_title?: string | null;
@@ -160,7 +166,7 @@ interface Generation {
     error_message?: string | null;
     /** Moderation took it down: it is archived, and Restore refuses it. */
     moderation_removed_at?: string | null;
-    /** A Seedance 2.5 preview, offered "Make final" (`SeedancePreviewFinishPanel`). */
+    /** A preview (Seedance 2.5's or Kling 4.5's), offered "Make final" (`SeedancePreviewFinishPanel`). */
     seedance_preview?: boolean;
     paywallPrefill?: GenerationPaywallPrefill | null;
     origin?: 'creation' | 'template';
@@ -453,7 +459,7 @@ function recreateHref(generation: Generation): string {
 }
 
 /**
- * Audio and template results have no creator to reopen in. The audio half asks
+ * Audio, template results and films cut in Edit have no creator to reopen in. The audio half asks
  * the creation's kind, as the card's own Recreate does and as the app does
  * (`getGenerationKind`), not the model id list: that list is static, while
  * production reads its catalog from the database, so a newly onboarded audio
@@ -461,7 +467,7 @@ function recreateHref(generation: Generation): string {
  * the image creator, through `resolveRemixTool`'s default.
  */
 function canRecreate(generation: Generation): boolean {
-    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio';
+    return generation.origin !== 'template' && getMediaKind(generation) !== 'audio' && !isEditedFilm(generation);
 }
 
 /**
@@ -605,8 +611,41 @@ function buildGenerationStatusRefreshUrl(generationIds: string[]): string {
     }).toString()}`;
 }
 
-function hasFullGenerationDetails(generation: Generation): boolean {
+function hasGenerationDetails(generation: Generation): boolean {
     return generation.input_media !== undefined || generation.paywallPrefill !== undefined;
+}
+
+/**
+ * Whether the details held for a creation can be shown as they are, or are to be read again. The
+ * links they open its files by are signed for an hour, while a tab, and the snapshot a reload draws
+ * from, hold them for longer: with five minutes or less to live, one would soon draw a broken image.
+ * And a refresh of the list leaves a run of several outputs with its first alone (`output_count`
+ * says how many it made).
+ */
+function hasCurrentGenerationDetails(generation: Generation): boolean {
+    if (!hasGenerationDetails(generation)) return false;
+    if ((generation.output_count ?? 0) > 1 && !generation.output_urls && !generation.source_unavailable_at) return false;
+    return ![
+        generation.output_url,
+        ...(generation.output_urls ?? []),
+        ...(generation.input_media ?? []).map((item) => item.url),
+    ].some((url) => isSignedMediaUrlExpiring(url));
+}
+
+/**
+ * A creation as its read answers it, with what Studio's cards change taken from the row the page
+ * holds: its archive and its post. The read may have been answered before a change made meanwhile.
+ */
+function withHeldCardState(loaded: Generation, held: Generation): Generation {
+    return {
+        ...loaded,
+        archived_at: held.archived_at,
+        linked_post_id: held.linked_post_id,
+        linked_post_title: held.linked_post_title,
+        linked_post_visibility: held.linked_post_visibility,
+        linked_post_archived_at: held.linked_post_archived_at,
+        linked_post_bundle: held.linked_post_bundle,
+    };
 }
 
 /** Studio's address with a creation open in its preview, or with none; the rest of it kept. */
@@ -902,6 +941,10 @@ export default function CreationsPage() {
     const previewRequestRef = useRef(0);
     // Creations deleted here: an entry that still names one (Forward onto it) opens nothing.
     const deletedGenerationIdsRef = useRef(new Set<string>());
+    // Moved on by a Forward onto a creation to read, so the address's effect runs again for it.
+    const [addressReadsAsked, setAddressReadsAsked] = useState(0);
+    // The creation that effect is reading now.
+    const addressReadInFlightRef = useRef<string | null>(null);
     const [highlightedGenerationId, setHighlightedGenerationId] = useState<string | null>(null);
     // "Post together" (owner, 2026-12-22): the creations chosen for one post, in the order chosen.
     const chosenForPost = usePostTogetherSelection();
@@ -1549,7 +1592,7 @@ export default function CreationsPage() {
         generationId: string,
         generation?: Generation
     ): Promise<Generation> => {
-        if (generation && hasFullGenerationDetails(generation)) {
+        if (generation && hasCurrentGenerationDetails(generation)) {
             return generation;
         }
 
@@ -1560,6 +1603,9 @@ export default function CreationsPage() {
 
         setGenerationDetailLoadingId(generationId);
         setGenerationDetailError(null);
+        // The row the page holds once the read has ended: a card's menu may have changed it meanwhile.
+        const readHeld = () => generationsRef.current.find((item) => item.id === generationId);
+        let isGoneFromServer = false;
 
         try {
             const response = await fetch(buildGenerationDetailUrl(generationId), {
@@ -1572,13 +1618,17 @@ export default function CreationsPage() {
             }
 
             const loadedGeneration = Array.isArray(data.generations) ? data.generations[0] : null;
-            if (!loadedGeneration) {
+            isGoneFromServer = Array.isArray(data.generations) && !loadedGeneration;
+            // Deleted here while it was read: a late answer brings it back to neither the grid nor its details.
+            if (!loadedGeneration || deletedGenerationIdsRef.current.has(generationId)) {
                 throw new Error('Creation details were not found.');
             }
 
+            const held = readHeld();
+            const currentGeneration = held && held !== generation ? withHeldCardState(loadedGeneration, held) : loadedGeneration;
             const mergedGeneration = generation
-                ? mergeGenerationRefresh([generation], [loadedGeneration])[0]
-                : loadedGeneration;
+                ? mergeGenerationRefresh([generation], [currentGeneration])[0]
+                : currentGeneration;
             const previousGenerations = generationsRef.current;
             const nextGenerations = previousGenerations.some((item) => item.id === mergedGeneration.id)
                 ? previousGenerations.map((item) => item.id === mergedGeneration.id ? mergedGeneration : item)
@@ -1588,6 +1638,11 @@ export default function CreationsPage() {
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to load creation details.';
             console.error('Failed to load creation details:', error);
+            if (deletedGenerationIdsRef.current.has(generationId)) throw error;
+            // Details read before still have the prompt and the settings to show, if not every
+            // picture. Not once the server has the creation no longer: its buttons would act on nothing.
+            const held = readHeld() ?? generation;
+            if (!isGoneFromServer && held && hasGenerationDetails(held)) return held;
             setGenerationDetailError(message);
             throw error;
         } finally {
@@ -1623,7 +1678,11 @@ export default function CreationsPage() {
             (generation) => generation.id === requestedGenerationId
         );
 
+        addressReadInFlightRef.current = requestedGenerationId;
         void loadGenerationById(requestedGenerationId, existingGeneration)
+            .finally(() => {
+                if (addressReadInFlightRef.current === requestedGenerationId) addressReadInFlightRef.current = null;
+            })
             .then((generation) => {
                 if (requestedGenerationRef.current === requestedGenerationId) {
                     setPreviewGen(generation);
@@ -1648,7 +1707,7 @@ export default function CreationsPage() {
                     requestedGenerationRef.current = null;
                 }
             });
-    }, [accessToken, loadGenerationById, requestedGenerationId, userId]);
+    }, [accessToken, addressReadsAsked, loadGenerationById, requestedGenerationId, userId]);
 
     // An alert opens one run: its card is brought into view once it is drawn
     // (a failed run's sits below the whole Completed grid) and ringed until a
@@ -1802,12 +1861,18 @@ export default function CreationsPage() {
                 replaceReelEntry(studioPreviewAddress(null));
                 return;
             }
-            // Forward onto a preview's entry: a creation the page holds opens at once; any other
-            // is read by the address's own effect, as a link's is.
+            // Forward onto a preview's entry: a creation whose details the page holds opens at once;
+            // any other is read by the address's own effect, as a link's is.
             const held = generationsRef.current.find((item) => item.id === generationId);
-            if (held && hasFullGenerationDetails(held)) {
+            if (held && hasCurrentGenerationDetails(held)) {
                 requestedGenerationRef.current = generationId;
                 setPreviewGen(held);
+            } else if (addressReadInFlightRef.current !== generationId) {
+                // Its effect is asked to run: with Forward pressed right after Back, the router may
+                // never have drawn the address in between, and would hand it nothing new. Not while
+                // it reads this creation: the router may have drawn the address before this event.
+                requestedGenerationRef.current = null;
+                setAddressReadsAsked((count) => count + 1);
             }
         };
         window.addEventListener('popstate', handlePopState);
@@ -2118,6 +2183,8 @@ export default function CreationsPage() {
     };
 
     const getCompletedInLabel = (generation: Generation): string | null => {
+        // It was saved, not rendered.
+        if (isEditedFilm(generation)) return null;
         const startedAtMs = parseTimestampMs(generation.created_at);
         const completedAtMs = parseTimestampMs(generation.completed_at);
 
@@ -2158,7 +2225,7 @@ export default function CreationsPage() {
             day: 'numeric',
         });
 
-        return `${mediaLabel} · ${generation.model} · ${shortDate}`;
+        return [mediaLabel, getCreationModelName(generation.model), shortDate].filter(Boolean).join(' · ');
     };
 
     const getPreviewSummary = (generation: Generation): string => {
@@ -2171,6 +2238,7 @@ export default function CreationsPage() {
                     ? `A finished step of a template run that was ${endedRunStatus}. Open the run to see every step.`
                     : `Final ${mediaKind} created from a reusable template. Open the run to review its progress or publish the result.`;
             }
+            if (isEditedFilm(generation)) return 'A film you cut in Edit. It is ready to preview or publish.';
             return `${mediaKind === 'audio' ? 'Audio' : mediaKind === 'image' ? 'Image' : 'Video'} is ready to preview, publish, or turn into a reusable recipe.`;
         }
 
@@ -2237,13 +2305,15 @@ export default function CreationsPage() {
         // A failed run's end is not a render time.
         const completedLabel = generation.status === 'succeeded' ? getCompletedInLabel(generation) : null;
         const endedRunStatus = getEndedTemplateRunStatus(generation);
+        // Left out where it has no name (a template's result): an id tells its maker nothing.
+        const modelName = getCreationModelName(generation.model);
 
         return [
             { label: 'Type', value: mediaLabel },
             generation.origin === 'template'
                 ? { label: 'Origin', value: endedRunStatus ? `Template · run ${endedRunStatus}` : 'Template' }
                 : null,
-            { label: 'Model', value: generation.model },
+            modelName ? { label: 'Model', value: modelName } : null,
             { label: 'Created', value: createdLabel },
             // A refunded run's credits are told by its status note instead: it cost nothing.
             generation.cost !== null && !getReturnedCreditsLabel(generation)
@@ -2373,9 +2443,11 @@ export default function CreationsPage() {
         const primaryIsPublish = workspaceState.primaryAction.type === 'publish'
             && !generation.source_unavailable_at
             && !getEndedTemplateRunStatus(generation);
-        const primaryIsUnlock =
+        // A film cut in Edit has no recipe to add to its post.
+        const primaryIsUnlock = !isEditedFilm(generation) && (
             workspaceState.primaryAction.type === 'add-paywall' ||
-            workspaceState.primaryAction.type === 'manage-paywall';
+            workspaceState.primaryAction.type === 'manage-paywall'
+        );
         const publishHref = canManageFromCreation && primaryIsPublish && workspaceState.primaryAction.href
             ? withStudioReturn(workspaceState.primaryAction.href)
             : null;
@@ -2444,6 +2516,7 @@ export default function CreationsPage() {
                     <SeedancePreviewFinishPanel
                         key={generation.id}
                         generationId={generation.id}
+                        model={generation.model}
                         status={generation.status}
                         createdAt={generation.created_at}
                         accessToken={session?.access_token ?? null}
@@ -3092,7 +3165,7 @@ export default function CreationsPage() {
                                     workspaceState.primaryAction.type !== 'none' &&
                                     Boolean(workspaceState.primaryAction.label);
                                 const primaryIsUnlock =
-                                    !isTemplateResult && (
+                                    !isTemplateResult && !isEditedFilm(gen) && (
                                         workspaceState.primaryAction.type === 'add-paywall' ||
                                         workspaceState.primaryAction.type === 'manage-paywall'
                                     );
@@ -3135,7 +3208,7 @@ export default function CreationsPage() {
                                         download: downloadName,
                                     });
                                 }
-                                if (!isTemplateResult && !isAudio) {
+                                if (canRecreate(gen)) {
                                     overflowItems.push({
                                         key: 'recreate',
                                         label: 'Recreate',
@@ -3184,6 +3257,7 @@ export default function CreationsPage() {
                                         : creationSelectionRefusal({
                                             status: gen.status,
                                             isTemplateResult,
+                                            model: gen.model,
                                             outputUnavailable: Boolean(gen.source_unavailable_at) || !primaryMediaUrl,
                                         });
                                 const chooseForPost = () => {
@@ -3369,6 +3443,7 @@ export default function CreationsPage() {
                                 })}
                                 togetherHref={withStudioReturn(`/post/new?generationIds=${postTogether.ids.join(',')}&from=creations`)}
                                 projectHref={withStudioReturn(`/post/new?project=1&generationIds=${postTogether.ids.join(',')}&from=creations`)}
+                                editHref={videoEditAddress({ clips: postTogether.ids })}
                                 onCancel={postTogether.cancel}
                             />
                         ) : null}
@@ -3800,7 +3875,7 @@ export default function CreationsPage() {
                 }) : null}
                 alt={previewGen ? getPreviewTitle(previewGen) : 'Creation preview'}
                 title={previewGen ? getPreviewTitle(previewGen) : 'Creation preview'}
-                prompt={previewGen?.prompt ?? ''}
+                prompt={previewGen?.whole_prompt ?? previewGen?.prompt ?? ''}
                 body={previewGen?.description ?? ''}
                 inputMedia={previewGen?.input_media ?? []}
                 additionalMedia={previewGen ? getAdditionalPreviewMedia(previewGen) : []}

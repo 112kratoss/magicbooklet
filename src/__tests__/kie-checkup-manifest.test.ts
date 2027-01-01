@@ -17,12 +17,14 @@ import {
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-10-28';
 import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
 import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-10-20-kie-checkup: the Kie check-up of 2026-10-20
@@ -85,8 +87,8 @@ const CHANGED = [
   'veo-3.1',
 ];
 
-const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
-const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(buildCodeGenerationModelOperations()));
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieAdditions(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })))));
+const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(operationsBeforeKieAdditions(buildCodeGenerationModelOperations())));
 
 function entry(modelId: string): ManifestEntry {
   const found = manifest.entries.find((candidate) => candidate.modelId === modelId);

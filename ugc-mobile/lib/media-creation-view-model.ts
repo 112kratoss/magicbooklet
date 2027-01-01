@@ -1,4 +1,4 @@
-import { isAdvancedEnhanceWriter, type EnhanceWriterId } from './enhance-writers/enhance-writers';
+import { enhanceSeesReferencePictures, isAdvancedEnhanceWriter, type EnhanceWriterId } from './enhance-writers/enhance-writers';
 import type {
   CreatorToolId,
   GenerationElementDescriptor,
@@ -396,10 +396,10 @@ export interface MediaDraft {
   displayName: string;
   handle?: string;
   /**
-   * The handle was made up by the app (`withClipHandles`), not given by the creator or kept by a
-   * source: a remix's recovery may still give the clip its source's handle in its place. Saved with
-   * the draft, so a later visit can tell it apart too; cleared once the creator renames the clip or a
-   * recovery settles it against the source.
+   * The handle was made up by the app (`withClipHandles`, `withTrackHandles`), not given by the creator
+   * or kept by a source: a remix's recovery may still give the clip or the track its source's handle in
+   * its place. Saved with the draft, so a later visit can tell it apart too; cleared once the creator
+   * renames it or a recovery settles it against the source.
    */
   handleStandIn?: boolean;
   durationSeconds?: number | null;
@@ -897,10 +897,10 @@ export function mediaDraftFromRemixAsset(
       sourceGenerationId: asset.sourceGenerationId ?? null,
     }
   );
-  // A clip comes back under the handle the run's prompt mentions it by (Kling 3.0's video elements),
-  // where the run kept one: its name cannot give it back, since the app names every clip alike and a
-  // run whose first clip was taken away mentions @reference_video_2 and @reference_video_3.
-  const keptHandle = asset.kind === 'video' ? mentionableHandle(asset.handle) : null;
+  // A clip or a track comes back under the handle the run's prompt mentions it by, where the run kept
+  // one: its name cannot give it back, since the app names every clip alike and a run whose first clip
+  // was taken away mentions @reference_video_2 and @reference_video_3.
+  const keptHandle = asset.kind === 'image' ? null : mentionableHandle(asset.handle);
 
   return {
     ...draft,
@@ -1028,18 +1028,19 @@ function hydrateVideoMultiPrompts(value: unknown): VideoShotDraft[] | null {
 }
 
 /**
- * A reference under a new name, with the @handle made from it, and none while the name is empty. A
- * picture always has one, and a clip has one while it holds one or where `namesClips` says its slot
- * names clips (Kling 3.0's video elements). Rename runs at every keystroke, so a clip told only by the
- * handle it held lost it for good to a name emptied on the way to a new one.
+ * A reference under a new name, with the @handle made from it. A picture always has one; a clip or a
+ * track has one while it holds one, or where `takesHandle` says the model takes it by one. Rename runs at
+ * every keystroke, and a name is most often emptied on the way to a new one, so an empty name leaves the
+ * handle as it was: gone with the name, it took the words' mentions of it along for good.
  */
-export function renameMediaDraft(media: MediaDraft, displayName: string, namesClips = false): MediaDraft {
+export function renameMediaDraft(media: MediaDraft, displayName: string, takesHandle = false): MediaDraft {
   const nextDisplayName = displayName.trim();
-  const named = media.kind === 'image' || (media.kind === 'video' && namesClips) || Boolean(media.handle);
+  if (!nextDisplayName) return { ...media, displayName: '' };
+  const named = media.kind === 'image' || takesHandle || Boolean(media.handle);
   const renamed: MediaDraft = {
     ...media,
     displayName: nextDisplayName,
-    handle: named && nextDisplayName ? `@${toHandleBase(nextDisplayName)}` : undefined,
+    handle: named ? `@${toHandleBase(nextDisplayName)}` : undefined,
   };
   // A handle made from the name the creator gives is theirs, and no recovery replaces it.
   delete renamed.handleStandIn;
@@ -1065,10 +1066,15 @@ function uniqueHandle(displayName: string, takenHandles: readonly string[]) {
   return handle;
 }
 
-/** Every @handle a video draft's references and subjects answer to. */
+/** The @handles a list of media holds. */
+function mediaHandles(media: readonly MediaDraft[]): string[] {
+  return media.flatMap((item) => (item.handle ? [item.handle] : []));
+}
+
+/** Every @handle a video draft's pictures, clips, tracks and subjects answer to. */
 export function videoDraftHandles(draft: VideoCreationDraft): string[] {
   return [
-    ...[...draft.references, ...draft.referenceVideos].map((media) => media.handle).filter((handle): handle is string => Boolean(handle)),
+    ...mediaHandles([...draft.references, ...draft.referenceVideos, ...draft.referenceAudios]),
     ...subjectHandles(draft),
   ];
 }
@@ -1079,46 +1085,101 @@ export function videoDraftMentionedHandles(draft: VideoCreationDraft): Set<strin
 }
 
 /**
- * A video draft's clips, each under an @handle, for a model that takes clips only under one (Kling
- * 3.0's video elements). A clip keeps a valid handle that no clip before it holds; the rest, clips that
- * reached the draft without one of their own (carried over from a model whose clips take none, restored
- * from a run that kept none), get one made from their name ("@reference_video", "@reference_video_2"),
- * past every handle the draft's references, clips and subjects answer to and every one its words
- * mention, and marked as made up (`handleStandIn`). A handle made here is one no words mention yet, so
- * they stay as they are, and a mention nothing answers to (a remix's, whose clip has not been given its
- * handle back) is not taken over by a clip it may never have meant. The same clips come back when each
- * already has a handle of its own. A clip the creator adds or renames is named by
- * `withCreatorClipHandle`.
+ * `media`, a video draft's clips or its tracks, each under an @handle. One keeps a valid handle that
+ * nothing in `held` nor an item before it answers to; the rest, those that reached the draft without one
+ * of their own (carried over from a model that takes none, restored from a run that kept none), get one
+ * made from their name ("@reference_video", "@reference_video_2"), past every handle the draft answers
+ * to and every one its words mention, and marked as made up (`handleStandIn`). A handle made here is one
+ * no words mention yet, so they stay as they are, and a mention nothing answers to (a remix's, whose clip
+ * has not been given its handle back) is not taken over by a clip it may never have meant. The same
+ * list comes back when each already has a handle of its own.
  */
-export function withClipHandles(draft: VideoCreationDraft): MediaDraft[] {
-  const clips = draft.referenceVideos;
-  const kept = new Set<string>();
-  const keeps = clips.map((clip) => normalizeExistingHandle(clip.handle, kept) !== null);
-  if (keeps.every(Boolean)) return clips;
+function withHandlesOfTheirOwn(draft: VideoCreationDraft, media: MediaDraft[], held: readonly string[]): MediaDraft[] {
+  const kept = new Set(held);
+  const keeps = media.map((item) => normalizeExistingHandle(item.handle, kept) !== null);
+  if (keeps.every(Boolean)) return media;
   const taken = new Set([...videoDraftHandles(draft), ...videoDraftMentionedHandles(draft)]);
-  return clips.map((clip, index) => (keeps[index]
-    ? clip
-    : { ...clip, handle: buildElementHandle(clip.displayName, taken, 2), handleStandIn: true }));
+  return media.map((item, index) => (keeps[index]
+    ? item
+    : { ...item, handle: buildElementHandle(item.displayName, taken, 2), handleStandIn: true }));
 }
 
 /**
- * A clip the creator adds or renames, under the handle made from its name past every handle the draft's
- * references, clips and subjects answer to (its own aside). A handle the words mention that nothing
- * answers to is free for it, as it is for a picture: the clip the creator adds is most likely the one
- * they mean (re-added after a restore left one out, or mentioned before it was picked). Not while a clip
- * waits for its handle back (a stand-in a remix's recovery may still replace): those mentions may be its.
- * The handle is the creator's, so it carries no stand-in mark.
+ * A video draft's clips, each under an @handle (`withHandlesOfTheirOwn`), for a model that takes them by
+ * one: Kling 3.0's video elements, which its run leaves out without one, and any model whose catalog slot
+ * names clips. Where two answer to one handle, a picture or a subject keeps it. A clip the creator adds
+ * or renames is named by `withCreatorMediaHandle`.
  */
-export function withCreatorClipHandle(draft: VideoCreationDraft, clip: MediaDraft): MediaDraft {
-  const others = draft.referenceVideos.filter((held) => held.id !== clip.id);
-  const own = draft.referenceVideos.find((held) => held.id === clip.id)?.handle;
-  const taken = new Set([
-    ...videoDraftHandles({ ...draft, referenceVideos: others }),
-    ...(others.some((held) => held.handleStandIn)
-      ? [...videoDraftMentionedHandles(draft)].filter((handle) => handle !== own)
-      : []),
+export function withClipHandles(draft: VideoCreationDraft): MediaDraft[] {
+  return withHandlesOfTheirOwn(draft, draft.referenceVideos, [...mediaHandles(draft.references), ...subjectHandles(draft)]);
+}
+
+/**
+ * A video draft's tracks, each under an @handle, as its clips are (`withClipHandles`), for a model whose
+ * catalog slot names tracks. Where a track and a clip answer to one handle, the clip keeps it, as the
+ * server reads the run.
+ */
+export function withTrackHandles(draft: VideoCreationDraft): MediaDraft[] {
+  return withHandlesOfTheirOwn(draft, draft.referenceAudios, [
+    ...mediaHandles([...draft.references, ...draft.referenceVideos]),
+    ...subjectHandles(draft),
   ]);
-  const named: MediaDraft = { ...clip, handle: buildElementHandle(clip.displayName, taken, 2) };
+}
+
+/** The words a run on this draft reads: a story's shots, or its one prompt. */
+function runWords(draft: VideoCreationDraft): string {
+  return draft.isMultiShot ? JSON.stringify(draft.multiPrompts.map((shot) => shot.prompt)) : draft.prompt;
+}
+
+/**
+ * A remix's draft as merged with what the creator changed while its source was read, with one reference
+ * under each handle. A field they changed (`changed`) is theirs whole and the rest are the source's, so its
+ * pictures, clips, tracks and subjects can be of either side, while one prompt names them all from one set.
+ * The side whose words the run reads keeps a handle both sides hold, whatever kind its reference is, and
+ * the other side's takes one made from its name, past every handle held or mentioned. Told by kind alone,
+ * the source's picture kept "@dance" from the clip the creator's own words meant (2026-12-28 review). The
+ * same draft comes back when nothing is shared, and for a tool with one kind of reference.
+ */
+export function withRemixSidesNamed<T extends CreationDraft>(merged: T, source: CreationDraft, changed: ReadonlySet<string>): T {
+  const draft: CreationDraft = merged;
+  if (draft.tool !== 'video' || source.tool !== 'video') return merged;
+  const creatorsWordsStay = runWords(draft) !== runWords(source);
+  const keeps = (field: string) => changed.has(field) === creatorsWordsStay;
+  const lists: Array<[field: string, items: ReadonlyArray<MediaDraft | SubjectDraft>]> = [
+    ['references', draft.references],
+    ['referenceVideos', draft.referenceVideos],
+    ['referenceAudios', draft.referenceAudios],
+    ['subjects', videoSubjects(draft)],
+  ];
+  const held = new Set(lists.flatMap(([field, items]) => (keeps(field) ? items.map((item) => item.handle) : [])));
+  const taken = new Set([...videoDraftHandles(draft), ...videoDraftMentionedHandles(draft)]);
+  const givesWay = (item: MediaDraft | SubjectDraft) => Boolean(item.handle) && held.has(item.handle);
+  const named = lists.flatMap(([field, items]) => (keeps(field) || !items.some(givesWay) ? [] : [[field, items.map((item) => {
+    if (!givesWay(item)) return item;
+    const handle = buildElementHandle(item.displayName, taken, 2);
+    return 'images' in item ? { ...item, handle, images: item.images.map((image) => ({ ...image, handle })) } : { ...item, handle };
+  })]]));
+  return named.length > 0 ? { ...merged, ...Object.fromEntries(named) } : merged;
+}
+
+/**
+ * A clip or a track the creator adds or renames, under the handle made from its name past every handle
+ * the draft's pictures, clips, tracks and subjects answer to (its own aside). A handle the words mention
+ * that nothing answers to is free for it, as it is for a picture: what the creator adds is most likely
+ * the one they mean (re-added after a restore left one out, or mentioned before it was picked). Not while
+ * a clip or a track waits for its handle back (a stand-in a remix's recovery may still replace): those
+ * mentions may be its. The handle is the creator's, so it carries no stand-in mark.
+ */
+export function withCreatorMediaHandle(draft: VideoCreationDraft, media: MediaDraft): MediaDraft {
+  const others = (held: readonly MediaDraft[]) => held.filter((item) => item.id !== media.id);
+  const besideIt = { ...draft, referenceVideos: others(draft.referenceVideos), referenceAudios: others(draft.referenceAudios) };
+  const own = [...draft.referenceVideos, ...draft.referenceAudios].find((held) => held.id === media.id)?.handle;
+  const waiting = [...besideIt.referenceVideos, ...besideIt.referenceAudios].some((held) => held.handleStandIn);
+  const taken = new Set([
+    ...videoDraftHandles(besideIt),
+    ...(waiting ? [...videoDraftMentionedHandles(draft)].filter((handle) => handle !== own) : []),
+  ]);
+  const named: MediaDraft = { ...media, handle: buildElementHandle(media.displayName, taken, 2) };
   delete named.handleStandIn;
   return named;
 }
@@ -1316,16 +1377,15 @@ function remixSlotFillHandle(slot: RemixInputSlot, name: string, taken: readonly
  * leaves. The media is named for the slot as both creators name a fill (`remixSlotFillNaming`): for
  * the handle the prompt mentions the slot by, which it takes and the mention then finds, or else for
  * the slot ("Start frame", "Reference image 2"). A subject is made of every picture that arrived;
- * any other slot takes the first. `namesClips` says the draft's model takes clips under a handle
- * (Kling 3.0's video elements), where a clip whose slot has none is named as one the creator adds
- * is. The same draft when the slot has gone already, nothing arrived, or the creator has no place
- * for the slot.
+ * any other slot takes the first. `namesClips` and `namesTracks` say the draft's model takes that kind
+ * under a handle, where one whose slot has none is named as one the creator adds is. The same draft
+ * when the slot has gone already, nothing arrived, or the creator has no place for the slot.
  */
 export function fillRemixInputSlot<T extends CreationDraft>(
   current: T,
   slotId: string,
   arrived: readonly MediaDraft[],
-  options: { namesClips?: boolean } = {},
+  options: { namesClips?: boolean; namesTracks?: boolean } = {},
 ): T {
   const draft: CreationDraft = current;
   const slots = remixDraftInputSlots(draft);
@@ -1358,14 +1418,16 @@ export function fillRemixInputSlot<T extends CreationDraft>(
       return filled({ ...draft, endFrame: withSlotHandle, referenceMode: 'frames', inputSlots });
     case 'reference_image':
       return filled({ ...draft, references: [...draft.references, { ...renamed, handle: remixSlotFillHandle(slot, name, taken) }], referenceMode: 'elements', inputSlots });
-    case 'reference_video': {
-      const clip = slot.handle && !taken.includes(slot.handle)
+    case 'reference_video':
+    case 'reference_audio': {
+      const isClip = slot.role === 'reference_video';
+      const media = slot.handle && !taken.includes(slot.handle)
         ? withSlotHandle
-        : options.namesClips ? withCreatorClipHandle(draft, renamed) : renamed;
-      return filled({ ...draft, referenceVideos: [...draft.referenceVideos, clip], inputSlots });
+        : (isClip ? options.namesClips : options.namesTracks) ? withCreatorMediaHandle(draft, renamed) : renamed;
+      return filled(isClip
+        ? { ...draft, referenceVideos: [...draft.referenceVideos, media], inputSlots }
+        : { ...draft, referenceAudios: [...draft.referenceAudios, media], inputSlots });
     }
-    case 'reference_audio':
-      return filled({ ...draft, referenceAudios: [...draft.referenceAudios, withSlotHandle], inputSlots });
     default: {
       const subject = createSubjectDraft([...arrived], name, taken);
       const handle = remixSlotFillHandle(slot, name, taken);
@@ -2320,14 +2382,18 @@ export function buildGenerationPayload(draft: CreationDraft): ImageGenerationReq
 /**
  * What a video run sends that its Enhance request describes, read off the run on its model
  * (catalogRunEnhancementInputs in generation-model-draft.ts): its frames, its reference pictures
- * and clips, and the named references its prompt may mention.
+ * and clips, and the named references its prompt may mention, a track among them.
  */
 export interface VideoRunEnhancementInputs {
   startFrame: { url: string | null } | null;
   endFrame: { url: string | null } | null;
   referenceImageCount: number;
   hasReferenceVideo: boolean;
-  elementReferences: Array<{ handle: string; displayName: string }>;
+  /**
+   * `imageUrl`: the picture a reference is, where it is one and is uploaded. `kind`: that it is a clip or
+   * a track its model reads by number, so the enhancer writes its @handle where it would write "Video 1".
+   */
+  elementReferences: Array<{ handle: string; displayName: string; imageUrl?: string; kind?: 'video' | 'audio' }>;
 }
 
 export interface PromptEnhancementRequestOptions {
@@ -2356,6 +2422,7 @@ function attachedVideoRunInputs(draft: VideoCreationDraft): VideoRunEnhancementI
     elementReferences: references.map((reference) => ({
       handle: reference.handle ?? '',
       displayName: reference.displayName,
+      ...(reference.url ? { imageUrl: reference.url } : {}),
     })),
   };
 }
@@ -2369,10 +2436,14 @@ function attachedVideoRunInputs(draft: VideoCreationDraft): VideoRunEnhancementI
  */
 function enhancerReferences(
   draft: CreationDraft,
-  sent: Array<{ handle: string; displayName: string }>,
+  sent: VideoRunEnhancementInputs['elementReferences'],
   remixSlots: RemixSlotPlaceOptions = {},
 ) {
-  return withRemixSlotEnhancerReferences(sent, unfilledRemixInputSlots(draft, remixSlots), draft.prompt);
+  return withRemixSlotEnhancerReferences(sent, unfilledRemixInputSlots(draft, remixSlots), draft.prompt, {
+    // Not Kling 3.0's clips, which it reads by their own @names (`catalogRunEnhancementInputs`).
+    clips: remixSlots.clipsTakeHandles !== false && draft.model !== 'kling-3.0-video',
+    tracks: remixSlots.tracksTakeHandles !== false,
+  });
 }
 
 export function buildPromptEnhancementRequest(
@@ -2410,6 +2481,14 @@ function toolPromptEnhancementRequest(
     // Uploaded https frames the enhancer may be pointed at as vision input.
     const frameImageUrls = [run.startFrame?.url, run.endFrame?.url]
       .filter((url): url is string => typeof url === 'string' && url.startsWith('https://'));
+    // The reference pictures too, for a model whose Enhance looks at them.
+    const seesReferences = enhanceSeesReferencePictures(draft.model);
+    const seenReferences = run.elementReferences.map(({ handle, displayName, imageUrl, kind }) => ({
+      handle,
+      displayName,
+      ...(kind ? { kind } : {}),
+      ...(seesReferences && imageUrl?.startsWith('https://') ? { imageUrl } : {}),
+    }));
     return {
       medium: 'video',
       selectedModel: draft.model,
@@ -2423,7 +2502,7 @@ function toolPromptEnhancementRequest(
         referenceImageCount: run.referenceImageCount,
         isMultiShot: draft.isMultiShot,
         shotCount: draft.multiPrompts.length,
-        elementReferences: enhancerReferences(draft, run.elementReferences, options.remixSlots),
+        elementReferences: enhancerReferences(draft, seenReferences, options.remixSlots),
         ...(frameImageUrls.length > 0 ? { frameImageUrls } : {}),
         ...(level ? { enhancementLevel: level } : {}),
       },

@@ -31,11 +31,14 @@ import {
   replaceShotPrompt,
   unfilledRemixInputSlots,
   validateCreationDraft,
+  videoDraftHandles,
   videoDraftReferenceMode,
   videoSubjects,
   VIDEO_MODELS,
   withClipHandles,
-  withCreatorClipHandle,
+  withCreatorMediaHandle,
+  withRemixSidesNamed,
+  withTrackHandles,
   type MediaDraft,
   type VideoCreationDraft,
 } from '../lib/media-creation-view-model';
@@ -167,19 +170,23 @@ describe('media creation view model', () => {
       displayName: 'Dance Loop',
       handle: undefined,
     });
-    expect(renameMediaDraft(imageReference(), '')).toMatchObject({
-      displayName: '',
-      handle: undefined,
-    });
   });
 
-  // Rename runs at every keystroke and an emptied name has no handle, so a clip that kept a handle
-  // only while it held one lost it for good on the way to a new name. Its slot says whether it has one.
-  it('gives a clip its handle back after its name was emptied, where its slot names clips', () => {
-    const emptied = renameMediaDraft({ ...videoReference(), handle: '@reference_motion' }, '', true);
-    expect(emptied).toMatchObject({ displayName: '', handle: undefined });
-    expect(renameMediaDraft(emptied, 'Dance Loop', true)).toMatchObject({ displayName: 'Dance Loop', handle: '@dance_loop' });
-    expect(renameMediaDraft(emptied, 'Dance Loop')).toMatchObject({ displayName: 'Dance Loop', handle: undefined });
+  // Rename runs at every keystroke, and a name is most often emptied on the way to a new one: a handle that
+  // went with it took the words' mentions along, and the new name brought neither back (2026-12-28 review).
+  it('keeps a reference’s handle while its name is empty, until a new name makes another', () => {
+    const waiting: MediaDraft = { ...videoReference(), handle: '@reference_motion', handleStandIn: true };
+    for (const media of [imageReference(), waiting, { ...audioReference(), handle: '@voice' }]) {
+      const emptied = renameMediaDraft(media, '  ', true);
+      expect(emptied).toEqual({ ...media, displayName: '' });
+      expect(renameMediaDraft(emptied, 'Dance Loop')).toMatchObject({ displayName: 'Dance Loop', handle: '@dance_loop' });
+    }
+    expect(renameMediaDraft(waiting, 'Dance Loop')).not.toHaveProperty('handleStandIn');
+    // One that never had a handle takes one where its slot names its kind.
+    const unnamed = renameMediaDraft(videoReference(), '');
+    expect(unnamed.handle).toBeUndefined();
+    expect(renameMediaDraft(unnamed, 'Dance Loop').handle).toBeUndefined();
+    expect(renameMediaDraft(unnamed, 'Dance Loop', true).handle).toBe('@dance_loop');
   });
 
   it('replaces a reference media in place while keeping its identity', () => {
@@ -955,6 +962,26 @@ describe('media creation view model', () => {
     expect(buildPromptEnhancementRequest(elementsDraft).context?.frameImageUrls).toBeUndefined();
   });
 
+  it('sends a reference picture’s address only for a model whose Enhance looks at it', () => {
+    const draft = {
+      ...createDefaultCreationDraft('video'),
+      prompt: '@hero runs across the roof',
+      references: [
+        imageReference({ url: 'https://cdn.example.com/hero.png', handle: '@hero', displayName: 'Hero' }),
+        // Not uploaded yet: named, and the server tells the writer it cannot see it.
+        imageReference({ url: 'file:///roof.png', handle: '@roof', displayName: 'Roof' }),
+      ],
+    };
+    expect(buildPromptEnhancementRequest({ ...draft, model: 'kling-4.5-preview' as const }).context?.elementReferences).toEqual([
+      { handle: '@hero', displayName: 'Hero', imageUrl: 'https://cdn.example.com/hero.png' },
+      { handle: '@roof', displayName: 'Roof' },
+    ]);
+    expect(buildPromptEnhancementRequest({ ...draft, model: 'seedance-2' as const }).context?.elementReferences).toEqual([
+      { handle: '@hero', displayName: 'Hero' },
+      { handle: '@roof', displayName: 'Roof' },
+    ]);
+  });
+
   // Product decision 19: a multi-shot run's Enhance works on one shot, as each shot's on the web.
   describe('a shot’s enhancement', () => {
     const story = () => ({
@@ -1186,9 +1213,10 @@ describe('nameUnnamedReferences', () => {
   });
 });
 
-// Kling 3.0 takes a clip only under a handle. A clip that reaches the draft without one of its own is named
-// past every handle the words mention (withClipHandles); a clip the creator adds or renames may take a
-// mentioned handle nothing answers to, unless a clip still waits for its own back (withCreatorClipHandle).
+// Kling 3.0 takes a clip only under a handle, and every model whose catalog names its clips or tracks takes
+// them by one. A clip that reaches the draft without one of its own is named past every handle the words
+// mention (withClipHandles, and withTrackHandles for a track); one the creator adds or renames may take a
+// mentioned handle nothing answers to, unless a clip still waits for its own back (withCreatorMediaHandle).
 describe('clip handles', () => {
   const clip = (id: string, extra: Partial<MediaDraft> = {}): MediaDraft => ({
     id, kind: 'video', url: `https://cdn.example.com/${id}.mp4`, fileName: `${id}.mp4`, displayName: 'Reference Video', ...extra,
@@ -1206,7 +1234,7 @@ describe('clip handles', () => {
   it('gives a clip the creator adds a mentioned handle nothing answers to', () => {
     const draft = kling({ prompt: '@reference_video spins', referenceVideos: [clip('kept', { handle: '@spin' })] });
 
-    expect(withCreatorClipHandle(draft, clip('new'))).toMatchObject({ handle: '@reference_video' });
+    expect(withCreatorMediaHandle(draft, clip('new'))).toMatchObject({ handle: '@reference_video' });
   });
 
   it('keeps the mentions free for a clip waiting for its handle back, and never marks the creator’s own', () => {
@@ -1216,7 +1244,7 @@ describe('clip handles', () => {
       referenceVideos: [clip('restored', { handle: '@reference_video', handleStandIn: true })],
     });
 
-    const added = withCreatorClipHandle(waiting, clip('new', { handleStandIn: true }));
+    const added = withCreatorMediaHandle(waiting, clip('new', { handleStandIn: true }));
 
     expect(added.handle).toBe('@reference_video_3');
     expect(added.handleStandIn).toBeUndefined();
@@ -1228,7 +1256,88 @@ describe('clip handles', () => {
       referenceVideos: [clip('jump', { displayName: 'Jump', handle: '@jump' }), clip('restored', { handle: '@reference_video', handleStandIn: true })],
     });
 
-    expect(withCreatorClipHandle(draft, { ...draft.referenceVideos[0], displayName: 'Jump' }).handle).toBe('@jump');
+    expect(withCreatorMediaHandle(draft, { ...draft.referenceVideos[0], displayName: 'Jump' }).handle).toBe('@jump');
+  });
+
+  describe('a track’s', () => {
+    const track = (id: string, extra: Partial<MediaDraft> = {}): MediaDraft => ({
+      id, kind: 'audio', url: `https://cdn.example.com/${id}.mp3`, fileName: `${id}.mp3`, displayName: 'Beat', ...extra,
+    });
+
+    it('is made as a clip’s is, past the handles the clips and pictures hold', () => {
+      const draft = kling({
+        prompt: 'Cut on @beat_2',
+        referenceVideos: [clip('beat', { handle: '@beat' })],
+        referenceAudios: [track('one'), track('two', { displayName: 'Voice', handle: '@voice' })],
+      });
+
+      expect(videoDraftHandles(draft)).toEqual(['@beat', '@voice']);
+      expect(withTrackHandles(draft).map((item) => [item.handle, item.handleStandIn])).toEqual([['@beat_3', true], ['@voice', undefined]]);
+      // A clip is named past the tracks' handles too.
+      expect(withClipHandles({ ...draft, referenceVideos: [clip('late', { displayName: 'Voice' })] })[0].handle).toBe('@voice_2');
+    });
+
+    it('is the creator’s own once they add it, past the mentions a restored clip or track may still take back', () => {
+      const draft = kling({ prompt: 'Cut on @beat', referenceVideos: [clip('spin', { handle: '@spin' })] });
+      expect(withCreatorMediaHandle(draft, track('new', { handleStandIn: true }))).toMatchObject({ handle: '@beat' });
+      expect(withCreatorMediaHandle(draft, track('new', { handleStandIn: true })).handleStandIn).toBeUndefined();
+
+      // A track that waits for its handle back keeps the mentions free from a clip, and a clip from a track.
+      const waiting = kling({ prompt: 'Cut on @drop', referenceAudios: [track('restored', { handle: '@beat', handleStandIn: true })] });
+      expect(withCreatorMediaHandle(waiting, clip('drop', { displayName: 'Drop' })).handle).toBe('@drop_2');
+      expect(withCreatorMediaHandle({ ...waiting, referenceAudios: [] }, clip('drop', { displayName: 'Drop' })).handle).toBe('@drop');
+    });
+
+    it('follows its name, given only where the model takes tracks by one or it holds one already', () => {
+      expect(renameMediaDraft(track('one'), 'Drop').handle).toBeUndefined();
+      expect(renameMediaDraft(track('one'), 'Drop', true).handle).toBe('@drop');
+      expect(renameMediaDraft(track('one', { handle: '@beat' }), 'Drop').handle).toBe('@drop');
+    });
+  });
+});
+
+// A remix's draft is the original's fields and those the creator changed while it was read, and one prompt
+// names its pictures, clips, tracks and subjects from one set. The app named clips past pictures whoever's
+// they were, so an original's picture took "@dance" from the clip the creator's words meant (2026-12-28 review).
+describe('a remix merged with what the creator added while its source was read', () => {
+  const picture = (id: string): MediaDraft => ({ ...imageReference(), id, displayName: 'Dance', handle: '@dance' });
+  const clip = (id: string, fields: Partial<MediaDraft> = {}): MediaDraft => ({ ...videoReference(), id, displayName: 'Dance', handle: '@dance', ...fields });
+  const draft = (fields: Partial<VideoCreationDraft>): VideoCreationDraft => ({ ...createDefaultCreationDraft('video'), prompt: 'Follow @dance along the harbour', ...fields });
+  const merge = (source: VideoCreationDraft, edits: Partial<VideoCreationDraft>) => {
+    const merged = withRemixSidesNamed({ ...source, ...edits }, source, new Set(Object.keys(edits)));
+    return {
+      pictures: merged.references.map((item) => [item.id, item.handle]),
+      clips: merged.referenceVideos.map((item) => [item.id, item.handle]),
+      tracks: merged.referenceAudios.map((item) => [item.id, item.handle]),
+      subjects: videoSubjects(merged).map((subject) => [subject.id, subject.handle, subject.images.map((image) => image.handle)]),
+    };
+  };
+
+  it('keeps the handle on the creator’s clip while their words stay, and names the original’s picture past it', () => {
+    expect(merge(draft({ references: [picture('theirs')] }), { referenceVideos: [clip('mine')], prompt: 'She moves like @dance' }))
+      .toEqual({ pictures: [['theirs', '@dance_2']], clips: [['mine', '@dance']], tracks: [], subjects: [] });
+  });
+
+  it('keeps it on the original’s clip where its words come back, and names the creator’s picture past it', () => {
+    expect(merge(draft({ referenceVideos: [clip('theirs')] }), { references: [picture('mine')] }))
+      .toEqual({ pictures: [['mine', '@dance_2']], clips: [['theirs', '@dance']], tracks: [], subjects: [] });
+  });
+
+  it('goes by the shots on a multi-shot run, and names a subject’s pictures with it', () => {
+    const shots = (prompt: string) => ({ isMultiShot: true, prompt: '', multiPrompts: [{ id: 's1', prompt, duration: 5 }] });
+    const theirs = { id: 'theirs', displayName: 'Dance', handle: '@dance', images: [picture('front'), picture('side')] };
+    expect(merge(draft({ ...shots('Follow @dance'), subjects: [theirs] }), { ...shots('She moves like @dance'), referenceVideos: [clip('mine')] }))
+      .toEqual({ pictures: [], clips: [['mine', '@dance']], tracks: [], subjects: [['theirs', '@dance_2', ['@dance_2', '@dance_2']]] });
+    // The words the run does not read say nothing about whose they are.
+    expect(merge(draft({ ...shots('Follow @dance'), references: [picture('theirs')] }), { prompt: 'She moves like @dance', referenceVideos: [clip('mine')] }).clips)
+      .toEqual([['mine', '@dance_2']]);
+  });
+
+  it('takes no handle the words mention, and is the same draft where nothing is shared', () => {
+    const source = draft({ references: [picture('theirs')] });
+    expect(merge(source, { referenceVideos: [clip('mine')], prompt: 'She moves like @dance, then @dance_2' }).pictures).toEqual([['theirs', '@dance_3']]);
+    const apart = { ...source, referenceVideos: [clip('mine', { displayName: 'Walk', handle: '@walk' })] };
+    expect(withRemixSidesNamed(apart, source, new Set(['referenceVideos']))).toBe(apart);
   });
 });
 
@@ -1396,6 +1505,16 @@ describe('a remix’s empty input slots', () => {
 
     const tracked = fillRemixInputSlot(second, 'slot-4', [upload('voice.mp3', 'audio', 6)]);
     expect(tracked.referenceAudios).toEqual([expect.objectContaining({ displayName: 'Reference audio 1', url: 'https://cdn.example.com/voice.mp3' })]);
+    expect(tracked.referenceAudios[0].handle).toBeUndefined();
+    // Named as a track the creator adds, where the model names tracks; and for its box where the prompt mentions it.
+    expect(fillRemixInputSlot(second, 'slot-4', [upload('voice.mp3', 'audio', 6)], { namesTracks: true }).referenceAudios[0])
+      .toMatchObject({ displayName: 'Reference audio 1', handle: '@reference_audio_1' });
+    const mentioned = { ...second, inputSlots: [{ id: 'slot-6', kind: 'audio' as const, role: 'reference_audio' as const, handle: '@beat', name: 'Reference audio 1' }] };
+    expect(fillRemixInputSlot(mentioned, 'slot-6', [upload('voice.mp3', 'audio', 6)], { namesTracks: true }).referenceAudios[0])
+      .toMatchObject({ displayName: 'beat', handle: '@beat' });
+    // A box whose handle a clip answers to by now gives the track one of its own.
+    const taken = { ...mentioned, inputSlots: mentioned.inputSlots.map((slot) => ({ ...slot, handle: '@dance' })) };
+    expect(fillRemixInputSlot(taken, 'slot-6', [upload('voice.mp3', 'audio', 6)], { namesTracks: true }).referenceAudios[0].handle).toBe('@dance_2');
 
     const subject = fillRemixInputSlot(tracked, 'slot-5', [upload('maya-1.png'), upload('maya-2.png')]);
     expect(videoSubjects(subject)).toEqual([expect.objectContaining({ displayName: 'maya', handle: '@maya' })]);
@@ -1569,6 +1688,17 @@ describe('a remix’s empty input slots', () => {
     // Kling 3.0's do: the clip answers the box, as it does before the model is known.
     expect(kept({ clipsTakeHandles: true })).toEqual([]);
     expect(kept()).toEqual([]);
+
+    // Where the model reads a clip by its number, an empty box says it is one, as a clip the run sends does.
+    // Told only the handle, Enhance gave a dropped "@dance" back as an order to preserve the whole clip.
+    const empty = { ...held, referenceVideos: [] };
+    const box = (draft: VideoCreationDraft, remixSlots?: { clipsTakeHandles: boolean }) => (
+      buildPromptEnhancementRequest(draft, { remixSlots }).context?.elementReferences
+    );
+    expect(box(empty, { clipsTakeHandles: true })).toEqual([{ handle: '@dance', displayName: 'dance', kind: 'video' }]);
+    expect(box(empty, { clipsTakeHandles: false })).toEqual([{ handle: '@dance', displayName: 'dance' }]);
+    // Kling 3.0 reads its clips by their names, as it does pictures.
+    expect(box({ ...empty, model: 'kling-3.0-video' }, { clipsTakeHandles: true })).toEqual([{ handle: '@dance', displayName: 'dance' }]);
   });
 
   // The notice stayed for as long as any box was empty, a box nobody mentions included (2026-11-03).

@@ -1,3 +1,4 @@
+import { copyEach } from '@/lib/copy-each';
 import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
@@ -58,7 +59,6 @@ import {
 import type { ShowcaseVisibility } from '@/lib/showcase';
 import {
   copyCreationToPost,
-  copyEach,
   copyStagedUploadToPost,
   discardPostFiles,
   newPostFiles,

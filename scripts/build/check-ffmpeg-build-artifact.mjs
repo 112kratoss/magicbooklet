@@ -42,7 +42,11 @@ export const ALLOWED_INLINED_ROOT_PATH_PATTERN = /^\/ROOT\/(?:$|node_modules\/ne
 export const FFMPEG_REQUIRED_ROUTE_MANIFESTS = [
   'app/api/cron/backend-jobs/route.js.nft.json',
   'app/api/cron/generation-completions/route.js.nft.json',
+  // A layout's clip, drawn and encoded on the server.
+  'app/api/cron/layout-export-draw/route.js.nft.json',
   'app/api/cron/media-preview-repair/route.js.nft.json',
+  // A video edit's film, read and written on the server.
+  'app/api/cron/video-edit-film/route.js.nft.json',
   'app/api/generate/route.js.nft.json',
   'app/api/generate-video/route.js.nft.json',
   'app/api/generations/route.js.nft.json',
@@ -284,6 +288,26 @@ export async function verifySharpBuildArtifact(serverAppDirectory) {
   return { needsLibrary: needsLibrary.length };
 }
 
+// @napi-rs/canvas loads its engine (Skia, a .node of some 30 MB) from a package named for the machine,
+// by a require it works out as it runs. One that is not shipped fails only when the first film is drawn,
+// so the route that draws one must carry it, and nothing else should: it is most of a function's size.
+const CANVAS_PATTERN = /@napi-rs\/canvas\/js-binding\.js$/;
+const CANVAS_ENGINE_PATTERN = /@napi-rs\/canvas-[^/]+\/skia\.[^/]+\.node$/;
+const CANVAS_ROUTE = 'api/cron/video-edit-film/route.js.nft.json';
+
+export async function verifyCanvasBuildArtifact(serverAppDirectory) {
+  const wrong = [];
+  for (const manifest of await collectTraceManifests(serverAppDirectory)) {
+    const { files = [] } = JSON.parse(await readFile(manifest, 'utf8'));
+    const [module, engine] = [CANVAS_PATTERN, CANVAS_ENGINE_PATTERN].map((pattern) => files.some((file) => pattern.test(file.replaceAll('\\', '/'))));
+    const name = path.relative(serverAppDirectory, manifest).replaceAll('\\', '/');
+    if (name === CANVAS_ROUTE ? !(module && engine) : module || engine) wrong.push(`${name}: ${module || engine ? 'ships the canvas and should not, or ships it without its engine' : 'does not ship the canvas'}`);
+  }
+  if (wrong.length > 0) {
+    throw new Error(`The drawing engine of video edits' films is shipped wrongly:\n  ${wrong.join('\n  ')}\nSee CANVAS_TRACE in next.config.ts, and what imports video-edit-film-make.ts.`);
+  }
+}
+
 async function main() {
   const result = await verifyFfmpegBuildArtifact();
   console.log(
@@ -298,6 +322,9 @@ async function main() {
     `sharp's libvips library is traced beside its native binding in all `
     + `${sharp.needsLibrary} route bundle(s) that load it.`,
   );
+
+  await verifyCanvasBuildArtifact(path.join(process.cwd(), '.next', 'server', 'app'));
+  console.log('The canvas films are drawn on is shipped with its engine to their route, and to no other.');
 }
 
 if (startedAsProgram(import.meta.url)) {

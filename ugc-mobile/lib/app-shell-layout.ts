@@ -279,8 +279,8 @@ export function tabContentBottomRoom(shell: AppShellLayout, bottomInset: number)
  * sidebar stays beside pushed screens; "Covering stays for the reel, Create,
  * the composer, onboarding and sign-in"). The tabs draw their own shell, and
  * the full-screen surfaces cover the navigation as they cover the dock: the
- * reel, Create's creator screens, the post composer, onboarding, the sign-in
- * wall and update-required. The composer holds a draft behind a leave guard,
+ * reel, a project's shots, Create's creator screens, the post composers,
+ * onboarding, the sign-in wall and update-required. The composer holds a draft behind a leave guard,
  * so no rail of tab presses stands beside it. Every other screen pushed over
  * the tabs opens beside the navigation, in the room the tab screens have
  * (`rootRouteStandsBeside`).
@@ -291,6 +291,8 @@ export const ROOT_ROUTES_KEEPING_THE_WINDOW: readonly string[] = [
   'create/[tool]',
   'post/new',
   'post/together',
+  'post/project',
+  'post/shots/[id]',
   'onboarding',
   'auth',
   'join',

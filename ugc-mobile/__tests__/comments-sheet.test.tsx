@@ -15,10 +15,12 @@ import {
   PostComments,
   type PostCommentsHandle,
 } from '../components/comments-sheet';
+import { OverlayHost } from '../components/overlay-host';
 import { registerActionSheetPresenter, type ActionSheetRequest } from '../lib/action-sheet';
 import { ApiError } from '../lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import type { PostComment, PostCommentsResponse } from '../lib/types';
+import { FollowingTextInput, followingTextInput } from './mocks/following-text-input';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
@@ -145,7 +147,7 @@ vi.mock('react-native', () => ({
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   TextInput: React.forwardRef((props: MockProps, ref: React.ForwardedRef<{ focus: typeof mocks.composerFocus }>) => {
     React.useImperativeHandle(ref, () => ({ focus: mocks.composerFocus }));
-    return React.createElement('textinput', props);
+    return React.createElement(followingTextInput.on ? FollowingTextInput : 'textinput', props);
   }),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => ({ width: mocks.windowWidth, height: 844 }),
@@ -406,6 +408,7 @@ async function postFromComposer(root: renderer.ReactTestInstance, body: string) 
 }
 
 beforeEach(() => {
+  followingTextInput.reset();
   authUser = { id: 'viewer-1' };
   pages = [];
   replyPages = [];
@@ -1547,6 +1550,34 @@ describe('comments sheet', () => {
       pressable(tree.root, 'Hide replies').props.onPress();
     });
     expect(repliesQuery('comment-1')).toMatchObject({ enabled: false });
+  });
+
+  // The words are held above the overlay host, which draws the sheet a commit after the key that changed them.
+  // The composer went back to the words before every key, then to the new ones, and Android's caret slipped a
+  // place back at each key inside them (emulator, 2026-12-28).
+  it('is never set back to the words before a key, drawn by the overlay host as in the app', async () => {
+    followingTextInput.on = true;
+    pages = [page([comment({ replyCount: 1 })])];
+    replyPages = [page([comment({ id: 'reply-1', parentId: 'comment-1', author: { id: 'creator-3', username: 'robin', displayName: 'Robin', avatarUrl: null } })])];
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<OverlayHost>{sheetElement()}</OverlayHost>);
+    });
+    for (const words of ['Nce', 'Nice']) {
+      renderer.act(() => { composerInput(tree.root).props.onChangeText(words); });
+      expect(composerInput(tree.root).props.value).toBe(words);
+    }
+    expect(followingTextInput.setTo).toEqual([]);
+
+    // What the sheet writes itself still reaches the field: the empty box once a comment is sent, and a reply's handle.
+    createPostComment.mockResolvedValue({ comment: comment({ id: 'comment-2', body: 'Nice' }), commentCount: 2 });
+    await renderer.act(async () => { await pressable(tree.root, 'Post comment').props.onPress(); });
+    expect(createPostComment).toHaveBeenCalledTimes(1);
+    expect(composerInput(tree.root).props.value).toBe('');
+    renderer.act(() => { pressable(tree.root, 'View 1 reply').props.onPress(); });
+    renderer.act(() => { pressable(tree.root, 'Reply to @robin').props.onPress(); });
+    expect(composerInput(tree.root).props.value).toBe('@robin ');
+    expect(followingTextInput.setTo).toEqual(['', '@robin ']);
   });
 
   it('labels the composer for the reply being written', () => {

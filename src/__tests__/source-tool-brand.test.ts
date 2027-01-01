@@ -97,6 +97,21 @@ describe('madeWithBadge', () => {
       .toMatchObject({ platform: 'Magic Booklet', model: 'Seedance 2 Mini' });
   });
 
+  // A project's shots, and a post of several creations, can each have a model of their own: the card
+  // said "GPT Image 2.6" for a film that was mostly another's (simulator, 2026-12-23).
+  it('says how many more models a post was made with here', () => {
+    const made = (...models: (string | null)[]) => ({ sourceTools: models.map((modelLabel) => ({ toolLabel: 'magicbooklet', toolSlug: 'magicbooklet', modelLabel })) });
+    expect(madeWithBadge(made('GPT Image 2.6', 'Kling 4.5 Preview'), null)).toMatchObject({
+      platform: 'Magic Booklet',
+      model: 'GPT Image 2.6 +1',
+      accessibilityLabel: 'Made with GPT Image 2.6 and 1 more model in Magic Booklet',
+    });
+    expect(madeWithBadge(made('A', 'B', 'C'), null)).toMatchObject({ model: 'A +2', accessibilityLabel: 'Made with A and 2 more models in Magic Booklet' });
+    // One model twice, a row that names none, and another tool's model add nothing.
+    expect(madeWithBadge(made('A', 'A', null), null)).toMatchObject({ model: 'A' });
+    expect(madeWithBadge({ sourceTools: [...made('A').sourceTools, { toolLabel: 'Runway', toolSlug: 'runway', modelLabel: 'Gen-4.5' }] }, null)).toMatchObject({ model: 'A' });
+  });
+
   it('names the platform and the model it was made with elsewhere', () => {
     expect(madeWithBadge({ sourceTools: [{ toolLabel: 'Runway', toolSlug: 'runway', modelLabel: 'Gen-4.5' }] }, null)).toMatchObject({
       platform: 'Runway',

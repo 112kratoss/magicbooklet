@@ -221,6 +221,7 @@
       "path": "/api/generations",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "note": "prompt is what the row holds, which a creation made before 2026-12-28 holds cut at 5,000 characters. whole_prompt is sent beside it only for such a creation whose run kept the prompt it was sent (src/lib/whole-saved-prompt.ts): read it to make the creation again, and prompt to match a recipe's exact-prompt item.",
       "response": {
         "generations": [
           {
@@ -536,7 +537,7 @@
       "path": "/api/generations/:generationId/finish",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "note": "A Seedance 2.5 preview's finish (owner, 2026-12-16: Kie's draft mode, named Preview; ugc-mobile/lib/seedance-preview/, read by both clients with parseSeedancePreviewFinishOffer). Only the creation's owner may ask. A preview that succeeded is offered 1080p and 4K for Kie's 7 days less 30 minutes from its start; each option's price is what a direct run of the preview's recipe at that resolution costs, read from the published catalog. A creation listed with seedance_preview: true (GET /api/generations) is a preview.",
+      "note": "A preview's finish (owner, 2026-12-16 for Seedance 2.5, 2026-12-26 for Kling 4.5 Preview: Kie's draft mode, named Preview; ugc-mobile/lib/seedance-preview/, read by both clients with parseSeedancePreviewFinishOffer). Only the creation's owner may ask. A Seedance 2.5 preview that succeeded is offered 1080p and 4K for Kie's 7 days less 30 minutes from its start, a Kling 4.5 one 1080p alone for 14 days less 30 minutes; each option's price is what a direct run of the preview's recipe at that resolution costs, read from the published catalog. A creation listed with seedance_preview: true (GET /api/generations) is a preview.",
       "response": {
         "generationId": "generation-preview-1",
         "state": "open",
@@ -556,6 +557,19 @@
         ]
       },
       "responseVariants": {
+        "kling": {
+          "generationId": "generation-preview-2",
+          "state": "open",
+          "closesAt": "2027-01-09T09:30:00.000Z",
+          "catalogRevision": "catalog-rev-1",
+          "options": [
+            {
+              "resolution": "1080p",
+              "label": "1080p",
+              "costCredits": 221
+            }
+          ]
+        },
         "closed": {
           "generationId": "generation-preview-1",
           "state": "closed",
@@ -582,7 +596,7 @@
         "notAPreview": {
           "status": 409,
           "response": {
-            "error": "Only a Seedance 2.5 preview can be finished.",
+            "error": "Only a preview can be finished.",
             "code": "NOT_A_PREVIEW"
           }
         }
@@ -613,6 +627,13 @@
           "status": 400,
           "response": {
             "error": "Choose 1080p or 4K.",
+            "code": "INVALID_REQUEST"
+          }
+        },
+        "resolutionNotOffered": {
+          "status": 400,
+          "response": {
+            "error": "Choose 1080p.",
             "code": "INVALID_REQUEST"
           }
         },
@@ -3661,6 +3682,13 @@
             "error": "Template results cannot be remixed. Use the template again to make another.",
             "code": "TEMPLATE_RESULT_NOT_REMIXABLE"
           }
+        },
+        "editedFilm": {
+          "status": 400,
+          "response": {
+            "error": "This film was cut in Edit, so it has no prompt to start from.",
+            "code": "EDITED_FILM_NOT_REMIXABLE"
+          }
         }
       }
     },
@@ -3918,7 +3946,7 @@
         ]
       },
       "project": {
-        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId); a final cut that cannot be used is refused with field finalCut, so the client asks for the file again. The recipe is free and holds every shot's exact prompt, named by its shot. A project is dated the day it is first public or shared by link, once: createdAt moves then and never again. Every list, and an unlock's row, answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it (creationDeleted in its place where that creation has been deleted, and neither where it is archived); an unlock's detail answers every item in mediaItems, for the recipe names them.",
+        "rule": "A create whose form carries project=true beside generationIds makes a project (owner 2026-12-23): a post of several creations with room for a longer work. generationIds holds 1 to 50 of the account's own finished creations, its shots, in play order; shotTitles is a JSON array of the same length, each a title of at most 80 characters or null; finalCut, where there is one, is a JSON object naming one picture or clip staged through the ordinary upload (storagePath, originalName, contentType, durationSeconds), which stands before the shots and is the cover. Everything a post of several creations is held to holds here, in the same words and codes, and a refusal of one creation names it (generationId); a final cut that cannot be used is refused with field finalCut, so the client asks for the file again. The recipe is free and holds every shot's exact prompt, named by its shot. A project is dated the day it is first public or shared by link, once: createdAt moves then and never again. Every list, and an unlock's row, answers a project as a post of one item, its cover, which carries project (shotCount, hasFinalCut): a client that knows nothing of projects draws an ordinary post. The post page and the owner's editor read answer projectShots too, the shots in order, each with shotTitle where it has one and its creation as any item of a post of several has it (creationDeleted in its place where that creation has been deleted, and neither where it is archived); an unlock's detail answers every item in mediaItems, for the recipe names them, and isProject, true whichever version of the recipe it holds: the media of a version its holder took name no shot.",
         "request": {
           "project": "true",
           "generationIds": "[\"gen-1\",\"gen-2\"]",
@@ -4153,6 +4181,20 @@
         }
       }
     },
+    "getWelcomeOffer": {
+      "method": "GET",
+      "path": "/api/credits/welcome/offer",
+      "auth": "none",
+      "cacheControl": "public, max-age=0, s-maxage=60, stale-while-revalidate=60",
+      "response": {
+        "credits": 60
+      },
+      "responseVariants": {
+        "noOffer": {
+          "credits": null
+        }
+      }
+    },
     "listSourceTools": {
       "method": "GET",
       "path": "/api/source-tools",
@@ -4377,6 +4419,91 @@
         "costCredits": 8
       }
     },
+    "quoteGenerationModels": {
+      "method": "POST",
+      "path": "/api/generation-models/quotes",
+      "auth": "none",
+      "cacheControl": "private, no-store",
+      "maxQuotes": 48,
+      "request": {
+        "quotes": [
+          {
+            "schemaVersion": 2,
+            "kind": "image",
+            "modelId": "nano-banana-2",
+            "settings": {
+              "aspectRatio": "1:1",
+              "resolution": "1K",
+              "outputFormat": "jpg"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          },
+          {
+            "schemaVersion": 2,
+            "kind": "video",
+            "modelId": "hailuo-2.3",
+            "settings": {
+              "aspectRatio": "Auto",
+              "mode": "standard",
+              "resolution": "768P",
+              "duration": "6",
+              "referenceMode": "frames"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          }
+        ]
+      },
+      "response": {
+        "quotes": [
+          {
+            "ok": true,
+            "quote": {
+              "modelId": "nano-banana-2",
+              "catalogRevision": "catalog-rev-1",
+              "normalizedSettings": {
+                "aspectRatio": "1:1",
+                "resolution": "1K",
+                "outputFormat": "jpg",
+                "googleSearch": false
+              },
+              "costCredits": 8
+            }
+          },
+          {
+            "ok": false,
+            "status": 422,
+            "code": "INVALID_MODEL_SETTINGS",
+            "error": "Some model settings are no longer available.",
+            "fieldErrors": {
+              "startFrame": "Start frame requires at least 1.",
+              "images": "Hailuo 2.3 requires a start image."
+            }
+          }
+        ]
+      }
+    },
     "listPresets": {
       "method": "GET",
       "path": "/api/presets",
@@ -4392,7 +4519,7 @@
         "limit": 300,
         "windowSeconds": 600
       },
-      "note": "Only templates live on the platform whose model that platform's catalog offers. Never a model, setting, prompt or slot.",
+      "note": "Only templates live on the platform whose model that platform's catalog offers. Never a model, setting, prompt or slot. studioTemplates: the studio's own templates, whose cards ship with the apps, that are switched on in the console, by id; left out when the server could not read it, and the app then goes by the last answer it had, or shows them all.",
       "response": {
         "presets": [
           {
@@ -4503,11 +4630,23 @@
             },
             "staged": false
           }
+        ],
+        "studioTemplates": [
+          "anime-studio",
+          "in-the-hood",
+          "manga-to-anime"
         ]
       },
       "responseVariants": {
         "none": {
           "presets": []
+        },
+        "oneSwitchedOff": {
+          "presets": [],
+          "studioTemplates": [
+            "anime-studio",
+            "manga-to-anime"
+          ]
         }
       }
     },
@@ -4584,6 +4723,63 @@
         }
       },
       "responseVariants": {
+        "makerAskedAbout": {
+          "preset": {
+            "slug": "cosplay-transition",
+            "version": 3,
+            "name": "Cosplay transition",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 30
+              }
+            ],
+            "price": {
+              "credits": 168,
+              "followsLength": false,
+              "sampleSeconds": null
+            },
+            "staged": false,
+            "aiMaker": "Future Labs"
+          }
+        },
         "stagedForTester": {
           "preset": {
             "slug": "cosplay-transition",
@@ -4923,6 +5119,10 @@
             "quotedCredits": 100,
             "frame": null,
             "video": null,
+            "updates": [
+              { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+              { "at": "2026-12-21T06:30:04.000Z", "text": "Waiting for credits. Everything made so far is kept." }
+            ],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": null
           },
@@ -4961,6 +5161,7 @@
               "generationId": "66666666-6666-4666-8666-666666666666",
               "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
             },
+            "updates": [],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": "2026-12-21T06:34:10.000Z"
           }
@@ -4984,7 +5185,7 @@
       "headers": {
         "Idempotency-Key": "a UUID made once per scene and sent, with the body's idempotencyKey, on every retry of it"
       },
-      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is and each a file of the person's own. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
+      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. editIfRefused is the tick box above the button: true, or left out, edits a refused scene and sends it again; false ends the run at its first refusal with nothing edited. An idea is at most 20000 characters, line breaks kept, and a longer one is refused, never cut. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, IDEA_TOO_LONG, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is and each a file of the person's own. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
       "request": {
         "idempotencyKey": "11111111-1111-4111-8111-111111111111",
         "idea": "one punch man vs luffy, rooftop at sunset",
@@ -4992,6 +5193,7 @@
           "durationSeconds": 10,
           "quality": "480p"
         },
+        "editIfRefused": true,
         "startFrame": {
           "url": "https://project.supabase.co/storage/v1/object/sign/uploads/user-1/frame.jpg?token=signed",
           "storagePath": "user-1/frame.jpg"
@@ -5009,7 +5211,7 @@
           "aspectRatio": "16:9",
           "pictures": [],
           "status": "writing",
-          "stageLabel": "Writing the scene",
+          "stageLabel": "Writing your story",
           "idea": "one punch man vs luffy, rooftop at sunset",
           "settings": {
             "durationSeconds": 10,
@@ -5025,6 +5227,9 @@
           "quotedCredits": 100,
           "frame": null,
           "video": null,
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": null
         }
@@ -5066,6 +5271,10 @@
               "generationId": "66666666-6666-4666-8666-666666666666",
               "url": null
             },
+            "updates": [
+              { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+              { "at": "2026-12-21T06:31:20.000Z", "text": "Filming all 10 seconds. This usually takes a few minutes." }
+            ],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": null
           },
@@ -5099,6 +5308,13 @@
           "body": {
             "code": "IDEA_REQUIRED",
             "error": "Type an idea for the scene."
+          }
+        },
+        "ideaTooLong": {
+          "status": 400,
+          "body": {
+            "code": "IDEA_TOO_LONG",
+            "error": "Your text is 1 character too long."
           }
         },
         "startFrameRequired": {
@@ -5162,7 +5378,7 @@
       "path": "/api/anime-studio/runs/:runId",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. A scene is read, and resumed, under the template it was made with: asked for as another's, it is not found. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia).",
+      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. A scene is read, and resumed, under the template it was made with: asked for as another's, it is not found. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia). A clip filmed at 480p is its model's Preview: video.preview, sent on such a clip alone, names the model and when it was filmed, and the clip can be made final in 1080p through getSeedancePreviewFinish and startSeedancePreviewFinish under its generationId.",
       "response": {
         "run": {
           "id": "44444444-4444-4444-8444-444444444444",
@@ -5197,8 +5413,45 @@
           },
           "video": {
             "generationId": "66666666-6666-4666-8666-666666666666",
-            "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
+            "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed",
+            "preview": {
+              "model": "kling-4.5-preview",
+              "createdAt": "2026-12-21T06:31:20.000Z"
+            }
           },
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+            {
+              "at": "2026-12-21T06:30:40.000Z",
+              "text": "The script is ready: “Rooftop Duel”.",
+              "credits": 2,
+              "details": [
+                { "label": "The story", "text": "Two fighters settle it at sunset." },
+                { "label": "What they say", "text": "THE BALD HERO: まじなぐり (Serious punch)" }
+              ]
+            },
+            {
+              "at": "2026-12-21T06:31:20.000Z",
+              "text": "The first frame is ready.",
+              "credits": 10,
+              "media": {
+                "kind": "image",
+                "generationId": "55555555-5555-4555-8555-555555555555",
+                "url": "https://project.supabase.co/storage/v1/object/sign/generated_images/user-1/frame.png?token=signed"
+              }
+            },
+            {
+              "at": "2026-12-21T06:34:10.000Z",
+              "text": "Your clip is ready.",
+              "credits": 88,
+              "details": [{ "label": "Made with", "text": "Kling 4.5 Preview" }, { "label": "Took", "text": "2:50" }],
+              "media": {
+                "kind": "video",
+                "generationId": "66666666-6666-4666-8666-666666666666",
+                "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
+              }
+            }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": "2026-12-21T06:34:10.000Z"
         }
@@ -5262,6 +5515,10 @@
             "generationId": "66666666-6666-4666-8666-666666666666",
             "url": null
           },
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+            { "at": "2026-12-21T06:35:00.000Z", "text": "Carrying on from where it stopped." }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": null
         }

@@ -18,7 +18,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Sparkles, X } from 'lucide-react-native';
+import { Sparkles, Square, SquareCheck, X } from 'lucide-react-native';
 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import type { NativeMenuTrigger } from '@/components/native-menu-types';
@@ -713,7 +713,9 @@ export type SegmentedControlOption<Value extends string> = {
  * beside a title or another control. A label stays on one line and truncates
  * where it does not fit, as UIKit's own control does: it never shrinks, since
  * React Native 0.83 reads no `minimumFontScale` and a shrinking label had no
- * floor but 4pt.
+ * floor but 4pt. `fill="by-content"` fills the row too and gives each segment
+ * the room its label needs, as UIKit's `apportionsSegmentWidthsByContent` does,
+ * for labels of unlike length that equal parts would cut.
  *
  * Choosing the segment already in use does nothing, and only a real change
  * ticks (`haptic.select`).
@@ -735,7 +737,7 @@ export function SegmentedControl<Value extends string>({
   /** Names the group for a screen reader: "Appearance", "Sort comments". */
   accessibilityLabel?: string;
   role?: 'radio' | 'tab';
-  fill?: boolean;
+  fill?: boolean | 'by-content';
   disabled?: boolean;
   /** Where the control sits: margins, `alignSelf`, a width. */
   style?: StyleProp<ViewStyle>;
@@ -784,7 +786,7 @@ export function SegmentedControl<Value extends string>({
               onChange(option.value);
             }}
             style={({ pressed }) => ({
-              flex: fill ? 1 : undefined,
+              ...(fill === 'by-content' ? { flexGrow: 1, flexShrink: 1 } : fill ? { flex: 1 } : null),
               minWidth: fill ? undefined : appTheme.touch.default,
               minHeight: SEGMENT_THUMB_HEIGHT,
               alignItems: 'center',
@@ -1467,6 +1469,39 @@ export function AppTextInput({
         </AppText>
       ) : null}
     </View>
+  );
+}
+
+/** A box to tick with its words beside it, the whole row the touch target. */
+export function CheckRow({ label, checked, onChange, disabled = false }: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const theme = useAppTheme();
+  const Box = checked ? SquareCheck : Square;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked, disabled }}
+      disabled={disabled}
+      onPress={() => {
+        haptic.select();
+        onChange(!checked);
+      }}
+      style={({ pressed }) => ({
+        minHeight: MIN_HIT_TARGET_PT,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: appTheme.spacing.gap,
+        opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      <Box color={checked ? theme.colors.primary : theme.colors.textSecondary} size={appTheme.icon.default} />
+      <AppText selectable={false} variant="bodySm" style={{ flex: 1 }}>{label}</AppText>
+    </Pressable>
   );
 }
 

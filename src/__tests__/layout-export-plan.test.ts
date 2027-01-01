@@ -100,6 +100,18 @@ describe('what does not fit the model', () => {
     ]);
   });
 
+  it('allows no frame past the longest or the shortest clip the model takes: the run measures it, and refuses', () => {
+    expect(layoutClipProblems({ duration: 15.04, fps: 24, aspect: '16:9' }, limits())).toEqual([
+      { kind: 'length', why: 'clipTooLong', shotSeconds: 15.04, setTo: 15 },
+    ]);
+    expect(layoutClipProblems({ duration: 1.96, fps: 24, aspect: '16:9' }, limits({ runLengths: [2, 3, 4], minClipSeconds: 2 }))).toEqual([
+      { kind: 'length', why: 'clipTooShort', shotSeconds: 1.96, setTo: 2 },
+    ]);
+    // 15.02 s is 360 frames, a clip of 15 s. And inside the two, a frame over a run's length still reads as that length.
+    expect(layoutClipProblems({ duration: 15.02, fps: 24, aspect: '16:9' }, limits())).toEqual([]);
+    expect(layoutClipProblems({ duration: 14.04, fps: 24, aspect: '16:9' }, limits())).toEqual([]);
+  });
+
   it('offers a shape the model has, of the same way up where it can', () => {
     expect(layoutClipProblems({ duration: 7, fps: 24, aspect: '2.39:1' }, limits())).toEqual([{ kind: 'shape', shotAspect: '2.39:1', setTo: '16:9' }]);
     expect(layoutClipProblems({ duration: 7, fps: 24, aspect: '9:16' }, limits({ aspects: ['16:9', '1:1'] }))).toEqual([

@@ -306,9 +306,8 @@ export function remixInputSlotHandles(slots: readonly Pick<RemixInputSlot, 'hand
 
 /**
  * What each creator reads off its chosen model to place a remix's empty slots and to tell which of
- * them are answered: whether that model's clips answer to an @handle (Kling 3.0's video elements),
- * and whether its tracks do (a model whose audio references are named). Unknown (undefined) places,
- * and counts, every clip and track.
+ * them are answered: whether that model's clips answer to an @handle, and whether its tracks do (a
+ * slot the catalog marks `supportsNaming`). Unknown (undefined) places, and counts, every clip and track.
  */
 export interface RemixSlotPlaceOptions {
   clipsTakeHandles?: boolean;
@@ -341,9 +340,10 @@ export function remixSlotAnsweringHandles(held: RemixHeldHandles, options: Remix
 /**
  * Whether the chosen model has a place for a slot: its role among those the model draws a box for
  * (`placedRoles`, read off the model by each creator; null, before the model is known, places every
- * role), and for a clip the prompt mentions by its handle, clips that answer to one. A plain clip
- * answers no mention (Seedance 2's), so on such a model a box for "@dance" held the run for a
- * mention its fill could never answer, on the web and in the app (2026-11-03): it has no place there.
+ * role), and for a clip or a track the prompt mentions by its handle, clips or tracks that answer to
+ * one. Where they take no name they answer no mention, so on such a model a box for "@dance" held the
+ * run for a mention its fill could never answer, on the web and in the app (2026-11-03): it has no
+ * place there.
  */
 export function remixInputSlotPlaced(
   slot: Pick<RemixInputSlot, 'role' | 'handle'>,
@@ -351,7 +351,10 @@ export function remixInputSlotPlaced(
   options: RemixSlotPlaceOptions = {},
 ): boolean {
   if (placedRoles && !placedRoles.has(slot.role)) return false;
-  return !(slot.role === 'reference_video' && slot.handle && options.clipsTakeHandles === false);
+  if (!slot.handle) return true;
+  if (slot.role === 'reference_video') return options.clipsTakeHandles !== false;
+  if (slot.role === 'reference_audio') return options.tracksTakeHandles !== false;
+  return true;
 }
 
 /**
@@ -440,18 +443,29 @@ export function remixSlotMentionsMessage(
  * box with nothing to answer (2026-11-03). A box the words do not mention has nothing to keep, and is
  * no reference the run has. A box once filled is its reference's, which the run sends under the same
  * handle. Each handle once, the run's first.
+ *
+ * A clip's or a track's box says it is one (`kind`) where the chosen model reads that kind by its number
+ * (`byNumber`), as each client says it of one it sends: the enhancer then writes the handle in the
+ * number's place, and never has all the file holds preserved (2026-12-28 review). Kling 3.0's clips are
+ * named elements, which it reads as it does pictures.
  */
-export function withRemixSlotEnhancerReferences(
-  references: readonly { handle: string; displayName: string }[],
-  slots: readonly Pick<RemixInputSlot, 'handle' | 'name'>[],
+export function withRemixSlotEnhancerReferences<T extends { handle: string; displayName: string }>(
+  references: readonly T[],
+  slots: readonly Pick<RemixInputSlot, 'kind' | 'handle' | 'name'>[],
   prompt: string | null | undefined,
-): Array<{ handle: string; displayName: string }> {
+  byNumber: { clips?: boolean; tracks?: boolean } = {},
+): Array<T | { handle: string; displayName: string; kind?: 'video' | 'audio' }> {
   const mentioned = promptHandles(prompt);
   const kept = new Set(references.map((reference) => reference.handle));
   const boxes = slots.flatMap((slot) => {
     if (!slot.handle || !mentioned.has(slot.handle) || kept.has(slot.handle)) return [];
     kept.add(slot.handle);
-    return [{ handle: slot.handle, displayName: remixSlotFillNaming(slot).displayName }];
+    const { kind } = slot;
+    return [{
+      handle: slot.handle,
+      displayName: remixSlotFillNaming(slot).displayName,
+      ...((kind === 'video' && byNumber.clips) || (kind === 'audio' && byNumber.tracks) ? { kind } : {}),
+    }];
   });
   return [...references, ...boxes];
 }

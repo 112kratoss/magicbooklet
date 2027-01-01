@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { MULTI_CREATION_MAX_ITEMS, MULTI_CREATION_WORDS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { MULTI_CREATION_WORDS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_MAX_SHOTS } from '@/lib/post-project-policy/post-project-policy';
 import {
   buildPostTogetherFormData,
   buildPostTogetherUpdate,
@@ -9,10 +10,11 @@ import {
   postTogetherItemsFromPost,
   postTogetherStory,
   readPostTogetherIds,
+  readProjectIds,
   suggestPostTogetherTitle,
   type PostTogetherItem,
 } from '@/lib/post-together-composer';
-import { postTogetherHref, postTogetherPosition, togglePostTogetherId } from '@/lib/post-together-selection';
+import { newProjectHref, postTogetherHref, postTogetherPosition, togglePostTogetherId } from '@/lib/post-together-selection';
 import { generationToProfileMediaCard } from '@/lib/profile-view-model';
 import type { GenerationListItem, ShowcaseMediaItem } from '@/lib/types';
 
@@ -34,14 +36,16 @@ describe('choosing creations', () => {
     expect(togglePostTogetherId(ids, B)).toEqual([A]);
   });
 
-  it('holds at five', () => {
-    const five = Array.from({ length: MULTI_CREATION_MAX_ITEMS }, (_, index) => `id-${index}`);
-    expect(togglePostTogetherId(five, 'one-more')).toEqual(five);
-    expect(togglePostTogetherId(five, 'id-0')).toHaveLength(MULTI_CREATION_MAX_ITEMS - 1);
+  it('holds at the fifty a project takes', () => {
+    const fifty = Array.from({ length: PROJECT_MAX_SHOTS }, (_, index) => `id-${index}`);
+    expect(togglePostTogetherId(fifty, 'one-more')).toEqual(fifty);
+    expect(togglePostTogetherId(fifty, 'id-0')).toHaveLength(PROJECT_MAX_SHOTS - 1);
   });
 
-  it('opens the composer on them, in that order', () => {
+  it('opens either composer on them, in that order, and a project on none', () => {
     expect(postTogetherHref([B, A])).toBe(`/post/together?generationIds=${B},${A}`);
+    expect(newProjectHref([B, A])).toBe(`/post/project?generationIds=${B},${A}`);
+    expect(newProjectHref()).toBe('/post/project');
   });
 });
 
@@ -54,6 +58,17 @@ describe('the composer', () => {
     expect(readPostTogetherIds(`${A},not-an-id`)).toBeNull();
     expect(readPostTogetherIds(Array.from({ length: 6 }, (_, index) => A.replace(/a$/, String(index))).join(','))).toBeNull();
     expect(readPostTogetherIds(undefined)).toBeNull();
+  });
+
+  it('reads up to 50 for a project, or none, which are chosen in its editor', () => {
+    const id = (index: number) => A.replace(/a{12}$/, String(index).padStart(12, '0'));
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => id(index)).join(',');
+    expect(readProjectIds(undefined)).toEqual([]);
+    expect(readProjectIds(A)).toEqual([A]);
+    expect(readProjectIds(ids(50))).toHaveLength(50);
+    expect(readProjectIds(ids(51))).toBeNull();
+    expect(readProjectIds(`${A},${A}`)).toBeNull();
+    expect(readProjectIds('not-an-id')).toBeNull();
   });
 
   const item = (generationId: string, modelLabel: string): PostTogetherItem => ({

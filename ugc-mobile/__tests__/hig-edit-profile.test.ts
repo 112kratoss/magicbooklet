@@ -263,11 +263,8 @@ describe('HIG S15 — the way out and the way through', () => {
   it('settles the promise every caller is holding, however the dialog closes', () => {
     // A dialog that closed without settling would leave an
     // `await showConfirmDialog(...)` pending for the life of the app, and the
-    // screen behind it held by a guard that never hears an answer.
-    const host = file('components/dialog.tsx');
-    const answer = host.slice(host.indexOf('const answer = ('), host.indexOf('return ('));
-    expect(answer).toContain('setPresentation(null)');
-    expect(answer).toContain('presentation.settle(confirmed)');
+    // screen behind it held by a guard that never hears an answer. Android's own
+    // dialog is run for it, every way it goes, in `dialog-host.test.tsx`.
     expect(file('lib/dialog.ts')).toContain('onDismiss: () => resolve(false)');
   });
 

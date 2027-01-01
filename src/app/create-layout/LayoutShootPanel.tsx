@@ -4,6 +4,8 @@ import { useState } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASPECT_IDS, LAYOUT_GAIT_IDS, LAYOUT_SHOT_SIZE_IDS, LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { liesAt } from '@/lib/layout-fight';
+import { layoutMarkToolSelection } from '@/lib/layout-studio-commands';
 import { subjectName } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
@@ -23,6 +25,7 @@ import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import { STUDIO_FIELD_WITH_BUTTON_STYLE, STUDIO_PAIR_STYLE, STUDIO_SECTION_STYLE } from './layout-studio-styles';
+import LayoutSoundCard from './LayoutSoundCard';
 import { StudioNumberField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const ASPECT_OPTIONS = LAYOUT_ASPECT_IDS.map((aspect) => ({ value: aspect, label: aspect }));
@@ -109,7 +112,9 @@ export default function LayoutShootPanel() {
   const markGait = useLayoutStudio((state) => {
     if (state.selection?.kind !== 'mark' || state.selection.entityId === CAMERA_LANE_ID) return null;
     const { entityId, markId } = state.selection;
-    return takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks.find((mark) => mark.id === markId)?.gait ?? null;
+    const mark = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks.find((candidate) => candidate.id === markId);
+    // Whoever lies there reads Lie down, whatever gait the pose of a fall is stored with.
+    return mark && liesAt(mark) ? 'lie' : (mark?.gait ?? null);
   });
   const mark = selection?.kind === 'mark' && markTime !== null ? selection : null;
 
@@ -207,17 +212,7 @@ export default function LayoutShootPanel() {
                 variant={markTool ? 'accent' : 'secondary'}
                 ariaLabel={words.markTool}
                 onClick={() => {
-                  const state = store.getState();
-                  const held = state.selection;
-                  store.setState({
-                    tool: markTool ? null : { kind: 'mark' },
-                    selection:
-                      held?.kind === 'mark'
-                        ? held.entityId === CAMERA_LANE_ID
-                          ? { kind: 'camera' }
-                          : { kind: 'entity', entityId: held.entityId }
-                        : held,
-                  });
+                  store.setState(markTool ? { tool: null } : { tool: { kind: 'mark' }, selection: layoutMarkToolSelection(store.getState()) });
                 }}
               >
                 {words.markTool}
@@ -231,6 +226,8 @@ export default function LayoutShootPanel() {
           )}
         </div>
       </Surface>
+
+      <LayoutSoundCard />
 
     </>
   );

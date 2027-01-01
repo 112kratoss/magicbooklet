@@ -12,6 +12,7 @@ function buildView(overrides: Partial<HomeWorkspaceGenerationView> = {}): HomeWo
     status: 'succeeded',
     category: 'image',
     model: 'nano-banana-2',
+    modelName: 'Nano Banana 2.0',
     origin: 'creation',
     title: 'Minnal Murali still',
     createdAt: '2026-07-20T10:00:00.000Z',
@@ -46,9 +47,22 @@ describe('WorkspaceCard', () => {
       />,
     );
 
-    expect(screen.getByText('Image · nano-banana-2')).toBeInTheDocument();
+    expect(screen.getByText('Image · Nano Banana 2.0')).toBeInTheDocument();
     // The balance is the top bar's alone.
     expect(screen.queryByText(/credits/)).not.toBeInTheDocument();
+  });
+
+  it('names an active run by its kind alone where its model has no name', () => {
+    render(
+      <WorkspaceCard
+        initialGenerations={[
+          buildView({ status: 'processing', isActive: true, title: null, model: 'template-workflow', modelName: null, completedAt: null }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('Image')).toBeInTheDocument();
+    expect(screen.queryByText(/template-workflow/)).not.toBeInTheDocument();
   });
 
   it('marks failed recents inline', () => {

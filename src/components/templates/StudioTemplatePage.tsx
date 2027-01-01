@@ -6,7 +6,8 @@
  * its own fields for the box (`AnimeStudioClient.tsx`); the rest is the same for all.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import clsx from 'clsx';
 import { Clapperboard, ImagePlus, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 
@@ -14,20 +15,26 @@ import { useAuth } from '@/components/AuthProvider';
 import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
 import { Button, Kicker, MediaFrame, SegmentedControl, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import InlineMediaVideo from '@/components/InlineMediaVideo';
+import { StudioRunSteps } from '@/components/templates/StudioRunSteps';
 import { TemplatePageShell } from '@/components/templates/TemplatePrimitives';
 import type { StudioRun } from '@/components/templates/useStudioRun';
+import { announceGenerationStarted } from '@/lib/generation-status-client';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 import {
   ANIME_STUDIO_DURATIONS,
-  ANIME_STUDIO_IDEA_MAX_CHARS,
   ANIME_STUDIO_QUALITIES,
+  EDIT_IF_REFUSED_LABEL,
+  animeStudioIdeaCount,
   isAnimeStudioRunActive,
   studioFailureText,
+  studioRunClock,
   studioSceneShape,
+  type AnimeStudioClip,
   type AnimeStudioDuration,
   type AnimeStudioQuality,
   type AnimeStudioRunView,
 } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { SEEDANCE_PREVIEW_WORDS } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 /**
  * A key for the page of whoever is signed in: when an account leaves, its scene and all its box held
@@ -40,15 +47,17 @@ export function useStudioPageKey(): number {
   return page.count;
 }
 
-export function StudioTemplatePage({ name, tagline, studio, children }: {
+export function StudioTemplatePage({ name, tagline, studio, off = false, children }: {
   name: string;
   tagline: string;
   studio: StudioRun;
+  /** Switched off in the console: nothing new is made here, and the person's scenes are still there. */
+  off?: boolean;
   /** The template's own fields, above the length and quality. */
   children: ReactNode;
 }) {
   const {
-    template, signedIn, settings, changeSettings, price, quoteError, askPriceAgain, short, canMake, starting, startError, locked,
+    template, signedIn, settings, changeSettings, editIfRefused, setEditIfRefused, price, quoteError, askPriceAgain, short, canMake, starting, startError, locked,
     run, recent, openRun, make, resume,
   } = studio;
   const durationOptions = useMemo(
@@ -56,6 +65,15 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
     [],
   );
   const qualityOptions = useMemo(() => ANIME_STUDIO_QUALITIES.map((value) => ({ value, label: value })), []);
+  // The server draws the box ticked. One unticked before the page's script ran is heard by nobody, and the box's
+  // next render ticks it again (`useFieldValueBeforeHydration`, for a box): what it shows as the page mounts counts.
+  const editBoxRef = useRef<HTMLInputElement>(null);
+  const editBoxReadRef = useRef(false);
+  useLayoutEffect(() => {
+    if (editBoxReadRef.current) return;
+    editBoxReadRef.current = true;
+    if (editBoxRef.current?.checked === false) setEditIfRefused(false);
+  }, [setEditIfRefused]);
 
   return (
     <TemplatePageShell>
@@ -67,6 +85,14 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
       </Surface>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        {off ? (
+          <StatusCallout
+            icon={Clapperboard}
+            title={`${name} is not available right now`}
+            body={recent.length > 0 ? 'The scenes you made are still here.' : undefined}
+            action={<Button href="/templates" variant="secondary">See templates</Button>}
+          />
+        ) : (
         <Surface as="section" variant="panel" className="flex flex-col gap-5">
           <fieldset disabled={locked} className="flex min-w-0 flex-col gap-5 disabled:opacity-55">
             {children}
@@ -90,6 +116,16 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
                 onChange={(value) => changeSettings({ quality: value as AnimeStudioQuality })}
               />
             </div>
+            <label className="flex min-h-11 items-center gap-3 text-sm text-[var(--ui-text-secondary)]">
+              <input
+                ref={editBoxRef}
+                type="checkbox"
+                checked={editIfRefused}
+                onChange={(event) => setEditIfRefused(event.target.checked)}
+                className="h-4 w-4 accent-[var(--ui-primary)]"
+              />
+              {EDIT_IF_REFUSED_LABEL}
+            </label>
           </fieldset>
 
           {signedIn && quoteError !== null ? (
@@ -107,12 +143,12 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
           )}
           {startError !== null ? <StatusCallout tone="danger" title={startError} /> : null}
           <div role="status">
-            <Text variant="bodySm">
-              {(signedIn && quoteError) || 'One price for the whole scene. If a try is refused, the studio adjusts the scene and films it again at no extra cost.'}
-            </Text>
+            {signedIn && quoteError ? <Text variant="bodySm">{quoteError}</Text> : null}
           </div>
         </Surface>
+        )}
 
+        {off && !run ? null : (
         <Surface as="section" variant="panel" ariaLive="polite" className="flex flex-col gap-4">
           {run ? <RunView run={run} name={name} onResume={() => void resume()} /> : (
             <div className="flex min-h-48 flex-col items-center justify-center gap-3 text-center">
@@ -121,6 +157,7 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
             </div>
           )}
         </Surface>
+        )}
       </div>
 
       {recent.length > 0 ? (
@@ -162,6 +199,8 @@ export function StudioIdeaField({ id, label, placeholder, value, onChange }: {
   // The server draws the field, so text typed before the page's script ran is handed over.
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   useTypedBeforeHydration(fieldRef, { drawn: '', enabled: true, onTyped: onChange });
+  // No `maxLength`: the browser would cut a pasted brief at it and say nothing.
+  const count = animeStudioIdeaCount(value);
   return (
     <div>
       <label htmlFor={id} className="text-sm font-bold text-white">{label}</label>
@@ -169,12 +208,18 @@ export function StudioIdeaField({ id, label, placeholder, value, onChange }: {
         id={id}
         ref={fieldRef}
         value={value}
-        maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
+        aria-invalid={count?.tooLong || undefined}
+        aria-describedby={count ? `${id}-count` : undefined}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         rows={3}
-        className="ui-focus-ring mt-2 w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-base text-white"
+        className="ui-focus-ring mt-2 max-h-72 min-h-28 w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-base text-white"
+        // Grows with a pasted brief up to its limit. No class: it would be one rule more in both sheets.
+        style={{ fieldSizing: 'content' }}
       />
+      {count ? (
+        <Text variant="caption" id={`${id}-count`} className={clsx('mt-1', count.tooLong && 'text-red-300')}>{count.label}</Text>
+      ) : null}
     </div>
   );
 }
@@ -252,30 +297,86 @@ function SceneFrame({ aspectRatio, children }: { aspectRatio: string; children: 
   );
 }
 
+/** A picture or clip of a scene, in the scene's shape. */
+function SceneMedia({ aspectRatio, kind, url }: { aspectRatio: string; kind: 'image' | 'video'; url: string }) {
+  return (
+    <SceneFrame aspectRatio={aspectRatio}>
+      {kind === 'video'
+        ? <InlineMediaVideo src={url} controls playsInline className="h-full w-full object-contain" />
+        // eslint-disable-next-line @next/next/no-img-element
+        : <img src={url} alt="The first frame" className="h-full w-full object-cover" />}
+    </SceneFrame>
+  );
+}
+
+// Loaded once there is a clip to finish: it reads the creators' catalog client, which no visitor needs.
+const SeedancePreviewFinishPanel = dynamic(() => import('@/components/SeedancePreviewFinishPanel'));
+
+/** A 480p clip's way to 1080p: the same clip, at its price, as a creation of its own. */
+function MakeFinal({ generationId, preview }: { generationId: string; preview: NonNullable<AnimeStudioClip['preview']> }) {
+  const { session } = useAuth();
+  const [started, setStarted] = useState(false);
+  if (started) return <StatusCallout tone="success" title={SEEDANCE_PREVIEW_WORDS.started} />;
+  return (
+    <SeedancePreviewFinishPanel
+      generationId={generationId}
+      model={preview.model}
+      status="succeeded"
+      createdAt={preview.createdAt}
+      accessToken={session?.access_token ?? null}
+      onStarted={() => {
+        setStarted(true);
+        // The hold moved the balance, and the new run is one to watch, as any start's.
+        window.dispatchEvent(new Event('credits_updated'));
+        announceGenerationStarted();
+      }}
+    />
+  );
+}
+
+/** How long the scene has been in the making, counting while it is: what says it is alive when a step takes minutes. */
+function RunClock({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  // Hidden from screen readers, or the panel around it would have every second read out.
+  return <span aria-hidden className="ml-2 tabular-nums">{studioRunClock(startedAt, now)}</span>;
+}
+
 function RunView({ run, name, onResume }: { run: AnimeStudioRunView; name: string; onResume: () => void }) {
   const active = isAnimeStudioRunActive(run.status);
+  // Its steps show what each of them made. A run from before they did has its frame on the panel.
+  const { updates } = run;
   return (
     <>
       <div className="flex items-center gap-3">
         {active ? <Loader2 className="h-5 w-5 animate-spin text-rose-200" aria-hidden /> : null}
-        <Text as="h2" variant="cardTitle">{titleOf(run, name)}</Text>
+        <Text as="h2" variant="cardTitle" className="line-clamp-2">{titleOf(run, name)}</Text>
       </div>
-      <Text variant="bodySm">{run.stageLabel}</Text>
+      <Text variant="bodySm">
+        {run.stageLabel}
+        {active && updates.length ? <RunClock startedAt={run.createdAt} /> : null}
+      </Text>
       {run.video?.url ? (
-        <SceneFrame aspectRatio={run.aspectRatio}>
-          <InlineMediaVideo src={run.video.url} controls playsInline className="h-full w-full object-contain" />
-        </SceneFrame>
-      ) : run.frame?.url ? (
-        <SceneFrame aspectRatio={run.aspectRatio}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={run.frame.url} alt="The first frame" className="h-full w-full object-cover" />
-        </SceneFrame>
+        <SceneMedia aspectRatio={run.aspectRatio} kind="video" url={run.video.url} />
+      ) : run.frame?.url && !updates.some(({ media }) => media?.generationId === run.frame?.generationId) ? (
+        <SceneMedia aspectRatio={run.aspectRatio} kind="image" url={run.frame.url} />
       ) : null}
+      <StudioRunSteps
+        key={run.id}
+        run={run}
+        renderMedia={({ kind, url }) => <SceneMedia aspectRatio={run.aspectRatio} kind={kind} url={url!} />}
+      />
       {run.changeNote ? <StatusCallout tone="info" title={run.changeNote} /> : null}
       {run.status === 'succeeded' ? (
         <div className="flex flex-wrap gap-3">
           <Button href="/creations" variant="primary">Open in Studio</Button>
         </div>
+      ) : null}
+      {run.status === 'succeeded' && run.video?.preview ? (
+        <MakeFinal key={run.video.generationId} generationId={run.video.generationId} preview={run.video.preview} />
       ) : null}
       {run.status === 'failed' ? (
         <StatusCallout tone="danger" {...studioFailureText(run.failureMessage)} />

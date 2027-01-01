@@ -52,7 +52,7 @@ function sidesOf(models: { models: GenerationModelDescriptor[] }, id: string, se
 
 const NOTHING: HeldVideoInputs = { start: false, end: false, pictures: 0, clips: 0, tracks: 0, characters: 0 };
 const names = (model: string, extra: Partial<VideoInputNames> = {}): VideoInputNames => ({
-  model, start: null, end: null, pictures: [], promptHandles: [], ...extra,
+  model, start: null, end: null, pictures: [], media: [], promptHandles: [], ...extra,
 });
 const pictures = (...handles: string[]) => handles.map((handle, index) => ({ handle, name: `Picture ${index + 1}` }));
 
@@ -276,6 +276,22 @@ describe('switching back to frames (the mirror question)', () => {
     const all = planVideoInputSwitch(seedance, held, 'frames', names('Seedance 2.5', { pictures: carried, promptHandles: ['@lead', '@prop', '@extra'] }));
     expect(all.question?.message).toMatch(/ In your prompt, 3 handles become the names of their references\.$/);
     expect(all.promptNames).toHaveLength(3);
+  });
+
+  it('says the same of a clip’s and a track’s mention, which no frame takes', () => {
+    const media = [{ handle: '@dance', name: 'Dance' }, { handle: '@song', name: 'Song' }];
+    const alone = planVideoInputSwitch(seedance, { ...NOTHING, clips: 1, tracks: 1 }, 'frames', names('Seedance 2.5', { media, promptHandles: ['@dance'] }));
+    expect(alone.question?.message).toBe('Seedance 2.5 takes frames or references, not both. Your 2 references are cleared. In your prompt, @dance becomes “Dance”.');
+    expect(alone.promptNames).toEqual([['@dance', 'Dance']]);
+
+    // Beside a picture that comes along as a frame, each mention reads as its own reference's name.
+    const beside = planVideoInputSwitch(
+      seedance,
+      { ...NOTHING, pictures: 1, clips: 1, tracks: 1 },
+      'frames',
+      names('Seedance 2.5', { pictures: [{ handle: '@lead', name: 'Hero shot' }], media, promptHandles: ['@song', '@lead'] }),
+    );
+    expect(beside.promptNames).toEqual([['@lead', 'Hero shot'], ['@song', 'Song']]);
   });
 
   it('fills only the start image on a model with no end frame', () => {

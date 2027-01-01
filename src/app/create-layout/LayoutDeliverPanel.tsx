@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
@@ -18,6 +19,7 @@ import { layoutModelLine } from '../../../ugc-mobile/lib/layout-reference/layout
 import {
   STUDIO_ACTIONS_STACK_STYLE,
   STUDIO_CLIP_PLAYER_STYLE,
+  STUDIO_COPY_WHOLE_STYLE,
   STUDIO_PAIR_STYLE,
   STUDIO_PROGRESS_STYLE,
   STUDIO_REFUSED_STYLE,
@@ -25,6 +27,7 @@ import {
   STUDIO_SPLIT_ACTIONS_STYLE,
   STUDIO_SPLIT_CARDS_STYLE,
 } from './layout-studio-styles';
+import LayoutPromptCard from './LayoutPromptCard';
 import { StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const MODEL_IDS = [...LAYOUT_CLIP_MODEL_IDS];
@@ -33,8 +36,8 @@ const words = LAYOUT_STUDIO_WORDS.deliver;
 /**
  * The models a layout clip can be made for, each with what it asks of one, read off the catalog's
  * own descriptors (`layout-deliver-catalog.ts`): the same published facts the video creator reads,
- * so Deliver and the creator cannot disagree about a limit. The ids asked about are the ones the
- * layout lines have words for; whether each is offered is the catalog's to say. `standing` is
+ * less the lengths a run with a clip cannot have. The ids asked about are the ones the layout lines
+ * have words for; whether each is offered is the catalog's to say. `standing` is
  * `ready` once every one of them is either described or said to be gone. A catalog that cannot be
  * read offers no list: the app's built-in table may hold a model the catalog has withdrawn.
  */
@@ -70,7 +73,8 @@ export default function LayoutDeliverPanel() {
   const fps = useLayoutStudio((state) => shotOf(state)?.fps ?? 24);
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const doc = useLayoutStudio((state) => state.doc);
-  const layoutId = useLayoutStudio((state) => state.layoutId);
+  const shotId = useLayoutStudio((state) => state.shotId);
+  const effectWords = useMemo(() => (doc && shotId ? shotEffectPromptWords(doc, shotId) : ''), [doc, shotId]);
   const state = useLayoutStudio((studio) => studio.deliver);
   // An agent's clip is being drawn: the layout is held, and a second export cannot begin beside it.
   const held = useLayoutStudio(agentClipIsDrawing);
@@ -220,6 +224,15 @@ export default function LayoutDeliverPanel() {
               {words.clipLine({ seconds: plan.durationS, width: plan.width, height: plan.height, aspect: plan.aspect, frames: plan.frameCount })}
             </Text>
             <Text variant="bodySm">{words.clipLook}</Text>
+            {effectWords ? (
+              <div style={STUDIO_SECTION_STYLE} data-layout-studio-effect-words>
+                <Text variant="bodySm">{words.effectWords}</Text>
+                <Text variant="bodySm">
+                  {/* One press takes the whole sentence. */}
+                  <span style={STUDIO_COPY_WHOLE_STYLE}>{effectWords}</span>
+                </Text>
+              </div>
+            ) : null}
             {model && problems.length === 0 ? <Text variant="bodySm">{words.fits(model.name)}</Text> : null}
             {model
               ? problems.map((problem) => (
@@ -274,6 +287,7 @@ export default function LayoutDeliverPanel() {
           </Surface>
         ) : null}
 
+        <LayoutPromptCard clipModelId={model?.id ?? null} />
       </div>
 
       {/*
@@ -328,11 +342,12 @@ export default function LayoutDeliverPanel() {
                     </Button>
                     <div role="status">{agentChangeWaits ? <Text variant="bodySm">{words.agentChangeWaits}</Text> : null}</div>
                   </>
-                ) : state.storing === 'stored' && state.exportId && layoutId ? (
+                ) : state.storing === 'stored' && state.exportId && state.exportLayoutId ? (
                   <Button
                     variant="primary"
-                    // The model the clip was made for and held to, whichever is chosen now.
-                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: clip.modelId, aspect: clip.aspect })}
+                    // The model the clip was made for and held to, whichever is chosen now. And the
+                    // layout the export was recorded for, which after a copy is not the one open.
+                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId: state.exportLayoutId, modelId: clip.modelId, aspect: clip.aspect })}
                     prefetch={false}
                   >
                     {words.useInCreator}

@@ -10,6 +10,7 @@ import {
   type PublicGenerationSetupCatalog,
 } from '@/lib/public-generation-setup';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
+import { isEditedFilm } from '@/lib/edited-film';
 import { isPresetResultGeneration, type PresetRunLink } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel, type TemplateRunLink } from '@/lib/template-result';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
@@ -119,8 +120,8 @@ export async function loadGenerationPreviewInfoMap(
       : null)
       .then((previewUrl): readonly [string, GenerationPreviewInfo] => [generation.id, {
         model: shownGenerationModel(generation),
-        // A one-tap template's result is offered no Remix either: the template is its remix.
-        templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation),
+        // A one-tap template's result is offered no Remix either: the template is its remix. Nor is a film cut in Edit.
+        templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation) || isEditedFilm(generation),
         previewUrl,
         // One rule for a usable size, shared with the backfill that writes
         // the column and the pipeline that measures it.

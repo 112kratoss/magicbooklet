@@ -93,7 +93,7 @@ describe('the Connected apps section', () => {
     expect(rows[1]).toHaveTextContent('Codex');
     expect(screen.getByRole('heading', { name: CONNECTED_APPS_COPY.title })).toBeInTheDocument();
     // The section links to the setup page: nothing else in the signed-in app says how an agent is connected.
-    expect(screen.getByRole('link', { name: /How to connect an agent/u })).toHaveAttribute('href', '/developers/mcp');
+    expect(screen.getByRole('link', { name: /How to connect an agent/u })).toHaveAttribute('href', '/mcp');
     // The section is named, so a screen reader's list of regions has it.
     expect(screen.getByRole('region', { name: CONNECTED_APPS_COPY.title })).toBeInTheDocument();
   });
@@ -101,7 +101,7 @@ describe('the Connected apps section', () => {
   it('links to the setup page from the signed-out home\'s footer too', () => {
     const home = readFileSync(path.join(process.cwd(), 'src/components/AnonymousHome.tsx'), 'utf8');
     const footer = home.slice(home.indexOf('<footer'), home.indexOf('</footer>'));
-    expect(footer).toMatch(/<Link href="\/developers\/mcp" prefetch=\{false\}[^>]*>AI agents<\/Link>/u);
+    expect(footer).toMatch(/<Link href="\/mcp" prefetch=\{false\}[^>]*>AI agents<\/Link>/u);
   });
 
   it('says of a posting-only app what it may do, not what every other app may', async () => {
@@ -111,7 +111,7 @@ describe('the Connected apps section', () => {
       expect(connectedAppAccess(id), String(id)).toBe(CONNECTED_APP_ACCESS);
     }
     // The words themselves: an agent connected before it could do something is told of nowhere else.
-    expect(CONNECTED_APP_ACCESS).toBe('Can create media with your credits, publish posts as you, and read and change your 3D layouts.');
+    expect(CONNECTED_APP_ACCESS).toBe('Can create media with your credits, publish posts as you, and read and change your 3D layouts and video edits.');
     expect(POSTING_CONNECTED_APP_ACCESS).toBe('Can publish, change and delete posts as you. Cannot create media or spend credits.');
 
     const posting = { client: { id: MCP_POSTING_ONLY_CLIENT_IDS.claudeDirectory, name: 'Claude (posting)' }, scopes: ['openid'], granted_at: '2026-11-10T10:00:00.000Z' };

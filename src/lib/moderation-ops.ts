@@ -458,9 +458,9 @@ async function isOwnOrLinkedAccount(
  * sits in, when that is the post's owner or a guest linked to the post's
  * owner. Anyone else leaves the original to the scope check.
  */
-async function readDeletedGenerationOwnerId(
+export async function readDeletedGenerationOwnerId(
   supabase: SupabaseClient,
-  post: PostModerationMediaRow,
+  post: Pick<PostModerationMediaRow, 'user_id' | 'output_url'>,
 ): Promise<string | null> {
   const original = post.output_url
     ? getCanonicalStoredMediaLocation(post.output_url, { allowedBuckets: GENERATED_MEDIA_BUCKETS })

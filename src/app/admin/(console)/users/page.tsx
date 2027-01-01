@@ -1,35 +1,45 @@
-import { requireAdminIdentity } from '@/lib/admin-auth';
 import Link from 'next/link';
-import clsx from 'clsx';
-import { Search } from 'lucide-react';
 
 import { Text } from '@/components/DesignSystem';
-
-import { getAdminUserAccountStates } from '@/lib/admin-user-sanction-service';
-import { ADMIN_USER_KINDS, searchAdminUsers, type AdminUserKind } from '@/lib/admin-users-service';
+import { requireAdminIdentity } from '@/lib/admin-auth';
+import {
+  ADMIN_WINDOWS,
+  ADMIN_WINDOW_LABELS,
+  adminWindowSince,
+  pickParam,
+  presentParams,
+  textParam,
+} from '@/lib/admin-filter-params';
+import { listAdminOwnAccounts } from '@/lib/admin-own-account-service';
+import {
+  ADMIN_JOINED_ON,
+  ADMIN_USER_ACTIVITIES,
+  ADMIN_USER_KINDS,
+  ADMIN_USER_MONEY,
+  ADMIN_USER_SORTS,
+  ADMIN_USER_STATES,
+  searchAdminUsers,
+  type AdminUserKind,
+  type AdminUserListRow,
+} from '@/lib/admin-users-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import {
   DataTable,
+  DateCell,
   EmptyState,
   PageHeader,
   Pagination,
   StatusBadge,
   Td,
-  formatTimestamp,
+  formatRelative,
   parseOffset,
-  shortId,
 } from '../AdminUi';
+import { FilterBar } from '../FilterBar';
 
 export const dynamic = 'force-dynamic';
 
 const PAGE_SIZE = 50;
-
-const KIND_LABELS: Record<AdminUserKind, string> = {
-  registered: 'Accounts',
-  guests: 'Guests',
-  all: 'All',
-};
 
 const KIND_NOUNS: Record<AdminUserKind, string> = {
   registered: 'accounts',
@@ -37,125 +47,202 @@ const KIND_NOUNS: Record<AdminUserKind, string> = {
   all: 'users',
 };
 
-function parseKind(value: string | undefined): AdminUserKind | undefined {
-  return ADMIN_USER_KINDS.includes(value as AdminUserKind) ? (value as AdminUserKind) : undefined;
+/** Read off the welcome credits: where they were claimed is where the person started. */
+const JOINED_ON_NOTES = { app: 'on the app', web: 'on the web', unknown: '' } as const;
+
+type UsersParams = Partial<Record<
+  'q' | 'offset' | 'kind' | 'activity' | 'money' | 'state' | 'from' | 'joined' | 'sort', string
+>>;
+
+/** What sets a row apart: most people are plain accounts in good standing, and say nothing. */
+function UserMarks({ user, isOurs }: { user: AdminUserListRow; isOurs: boolean }) {
+  return (
+    <>
+      {user.isSuspended ? <StatusBadge status="suspended" tone="danger" /> : null}
+      {user.openReportCount > 0 ? <StatusBadge status="reported" tone="warning" /> : null}
+      {user.hasPaid ? <StatusBadge status="paid" tone="ok" /> : null}
+      {isOurs ? <StatusBadge status="ours" tone="neutral" /> : null}
+      {user.isGuest && user.linkedToUserId ? (
+        <Link href={`/admin/users/${user.linkedToUserId}`} className="text-xs underline">Linked guest</Link>
+      ) : user.isGuest ? (
+        <StatusBadge status="guest" tone="neutral" />
+      ) : null}
+    </>
+  );
 }
 
-export default async function AdminUsersPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ q?: string; offset?: string; kind?: string }>;
-}) {
+export default async function AdminUsersPage({ searchParams }: { searchParams: Promise<UsersParams> }) {
   await requireAdminIdentity();
-  const { q, offset: offsetParam, kind: kindParam } = await searchParams;
-  const term = (q ?? '').trim();
-  const offset = parseOffset(offsetParam, PAGE_SIZE);
-  // Left out, the service picks: accounts for the bare list, every kind for a search.
-  const requestedKind = parseKind(kindParam);
-  const client = createServiceClient();
-  const { users, total, offset: effectiveOffset, kind } = await searchAdminUsers(client, {
-    term,
-    kind: requestedKind,
-    limit: PAGE_SIZE,
-    offset,
-  });
+  const params = await searchParams;
+  const term = textParam(params.q, 128);
+  // Left out, the service picks: accounts for the bare list, everyone for a
+  // search. So without a search, accounts is no choice, and the bar offers none.
+  const chosenKind = pickParam(params.kind, ADMIN_USER_KINDS);
+  const requestedKind = !term && chosenKind === 'registered' ? undefined : chosenKind;
+  const activity = pickParam(params.activity, ADMIN_USER_ACTIVITIES);
+  const money = pickParam(params.money, ADMIN_USER_MONEY);
+  const state = pickParam(params.state, ADMIN_USER_STATES);
+  const joinedOn = pickParam(params.from, ADMIN_JOINED_ON);
+  const joined = pickParam(params.joined, ADMIN_WINDOWS);
+  const sort = pickParam(params.sort, ADMIN_USER_SORTS);
 
-  // Resolved for the rendered page only, in one round trip. A suspended account
-  // looks identical to an active one in this table otherwise, so an operator
-  // searching for a user they just actioned cannot tell it worked.
-  const accountStates = await getAdminUserAccountStates(client, users.map((user) => user.id))
-    .catch(() => new Map());
+  const client = createServiceClient();
+  const [{ users, total, offset, kind }, ownAccounts] = await Promise.all([
+    searchAdminUsers(client, {
+      term,
+      kind: requestedKind,
+      activity,
+      money,
+      state,
+      joinedOn,
+      joinedAfter: adminWindowSince(joined),
+      sort,
+      limit: PAGE_SIZE,
+      offset: parseOffset(params.offset, PAGE_SIZE),
+    }),
+    listAdminOwnAccounts(client),
+  ]);
+  const ownIds = new Set(ownAccounts.map((account) => account.userId));
+  const filtered = Boolean(term || activity || money || state || joinedOn || joined);
 
   return (
     <>
-      <PageHeader
-        title="Users & credits"
-        description="Search by username, display name, or user id. Open a user for their full support record."
+      <PageHeader title="Users & credits" description="Open a person to see everything they made, posted and paid." />
+
+      <FilterBar
+        action="/admin/users"
+        search={{ value: term, placeholder: 'Name, username, email or user ID', label: 'Search users' }}
+        selects={[
+          {
+            name: 'kind',
+            label: 'Who',
+            value: requestedKind ?? '',
+            options: [
+              { value: '', label: term ? 'Everyone found' : 'Accounts' },
+              ...(term ? [{ value: 'registered', label: 'Accounts' }] : []),
+              { value: 'guests', label: 'Guests' },
+              { value: 'all', label: 'Accounts and guests' },
+            ],
+          },
+          {
+            name: 'activity',
+            label: 'Activity',
+            value: activity ?? '',
+            options: [
+              { value: '', label: 'Any' },
+              { value: 'made', label: 'Made something' },
+              { value: 'none', label: 'Never made anything' },
+              { value: 'posted', label: 'Has a public post' },
+              { value: 'only_failed', label: 'Every generation failed' },
+            ],
+          },
+          {
+            name: 'money',
+            label: 'Money',
+            value: money ?? '',
+            options: [
+              { value: '', label: 'Any' },
+              { value: 'paid', label: 'Has paid' },
+              { value: 'never_paid', label: 'Never paid' },
+              { value: 'unpaid_checkout', label: 'Opened checkout, never paid' },
+              { value: 'low_credits', label: 'Under 10 credits left' },
+            ],
+          },
+          {
+            name: 'state',
+            label: 'Account',
+            value: state ?? '',
+            options: [
+              { value: '', label: 'Any' },
+              { value: 'suspended', label: 'Suspended' },
+              { value: 'reported', label: 'Has an open report' },
+              { value: 'own', label: 'Our own' },
+              { value: 'others', label: 'Not ours' },
+            ],
+          },
+          {
+            name: 'from',
+            label: 'Started on',
+            value: joinedOn ?? '',
+            options: [
+              { value: '', label: 'Any' },
+              { value: 'app', label: 'App' },
+              { value: 'web', label: 'Web' },
+            ],
+          },
+          {
+            name: 'joined',
+            label: 'Joined',
+            value: joined ?? '',
+            options: [
+              { value: '', label: 'Any time' },
+              ...ADMIN_WINDOWS.map((value) => ({ value, label: ADMIN_WINDOW_LABELS[value] })),
+            ],
+          },
+          {
+            name: 'sort',
+            label: 'Sort by',
+            value: sort && sort !== 'newest' ? sort : '',
+            options: [
+              { value: '', label: 'Newest' },
+              { value: 'active', label: 'Last active' },
+              { value: 'generations', label: 'Most generations' },
+              { value: 'posts', label: 'Most posts' },
+              { value: 'spent', label: 'Most credits on creations' },
+              { value: 'credits', label: 'Most credits left' },
+            ],
+          },
+        ]}
       />
 
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        {ADMIN_USER_KINDS.map((option) => {
-          const query = new URLSearchParams({ ...(term ? { q: term } : {}), kind: option });
-          return (
-            <Link
-              key={option}
-              href={`/admin/users?${query.toString()}`}
-              aria-current={option === kind ? 'page' : undefined}
-              className={clsx(
-                'ui-button ui-focus-ring',
-                option === kind ? 'ui-button-primary' : 'ui-button-secondary',
-              )}
-            >
-              {KIND_LABELS[option]}
-            </Link>
-          );
-        })}
-      </div>
-      <Text variant="caption" className="mb-4 block">
-        Guests are the sessions the app opens before someone signs up, one per install,
-        reinstall or sign-out. A linked guest is the one a device had before its owner
-        signed in, and is now part of that account.
-      </Text>
-
-      <form method="get" className="mb-6 flex flex-wrap gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ui-text-faint)]"
-            aria-hidden
-          />
-          <input
-            type="search"
-            name="q"
-            defaultValue={term}
-            placeholder="Username, display name, or user id"
-            aria-label="Search users"
-            className="ui-focus-ring w-full rounded-xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] py-2.5 pl-9 pr-3 text-sm text-[var(--ui-text-primary)] placeholder:text-[var(--ui-text-faint)]"
-          />
-        </div>
-        {requestedKind ? <input type="hidden" name="kind" value={requestedKind} /> : null}
-        <button type="submit" className="ui-button ui-button-primary ui-focus-ring">Search</button>
-        {term ? (
-          <Link
-            href={requestedKind ? `/admin/users?kind=${requestedKind}` : '/admin/users'}
-            className="ui-button ui-button-ghost ui-focus-ring"
-          >
-            Clear
-          </Link>
-        ) : null}
-      </form>
+      {kind !== 'registered' ? (
+        <Text variant="caption" className="mb-4 block">
+          Guests are the sessions the app opens before someone signs up, one per install,
+          reinstall or sign-out. A linked guest is the one a device had before its owner
+          signed in, and its work is counted with that account.
+        </Text>
+      ) : null}
 
       {users.length === 0 ? (
-        <EmptyState message={term ? `No ${KIND_NOUNS[kind]} match “${term}”.` : `No ${KIND_NOUNS[kind]} found.`} />
+        <EmptyState message={filtered ? `No ${KIND_NOUNS[kind]} match these filters.` : `No ${KIND_NOUNS[kind]} yet.`} />
       ) : (
-        <DataTable columns={['User', 'Username', 'Type', 'Status', 'Credits', 'Promo credits', 'Joined', 'Id']}>
+        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits on creations', 'Last active', 'Joined']}>
           {users.map((user) => (
             <tr key={user.id} className="hover:bg-[var(--ui-surface-2)]">
-              <Td>
-                <Link href={`/admin/users/${user.id}`} className="font-semibold text-[var(--ui-text-primary)] underline">
-                  {user.displayName || (user.isGuest ? 'Guest' : 'No name set')}
-                </Link>
-              </Td>
-              <Td>{user.username ? `@${user.username}` : '—'}</Td>
-              <Td>
-                {!user.isGuest ? (
-                  <Text as="span" variant="caption">Account</Text>
-                ) : user.linkedToUserId ? (
-                  <Link href={`/admin/users/${user.linkedToUserId}`} className="text-xs underline">
-                    Linked guest
+              <Td className="min-w-48">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Link href={`/admin/users/${user.id}`} className="font-semibold text-[var(--ui-text-primary)] underline">
+                    {user.displayName || (user.isGuest ? 'Guest' : 'No name set')}
                   </Link>
-                ) : (
-                  <Text as="span" variant="caption">Guest</Text>
-                )}
+                  <UserMarks user={user} isOurs={ownIds.has(user.linkedToUserId ?? user.id)} />
+                </div>
+                <Text as="span" variant="caption" className="block">
+                  {user.username ? `@${user.username}` : 'No username'}
+                  {/* Shown to a search for an address, which a handle typed with its @ is not. */}
+                  {term.indexOf('@') > 0 && user.email ? ` · ${user.email}` : ''}
+                </Text>
               </Td>
               <Td>
-                {accountStates.get(user.id)?.isSuspended
-                  ? <StatusBadge status="suspended" tone="danger" />
-                  : <Text as="span" variant="caption">Active</Text>}
+                {user.generationCount > 0 ? (
+                  <Link href={`/admin/users/${user.id}?tab=generations`} className="underline">
+                    {user.generationCount.toLocaleString()}
+                  </Link>
+                ) : '0'}
+                {user.failedGenerationCount > 0 ? (
+                  <Text as="span" variant="caption" className="block">{user.failedGenerationCount.toLocaleString()} failed</Text>
+                ) : null}
+              </Td>
+              <Td>
+                {user.publicPostCount > 0 ? (
+                  <Link href={`/admin/users/${user.id}?tab=posts`} className="underline">
+                    {user.publicPostCount.toLocaleString()}
+                  </Link>
+                ) : '0'}
               </Td>
               <Td>{user.credits.toLocaleString()}</Td>
-              <Td>{user.promotionalCredits.toLocaleString()}</Td>
-              <Td>{formatTimestamp(user.createdAt)}</Td>
-              <Td mono>{shortId(user.id)}</Td>
+              <Td>{user.creationCreditsSpent.toLocaleString()}</Td>
+              <Td className="whitespace-nowrap">{formatRelative(user.lastActiveAt)}</Td>
+              <Td><DateCell value={user.createdAt} note={JOINED_ON_NOTES[user.joinedOn ?? 'unknown']} /></Td>
             </tr>
           ))}
         </DataTable>
@@ -163,13 +250,10 @@ export default async function AdminUsersPage({
 
       <Pagination
         basePath="/admin/users"
-        offset={effectiveOffset}
+        offset={offset}
         pageSize={PAGE_SIZE}
         total={total}
-        otherParams={{
-          ...(term ? { q: term } : {}),
-          ...(requestedKind ? { kind: requestedKind } : {}),
-        }}
+        otherParams={presentParams({ q: term, kind: requestedKind, activity, money, state, from: joinedOn, joined, sort })}
         noun={KIND_NOUNS[kind]}
       />
     </>

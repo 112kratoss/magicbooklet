@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { createBackendRateLimitResponse } from '@/lib/backend-rate-limit';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { authenticateRequest, createServiceClient } from '@/lib/server-helpers';
 import {
   createWorkflowShareForRoute,
@@ -40,6 +41,8 @@ type WorkflowShareRouteDependencies = {
   importWorkflowShareForRoute?: typeof importWorkflowShareForRoute;
 };
 
+// Each handler asks for a registered account itself (`requireRegisteredUser`), as the proxy's
+// list has these routes: the proxy finds a rule by the path as sent, and is not the only way in.
 function resolveDependencies(dependencies: WorkflowShareRouteDependencies | undefined) {
   return {
     authenticateRequest: dependencies?.authenticateRequest ?? authenticateRequest,
@@ -66,7 +69,7 @@ async function handleWorkflowShareCreatePOST(
   context: WorkflowShareCreateRouteContext,
   dependencies: ReturnType<typeof resolveDependencies>,
 ) {
-  const auth = await dependencies.authenticateRequest(request);
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
@@ -85,7 +88,7 @@ async function handleWorkflowShareImportPOST(
   context: WorkflowShareImportRouteContext,
   dependencies: ReturnType<typeof resolveDependencies>,
 ) {
-  const auth = await dependencies.authenticateRequest(request);
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof NextResponse) return auth;
 
   const { shareId } = await context.params;
@@ -104,7 +107,7 @@ async function handleWorkflowSharePreviewGET(
   context: WorkflowSharePreviewRouteContext,
   dependencies: ReturnType<typeof resolveDependencies>,
 ) {
-  const auth = await dependencies.authenticateRequest(request);
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof NextResponse) return auth;
 
   const { shareId } = await context.params;

@@ -105,6 +105,7 @@ function renderCard(item: ShowcaseFeedItem, extra: Partial<React.ComponentProps<
         onSave={noop}
         onComments={noop}
         onRemix={noop}
+        onOpenShots={noop}
         onShare={noop}
         onAssetPress={noop}
         {...extra}

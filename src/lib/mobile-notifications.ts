@@ -7,6 +7,7 @@ import {
   POST_SAVE_PUSH_RATE_LIMIT,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { isEditSoundModel } from '@/lib/audio-model-ids';
 import { getAudioGenerationKind, isAudioModel } from '@/lib/models';
 import { loadProfileHandle } from '@/lib/profile-server';
 import { siteConfig } from '@/lib/seo';
@@ -689,7 +690,7 @@ async function unlessWithdrawn<T>(stillWanted: (() => Promise<boolean>) | undefi
  */
 async function sendExpoPushBatchToDevices(
   devices: PushDevice[],
-  content: ExpoPushMessageContent,
+  content: ExpoPushMessageContent & { fetcher?: typeof fetch },
   /** Asked before every provider request, retries included; false sends nothing more. */
   stillWanted?: () => Promise<boolean>,
 ): Promise<PushSendOutcome[]> {
@@ -893,6 +894,36 @@ async function loadPushDevices(adminSupabase: SupabaseClient, userId: string): P
       platform: token.platform === 'android' ? 'android' : 'ios',
     }]
     : []));
+}
+
+/** Expo names a device by its push token, which anyone who reads it can send to: it stays out of logs and run records. */
+const withoutPushTokens = (message: string) => message.replace(/"?Expo(?:nent)?PushToken\[[^\]]*\]"?/g, 'a device');
+
+/**
+ * Pushes to every live device of an account, and says how many Expo took it for and why the
+ * first of the others were not. For the operator's alerts (backend-alert-transport.ts): no
+ * alert is written and the account's notification settings are not asked, since it is not
+ * one of the account's own.
+ */
+export async function pushToAccountDevices(
+  adminSupabase: SupabaseClient,
+  userId: string,
+  content: Pick<ExpoPushMessageContent, 'title' | 'body'> & { fetcher?: typeof fetch },
+): Promise<{ devices: number; error: string | null }> {
+  const outcomes: PushSendOutcome[] = [];
+  const devices = await loadPushDevices(adminSupabase, userId);
+  for (let start = 0; start < devices.length; start += EXPO_PUSH_SEND_BATCH_SIZE) {
+    outcomes.push(...await sendExpoPushBatchToDevices(
+      devices.slice(start, start + EXPO_PUSH_SEND_BATCH_SIZE),
+      { ...content, data: {} },
+    ));
+  }
+
+  const errors = outcomes.flatMap((outcome) => {
+    if ('failure' in outcome) return [getErrorMessage(outcome.failure, 'Expo push send failed.')];
+    return outcome.result.status === 'ok' ? [] : [outcome.result.message];
+  });
+  return { devices: outcomes.length - errors.length, error: errors.length > 0 ? withoutPushTokens(errors[0]) : null };
 }
 
 async function sendMobilePushForNotification(
@@ -1952,6 +1983,9 @@ export async function notifyGenerationStatus(
   status: 'succeeded' | 'failed',
   finishedStep?: FinishedTemplateStep,
 ) {
+  // A line or a sound made for an edit says how it stands on the edit's own row, a failed one with its
+  // credits back. A film has dozens of them: none is an alert, or a push to the creator's phone.
+  if (isEditSoundModel(generation.model)) return null;
   const label = generationLabel(generation.category, generation.model);
   const runLookup = generation.template_run_id === undefined
     ? await readTemplateRunId(adminSupabase, generation.id)

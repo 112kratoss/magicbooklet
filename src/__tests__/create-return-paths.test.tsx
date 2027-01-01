@@ -158,7 +158,7 @@ describe('creator auth return paths', () => {
   // The code catalog's defaults and prices, which are production's.
   it('hands each creator the run it opens on, a link\'s model at its own price, and a remix none', async () => {
     render(await CreateVideoPage({ searchParams: Promise.resolve({}) }));
-    expect(state.clientProps.video).toMatchObject({ opening: { modelId: 'seedance-2-mini', costCredits: 19 } });
+    expect(state.clientProps.video).toMatchObject({ opening: { modelId: 'gemini-omni-1.2-flash', costCredits: 20 } });
     cleanup();
 
     render(await CreateVideoPage({ searchParams: Promise.resolve({ model: 'kling-3.0-video', aspectRatio: '9:16' }) }));
@@ -239,6 +239,18 @@ describe('creator auth return paths', () => {
     // More than a project holds is said, in a project's words.
     render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', generationIds: 'not-an-id' }) }));
     expect(screen.getByRole('alert')).toHaveTextContent('A project holds 1 to 50 different creations.');
+  });
+
+  // A film from the video editor (`?film=`), whose clips may none of them be a shot a project can hold.
+  it('posts a film by itself where a project would have no shots, and keeps its name through sign-in', async () => {
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', film: 'mabc12' }) }));
+    expect(screen.getByTestId('auth-boundary')).toHaveTextContent('Post composer');
+    expect(screen.getByTestId('auth-boundary')).toHaveAttribute('data-return-to', '/post/new?project=1&film=mabc12');
+    cleanup();
+
+    // The same where the project itself was refused: the film is there to be posted all the same.
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', generationIds: 'not-an-id', film: 'mabc12' }) }));
+    expect(screen.getByTestId('auth-boundary')).toHaveTextContent('Post composer');
   });
 
   // A template run's Publish & share: the run to go back to, and the share once published.

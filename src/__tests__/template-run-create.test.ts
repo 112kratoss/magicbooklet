@@ -5,7 +5,12 @@ import { setBackendLogSink } from '@/lib/backend-logger';
 import { createMediaTemplateRunsRouteHandlers } from '@/lib/media-template-route-adapter-service';
 import type { TemplateVersionSnapshot } from '@/lib/media-template-types';
 import { getTemplateStepDefinitions, validateAndCompileTemplateGraph } from '@/lib/template-graph-compiler';
-import { createTemplateRun } from '@/lib/template-run-service';
+import {
+  approveTemplateRunStep,
+  createTemplateRun,
+  retryTemplateRunStep,
+  startTemplateRun,
+} from '@/lib/template-run-service';
 import { createTemplateReadyStarterGraph } from '@/lib/workflow-canvas';
 
 // The provider key is read once, when the generation modules load.
@@ -313,6 +318,56 @@ describe('starting a run of a template', () => {
     });
     expect(database.runInsertAttempts).toBe(0);
     expect(database.runs).toHaveLength(0);
+  });
+
+  // The app is not told which models a template runs, so it cannot ask about Meta or Sand AI by
+  // name before a person's files go there (src/lib/app-model-maker-consent.ts).
+  describe('of a template on a maker the app asks about alone', () => {
+    const NOT_IN_APP = { status: 409, code: 'TEMPLATE_NOT_IN_APP' };
+    const onMuse = () => {
+      const database = createDatabase();
+      const video = (database.snapshot.graph as { nodes: Array<{ type: string; data: { model?: string } }> }).nodes
+        .find((node) => node.type === 'video-generate');
+      if (!video) throw new Error('Starter video step is missing.');
+      video.data.model = 'muse-video-2.0';
+      return database;
+    };
+    const begin = (database: Database, fromApp: boolean) => createTemplateRun({
+      client: database.client, templateId: TEMPLATE_ID, userId: PERSON_ID, idempotencyKey: 'tap-1', fromApp,
+    });
+
+    it('makes none for the app, and one for the website', async () => {
+      const database = onMuse();
+      await expect(begin(database, true)).rejects.toMatchObject(NOT_IN_APP);
+      expect(database.runInsertAttempts).toBe(0);
+      expect(await begin(database, false)).toMatchObject({ status: 'collecting_inputs' });
+      // Every other template still runs in the app.
+      expect(await begin(createDatabase(), true)).toMatchObject({ status: 'collecting_inputs' });
+    });
+
+    it('starts, retries and approves nothing from the app on a run made on the website', async () => {
+      const database = onMuse();
+      const run = await begin(database, false);
+      const fromApp = { adminClient: database.client, runId: run.id, userId: PERSON_ID, fromApp: true };
+      await expect(startTemplateRun(fromApp)).rejects.toMatchObject(NOT_IN_APP);
+      for (const step of run.steps) {
+        await expect(retryTemplateRunStep({ ...fromApp, stepId: step.id })).rejects.toMatchObject(NOT_IN_APP);
+        await expect(approveTemplateRunStep({ ...fromApp, stepId: step.id })).rejects.toMatchObject(NOT_IN_APP);
+      }
+      expect(run.steps.length).toBeGreaterThan(0);
+    });
+
+    it('is read from the request the app sends', async () => {
+      const database = onMuse();
+      route.client = database.client;
+      route.userId = PERSON_ID;
+      const post = (headers: Record<string, string>) => createMediaTemplateRunsRouteHandlers().POST(
+        new Request(`https://magicbooklet.test/api/templates/${SLUG}/runs`, { method: 'POST', headers: { 'Idempotency-Key': 'tap-1', ...headers } }),
+        { params: Promise.resolve({ id: SLUG }) },
+      );
+      expect((await post({ 'x-magicbooklet-client': 'mobile' })).status).toBe(409);
+      expect((await post({})).status).toBe(201);
+    });
   });
 
   describe('through the run route', () => {

@@ -2,18 +2,21 @@ import { requireAdminIdentity } from '@/lib/admin-auth';
 import Link from 'next/link';
 
 import { Surface, Text } from '@/components/DesignSystem';
+import { loadAdminPeople } from '@/lib/admin-people';
 import {
   listOpenCreatorPayoutRequests,
   listResolvedCreatorPayoutRequests,
 } from '@/lib/creator-payout-ops';
 import { formatTokenSubunitsAsUsd } from '@/lib/creator-payouts';
 import { createServiceClient } from '@/lib/server-helpers';
+import { formatCreatorPayoutMethod } from '../../../../../ugc-mobile/lib/creator-payout-policy/creator-payout-policy';
 
 import {
   DataTable,
   EmptyState,
   PageHeader,
   Pagination,
+  PersonLink,
   StatCard,
   StatusBadge,
   Td,
@@ -51,6 +54,7 @@ export default async function AdminPayoutsPage({
     listOpenCreatorPayoutRequests(client),
     listResolvedCreatorPayoutRequests(client, { limit: HISTORY_PAGE_SIZE, offset: historyOffset }),
   ]);
+  const operators = await loadAdminPeople(client, history.requests.map((request) => request.resolvedBy));
   const totalSubunits = requests.reduce((sum, request) => sum + request.amountTokenSubunits, 0);
 
   return (
@@ -84,7 +88,7 @@ export default async function AdminPayoutsPage({
             </div>
 
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <Field label="Method">{request.payoutMethod}</Field>
+              <Field label="Method">{formatCreatorPayoutMethod(request.payoutMethod)}</Field>
               <Field label="Destination">{request.payoutDetails}</Field>
               <Field label="Lifetime earned">
                 {request.lifetimeEarnedTokenSubunits === null
@@ -135,10 +139,15 @@ export default async function AdminPayoutsPage({
                     </span>
                   )}
                 </Td>
-                <Td>{request.payoutMethod}</Td>
+                <Td>{formatCreatorPayoutMethod(request.payoutMethod)}</Td>
                 <Td mono>{request.externalReference ?? '—'}</Td>
                 <Td truncateWidth={260}>{request.resolutionNote ?? '—'}</Td>
-                <Td mono>{shortId(request.resolvedBy)}</Td>
+                <Td>
+                  <PersonLink
+                    userId={request.resolvedBy}
+                    person={request.resolvedBy ? operators.get(request.resolvedBy) : null}
+                  />
+                </Td>
               </tr>
             ))}
           </DataTable>

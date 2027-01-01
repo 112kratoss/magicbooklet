@@ -20,6 +20,9 @@ import { getCreditHistoryRouteResponse } from '@/lib/credit-history-route-adapte
 import type { getCreatorProfilePageData } from '@/lib/creator-profile';
 import { getCreatorProfileRouteResponse } from '@/lib/creator-profile-route-adapter-service';
 import { postResourceBundleCreditUnlockRouteResponse } from '@/lib/credit-unlock-route-adapter-service';
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import { postGenerationModelQuoteBatchRouteResponse } from '@/lib/generation-model-quote-batch-route-adapter-service';
+import { GENERATION_MODEL_QUOTE_BATCH_MAX } from '@/lib/generation-model-quote-batch-service';
 import type { HomeShelfAction, HomeShelfBadge, HomeShelfCreation, HomeShelfPrice } from '@/lib/home-shelf';
 import { formatHomeShelfPrice, homeShelfActionCopy, homeShelfBadge } from '@/lib/home-shelf-copy';
 import {
@@ -80,6 +83,8 @@ import { getShowcasePostResolveRouteResponse } from '@/lib/showcase-post-resolve
 import { postSaverNoticeRouteResponse } from '@/lib/saver-notice-route-adapter-service';
 import type { SourceToolOption } from '@/lib/source-tools';
 import { getSourceToolsRouteResponse } from '@/lib/source-tools-route-adapter-service';
+import { getWelcomeOfferRouteResponse } from '@/lib/welcome-offer-route-adapter-service';
+import { readWelcomeOffer } from '../../ugc-mobile/lib/welcome-popup-policy/welcome-offer';
 import { postShowcaseSaveRouteResponse } from '@/lib/showcase-save-route-adapter-service';
 import type { ShowcaseSaveResponseBody } from '@/lib/showcase-save-service';
 import {
@@ -277,9 +282,11 @@ const expectedEndpointKeys = [
   'reportClientError',
   'createPost',
   'getPostCreationDraft',
+  'getWelcomeOffer',
   'listSourceTools',
   'listGenerationModels',
   'quoteGenerationModel',
+  'quoteGenerationModels',
   'listPresets',
   'getPreset',
   'quotePreset',
@@ -371,7 +378,7 @@ describe('shared mobile API v1 contract fixture', () => {
     expect(Object.values(contract.endpoints).every((endpoint) => registeredPaths.has(endpoint.path))).toBe(true);
     expect(Object.values(mobileApiOperationsV1.operations).every((operation) => (
       operation.path.startsWith('/api/')
-      && ['GET', 'POST', 'PATCH', 'DELETE'].includes(operation.method)
+      && ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(operation.method)
       && ['required', 'optional', 'none'].includes(operation.auth)
     ))).toBe(true);
   });
@@ -1352,6 +1359,27 @@ describe('shared mobile API v1 contract fixture', () => {
     expect(mobileApiOperationsV1.operations.resolveShowcasePost.auth).toBe('none');
   });
 
+  // What signing up gives, for the texts both clients draw before anyone has: the same for
+  // everyone, so the app asks without its token and the edge may keep it.
+  it('answers the welcome offer with the cache policy the fixture pins, and as no offer while the program is off', async () => {
+    const endpoint = mobileApiContract.endpoints.getWelcomeOffer as unknown as {
+      path: string; auth: string; cacheControl: string;
+      response: { credits: number }; responseVariants: { noOffer: { credits: null } };
+    };
+    for (const expected of [endpoint.response, endpoint.responseVariants.noOffer]) {
+      const response = await getWelcomeOfferRouteResponse({
+        request: new Request(`http://localhost${endpoint.path}`),
+        dependencies: { loadWelcomeCreditAmount: async () => expected.credits },
+      });
+      expect(response.headers.get('Cache-Control')).toBe(endpoint.cacheControl);
+      const body: unknown = await response.json();
+      expect(body).toEqual(expected);
+      expect(readWelcomeOffer(body)).toEqual(expected);
+    }
+    expect(endpoint.auth).toBe('none');
+    expect(mobileApiOperationsV1.operations.getWelcomeOffer.auth).toBe('none');
+  });
+
   // The Made With picker's catalog is the same for everyone: the app asks for
   // it without its token, so no identity check runs and the edge may keep it.
   it('answers the source-tools catalog with the cache policy the fixture pins, for no one in particular', async () => {
@@ -1619,6 +1647,32 @@ describe('shared mobile API v1 contract fixture', () => {
 
     expect(post.remixesAllowed).toBe(true);
     expect(post).toHaveProperty('remixRecipeMode', null);
+  });
+
+  // The app's model list asks for its rows' prices together (owner, 2026-12-25): a run with no
+  // price is refused in its own place, beside the others' prices.
+  it('prices the runs the fixture sends in one request, each answered in its place as the fixture says', async () => {
+    const endpoint = mobileApiContract.endpoints.quoteGenerationModels;
+    const { revision } = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 3 });
+    const response = await postGenerationModelQuoteBatchRouteResponse({
+      request: new Request(`http://localhost${endpoint.path}`, {
+        method: endpoint.method,
+        headers: { 'x-magicbooklet-client': 'mobile' },
+        body: JSON.stringify({ quotes: endpoint.request.quotes.map((run) => ({ ...run, catalogRevision: revision })) }),
+      }),
+      dependencies: {
+        createServiceClient: () => ({
+          rpc: async () => ({ data: { allowed: true, limit: 120, remaining: 119, retryAfterSeconds: 0, resetAt: '2026-12-25T12:00:00.000Z' }, error: null }),
+        }) as unknown as SupabaseClient,
+      },
+    });
+
+    expect(response.headers.get('Cache-Control')).toBe(endpoint.cacheControl);
+    const [priced, refused] = endpoint.response.quotes;
+    await expect(response.json()).resolves.toEqual({
+      quotes: [{ ...priced, quote: { ...priced.quote, catalogRevision: revision, costCredits: expect.any(Number) } }, refused],
+    });
+    expect(endpoint.maxQuotes).toBe(GENERATION_MODEL_QUOTE_BATCH_MAX);
   });
 
   // The unified start carries the price its quote showed (`expectedCostCredits`). The

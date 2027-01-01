@@ -75,6 +75,7 @@ import {
 } from '@/app/showcase/recipe-reading';
 import { forgetKeptSearchPages } from '@/lib/search-kept-pages';
 import { forgetViewerUnlockedRecipes } from '@/lib/viewer-unlocked-recipes';
+import { RECIPE_ALL_ITEMS_LABEL, RECIPE_TAKEN_VERSION_LABEL } from './recipe-jump';
 import RecipeMediaGallery from './RecipeMediaGallery';
 import {
   clearRazorpayCheckoutIntentKey,
@@ -518,7 +519,7 @@ export default function PostResourceBundlePanel({
               : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:text-white'
           }`}
         >
-          All items
+          {RECIPE_ALL_ITEMS_LABEL}
         </button>
         {selectableMedia.map((item, index) => {
           const mediaKey = item.mediaKey!;
@@ -1161,7 +1162,9 @@ export default function PostResourceBundlePanel({
                 href={item.externalUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.08]"
+                // Where the post's Remix leads when it does not open this link itself (`goToRecipeLink`).
+                data-recipe-remix-link={item.type === 'remix_link' ? '' : undefined}
+                className="ui-focus-ring inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.08]"
               >
                 <ExternalLink className="h-4 w-4" />
                 {recipeLinkLabel(item.type)}
@@ -1604,7 +1607,7 @@ export default function PostResourceBundlePanel({
                       : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  The version you unlocked
+                  {RECIPE_TAKEN_VERSION_LABEL}
                 </button>
               </div>
               <div className="mt-3 border-t border-amber-200/10 pt-3 text-xs leading-5 text-amber-50/75">

@@ -54,8 +54,8 @@ const base = read('2026-12-16-kling-4-5-preview.json');
 
 const ADDED = ['pixverse-v7', 'muse-video-2.0', 'ideogram-4.6-dev'];
 const VIDEOS = ['pixverse-v7', 'muse-video-2.0'];
-// Web only: Meta makes Muse and is a maker the apps' AI-data question does not name yet
-// (ugc-mobile/lib/ai-data-consent.ts), so the code build already keeps it off mobile.
+// Web only in this release: Meta makes Muse and was a maker the apps' AI-data question did not
+// name yet (ugc-mobile/lib/ai-data-consent.ts names it from consent version 5).
 const WEB_ONLY = ['muse-video-2.0'];
 
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
@@ -136,7 +136,11 @@ describe('kie-models-20261219 release', () => {
     const entry = entryFor(modelId);
     const { schemaVersion, ...publicDescriptor } = entry.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(descriptor(modelId));
+    // Muse shipped web-only in this release; release muse-magi-mobile-20261225 turned mobile on
+    // once the apps named Meta, so the code build differs there and only there.
+    expect(publicDescriptor).toEqual(WEB_ONLY.includes(modelId)
+      ? { ...descriptor(modelId), availability: { web: true, mobile: false } }
+      : descriptor(modelId));
     const operation = operations.get(modelId)!;
     expect(entry.kind).toBe(VIDEOS.includes(modelId) ? 'video' : 'image');
     expect(entry.adapterKey).toBe(operation.adapterKey);
@@ -178,14 +182,16 @@ describe('kie-models-20261219 release', () => {
     });
   });
 
-  it('keeps Muse Video 2.0 on the web and puts the other two on both', () => {
+  it('kept Muse Video 2.0 on the web and put the other two on both', () => {
+    // muse-magi-mobile-manifest.test.ts pins the release that turned Muse on for mobile, so the
+    // code's mobile build now lists all three.
     for (const modelId of ADDED) {
       const webOnly = WEB_ONLY.includes(modelId);
       expect(entryFor(modelId).webEnabled, modelId).toBe(true);
       expect(entryFor(modelId).mobileEnabled, modelId).toBe(!webOnly);
       expect((entryFor(modelId).publicDescriptor as { availability: unknown }).availability, modelId)
         .toEqual({ web: true, mobile: !webOnly });
-      expect(mobileCatalog.models.map((model) => model.id).includes(modelId), modelId).toBe(!webOnly);
+      expect(mobileCatalog.models.map((model) => model.id), modelId).toContain(modelId);
     }
   });
 

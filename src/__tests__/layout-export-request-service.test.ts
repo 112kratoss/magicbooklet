@@ -67,6 +67,112 @@ describe('asking for a clip', () => {
     expect(await ask([{ status: 'not_found' }]).result).toMatchObject({ kind: 'service', failure: { status: 404 } });
     expect(await ask([]).result).toMatchObject({ kind: 'service', failure: { status: 500 } });
   });
+
+  // Left open by the review of the whole feature (2026-12-24). The function counts the day's
+  // requests in its own table, and a layout that is deleted takes its requests with it: twenty
+  // asked for, the layout deleted, and the day began again.
+  describe('once the audit of agents has a whole day\'s requests', () => {
+    /** `asked` in the audit today, `kept` of them still in the table, and the rows this call's key is known by. */
+    const askAt = (asked: number, kept: number, known: Array<Record<string, unknown>> = [], open: Array<Record<string, unknown>> = []) => {
+      const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [layoutRow()] }) } });
+      const service = fakeLayoutSupabase({
+        rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) },
+        tables: {
+          layout_export_requests: (call) => ({
+            data: call.filters.some(([column]) => column === 'request_key')
+              ? known
+              : call.filters.some(([column]) => column === 'status')
+                ? open
+                : Array.from({ length: kept }, (_, index) => ({ id: `kept-${index}` })),
+          }),
+        },
+      });
+      const result = requestLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, clientId: 'client-claude', projectId: LAYOUT, askedToday: asked, now: NOW });
+      return { service, result };
+    };
+
+    it('asks for no new clip where the table no longer holds the day\'s requests', async () => {
+      const { service, result } = askAt(20, 3);
+      expect(await result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+      expect(service.rpcCalls).toEqual([]);
+      // What it looked at: this account's rows of the UTC day, and the request this key made.
+      expect(service.tableCalls.map((call) => [call.table, call.filters])).toEqual([
+        ['layout_export_requests', [['user_id', USER], ['created_at from', '2026-12-22T00:00:00.000Z']]],
+        ['layout_export_requests', [['user_id', USER], ['request_key', expect.stringMatching(/^[0-9a-f-]{36}$/u)]]],
+        ['layout_export_requests', [['user_id', USER], ['project_id', LAYOUT], ['status', ['pending', 'claimed']]]],
+      ]);
+    });
+
+    // A repeat that carries no key is a new key every time, so the key cannot say it is one. The
+    // function answers the clip that is still open before it counts, and so does this.
+    it('answers the clip that is still open for the same shot of the same version, and asks for nothing', async () => {
+      const { service, result } = askAt(20, 3, [], [row()]);
+      expect(await result).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST, shotId: 'sh1', docVersion: 4 } });
+      expect(service.rpcCalls).toEqual([]);
+    });
+
+    it('says the layout is busy where the open clip is another shot\'s, and that the day is spent where it is an older version\'s', async () => {
+      const other = askAt(20, 3, [], [row({ shot_id: 'sh2' })]);
+      expect(await other.result).toMatchObject({ ok: false, kind: 'busy', request: { id: REQUEST } });
+      expect(other.service.rpcCalls).toEqual([]);
+      // The function would end that request (its layout has moved on) and count for a new one.
+      const older = askAt(20, 3, [], [row({ doc_version: 3 })]);
+      expect(await older.result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+      expect(older.service.rpcCalls).toEqual([]);
+    });
+
+    // Check of the gap fixes (R1). The function leaves a request alone while a studio's claim on
+    // it is fresh, whatever the clock and the layout do. Read as open only until `expires_at`
+    // and only at the layout's own version, such a request had its repeat told the day was spent
+    // while its clip was being drawn.
+    it('answers a clip a studio is drawing now, past the time it was to wait until', async () => {
+      const drawing = row({ status: 'claimed', claimed_at: '2026-12-22T09:59:30.000Z', expires_at: '2026-12-22T09:59:50.000Z' });
+      const { service, result } = askAt(20, 3, [], [drawing]);
+      expect(await result).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST } });
+      expect(service.rpcCalls).toEqual([]);
+    });
+
+    it('says the layout is busy where a studio is drawing a clip of a version the layout has left', async () => {
+      const drawing = row({ status: 'claimed', claimed_at: '2026-12-22T09:59:30.000Z', doc_version: 3 });
+      expect(await askAt(20, 3, [], [drawing]).result).toMatchObject({ ok: false, kind: 'busy', request: { id: REQUEST } });
+    });
+
+    it('takes a claim that has lapsed, on a request past its time, for no open clip', async () => {
+      const lapsed = row({ status: 'claimed', claimed_at: '2026-12-22T09:50:00.000Z', expires_at: '2026-12-22T09:59:50.000Z' });
+      expect(await askAt(20, 3, [], [lapsed]).result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+      // And a request that only waits is open until its time, as before.
+      expect(await askAt(20, 3, [], [row({ expires_at: '2026-12-22T09:59:50.000Z' })]).result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+    });
+
+    it('still answers the repeat of a request, which the function knows by its key and writes nothing for', async () => {
+      const { service, result } = askAt(20, 3, [{ id: REQUEST }]);
+      expect(await result).toMatchObject({ ok: true });
+      expect(service.rpcCalls).toHaveLength(1);
+    });
+
+    it('leaves the count to the function while the table holds the whole day', async () => {
+      const { service, result } = askAt(20, 20);
+      expect(await result).toMatchObject({ ok: true });
+      expect(service.rpcCalls).toHaveLength(1);
+    });
+
+    it('looks nothing up under the limit, or when it is not told the count', async () => {
+      const under = askAt(19, 0);
+      expect(await under.result).toMatchObject({ ok: true });
+      expect(under.service.tableCalls).toEqual([]);
+      const { service, result } = ask([{ status: 'requested', request: row() }]);
+      expect(await result).toMatchObject({ ok: true });
+      expect(service.tableCalls).toEqual([]);
+    });
+
+    it('answers 500, and asks for nothing, where the table cannot be read', async () => {
+      const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [layoutRow()] }) } });
+      const service = fakeLayoutSupabase({ tables: { layout_export_requests: () => ({ error: { message: 'boom' } }) } });
+      const result = await requestLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, clientId: 'client-claude', projectId: LAYOUT, askedToday: 20, now: NOW });
+      expect(result).toMatchObject({ ok: false, kind: 'service', failure: { status: 500 } });
+      expect(service.rpcCalls).toEqual([]);
+    });
+  });
 });
 
 describe('what an open studio hears', () => {

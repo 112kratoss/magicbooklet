@@ -28,6 +28,7 @@ import { ZoomPostChrome, ZoomPostPreparer } from '@/components/zoom-post-chrome'
 import { InviteInstallHandoff } from '@/components/invite-install-handoff';
 import { OverlayHost } from '@/components/overlay-host';
 import { WelcomeCreditsPopup } from '@/components/welcome-credits-popup';
+import { WelcomeOfferRefresh } from '@/components/welcome-offer-refresh';
 import { PublicIdentitySheetHost } from '@/components/public-identity-sheet';
 import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
@@ -38,9 +39,8 @@ import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { RootSideMenu } from '@/components/workspace-side-menu';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
-import { CriticalUpdateSheet } from '@/components/critical-update-sheet';
 import { useIapLaunchConfiguration } from '@/lib/use-iap-launch-configuration';
-import { useOtaUpdateGate } from '@/lib/use-ota-update-gate';
+import { OtaUpdateCoordinator } from '@/components/ota-update-coordinator';
 import { useRootRemountReload } from '@/lib/root-remount-reload-native';
 import {
   setAccountDeletingHandler,
@@ -104,6 +104,7 @@ import { useNavigationBarSurface } from '@/lib/system-bars';
 import { appTheme, mediaColors, themes, type AppTheme } from '@/lib/theme';
 import { ThemeScope, useAppTheme } from '@/lib/theme-context';
 import type { MobileNotificationType } from '@/lib/types';
+import { loadWelcomeOffer } from '@/lib/welcome-offer';
 import { loadWelcomePromise } from '@/lib/welcome-promise';
 
 /**
@@ -209,6 +210,8 @@ void restorePersistedHomeShelf(queryClient);
 // Whether guests here may be promised the welcome credits, read before Home
 // draws its top bar (lib/welcome-promise).
 void loadWelcomePromise();
+// And how many, as the server last told this phone (lib/welcome-offer).
+void loadWelcomeOffer();
 // The account's last known balance, profile and counts are read off the device
 // now too, so they are in hand by the time the stored session names the account
 // they belong to. See lib/persisted-account-state.
@@ -339,12 +342,12 @@ function RootLayoutNav() {
         <OnboardingProvider>
           <NotificationResponseCoordinator />
           <OnboardingServerSync />
+          <WelcomeOfferRefresh />
           <StartupCoordinator />
           <UpgradeRequiredCoordinator />
           <SessionMergedCoordinator />
           <SessionRejectedCoordinator />
           <AccountDeletingCoordinator />
-          <OtaUpdateCoordinator />
           <IapLaunchCoordinator shellReady={shellReady} />
           <ClientErrorCoordinator />
           <AppOpenCoordinator />
@@ -377,6 +380,7 @@ function RootLayoutNav() {
                 <ActionSheetHost />
                 <DialogHost />
                 <PublicIdentitySheetHost />
+                <OtaUpdateCoordinator />
                 <SignOutOverlay />
                 <SideMenuHostContext.Provider value={sideMenu}>
                 {/* The window's shell: where the tabs have the rail or the sidebar,
@@ -554,6 +558,19 @@ function RootLayoutNav() {
                 <Stack.Screen name="payout-request" options={{ title: 'Withdraw' }} />
                 {/* The composer of a post of several creations, and its editor (owner, 2026-12-22). */}
                 <Stack.Screen name="post/together" options={{ title: 'Post Together' }} />
+                {/* A project's composer and editor (owner, 2026-12-23): its shots are dragged to their
+                    place, which iOS 26's full-screen back pan would take (see post/new above). */}
+                <Stack.Screen name="post/project" options={{ title: 'Project', fullScreenGestureEnabled: false }} />
+                {/* Its shots, full screen: a sideways swipe goes to the next, for the same reason. */}
+                <Stack.Screen
+                  name="post/shots/[id]"
+                  options={{
+                    headerShown: false,
+                    fullScreenGestureEnabled: false,
+                    animation: reducedMotion ? 'none' : 'fade',
+                    contentStyle: { backgroundColor: mediaColors.mediaGround },
+                  }}
+                />
                 <Stack.Screen name="unlocks" options={{ title: 'Unlocked' }} />
                 <Stack.Screen name="post/remixes/[id]" options={{ title: 'Remixes' }} />
                 <Stack.Screen name="credit-history" options={{ title: 'Credit History' }} />
@@ -699,24 +716,6 @@ function StartupCoordinator() {
     return <View pointerEvents="none" style={{ position: 'absolute', inset: 0, zIndex: 100, backgroundColor: theme.colors.background }} />;
   }
   return null;
-}
-
-function OtaUpdateCoordinator() {
-  // Applies a downloaded OTA update when the policy allows, and owns the one
-  // case that is allowed to say so out loud. Everything routine happens with no
-  // UI at all — see lib/app-update-policy for why, and lib/app-activity for
-  // what stops a reload landing in the middle of someone's work. The API client
-  // asks the server whether a downloaded update is critical.
-  const { api } = useAuth();
-  const { applyNow, criticalPromptVisible, dismissPrompt } = useOtaUpdateGate(api);
-
-  return (
-    <CriticalUpdateSheet
-      onDismiss={dismissPrompt}
-      onRestart={applyNow}
-      visible={criticalPromptVisible}
-    />
-  );
 }
 
 function IapLaunchCoordinator({ shellReady }: { shellReady: boolean }) {

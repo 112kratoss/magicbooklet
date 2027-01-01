@@ -24,6 +24,7 @@ import {
   validateMediaTemplateGraph,
 } from '@/lib/media-template-service';
 import { MediaTemplateError } from '@/lib/media-template-types';
+import { isIdentifiedMobileClient } from '@/lib/mobile-client-compatibility';
 import {
   approveTemplateRunStep,
   cancelTemplateRun,
@@ -222,6 +223,7 @@ export function createMediaTemplateRunsRouteHandlers({ isTest = false } = {}) {
           client: auth.adminClient,
           templateId: id,
           userId: auth.userId!,
+          fromApp: isIdentifiedMobileClient(request.headers),
           isTest,
           body: await readOptionalBody(request),
           idempotencyKey: request.headers.get('idempotency-key'),
@@ -290,6 +292,7 @@ export function createTemplateRunStartRouteHandlers(options: { scheduleAfter?: S
         adminClient: auth.adminClient,
         runId: id,
         userId: auth.userId!,
+        fromApp: isIdentifiedMobileClient(request.headers),
       });
       scheduleTemplateRunDrain(options.scheduleAfter, auth.adminClient, id);
       return { body: { run } };
@@ -307,6 +310,7 @@ export function createTemplateRunStepRetryRouteHandlers(options: { scheduleAfter
         runId: id,
         stepId,
         userId: auth.userId!,
+        fromApp: isIdentifiedMobileClient(request.headers),
       });
       scheduleTemplateRunDrain(options.scheduleAfter, auth.adminClient, id);
       return { body: { run } };
@@ -324,6 +328,7 @@ export function createTemplateRunStepApprovalRouteHandlers(options: { scheduleAf
         runId: id,
         stepId,
         userId: auth.userId!,
+        fromApp: isIdentifiedMobileClient(request.headers),
       });
       scheduleTemplateRunDrain(options.scheduleAfter, auth.adminClient, id);
       return { body: { run } };

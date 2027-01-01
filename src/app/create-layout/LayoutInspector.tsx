@@ -1,7 +1,12 @@
 'use client';
 
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
+import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { hasFace } from '@/lib/layout-face';
+import { layoutEntityPlace } from '@/lib/layout-ops';
 import { degrees } from '@/lib/layout-studio-controller';
+import { presenceFields, selectedEffect } from '@/lib/layout-studio-effects';
+import { shotDuration } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
@@ -14,6 +19,8 @@ import {
   STUDIO_SWATCH_ON_STYLE,
   STUDIO_SWATCH_STYLE,
 } from './layout-studio-styles';
+import LayoutEffectInspector from './LayoutEffectInspector';
+import LayoutFaceFields from './LayoutFaceFields';
 import { StudioField, StudioNumberField, StudioSectionTitle, useHeldField } from './LayoutStudioFields';
 
 type Gizmo = 'translate' | 'rotate';
@@ -37,19 +44,28 @@ export default function LayoutInspector() {
     const ids = selectionSubjectIds(state.selection);
     return ids.length === 1 ? (sceneOf(state)?.entities.find((candidate) => candidate.id === ids[0]) ?? null) : null;
   });
+  const scene = useLayoutStudio(sceneOf);
+  const effect = useLayoutStudio(selectedEffect);
+  const duration = useLayoutStudio(shotDuration);
   const gizmo = useLayoutStudio((state) => state.gizmo);
   const words = LAYOUT_STUDIO_WORDS.inspector;
   const held = useHeldField();
 
   let body: React.ReactNode;
-  if (!entity) {
+  if (effect) {
+    body = <LayoutEffectInspector effect={effect} />;
+  } else if (!entity) {
     body = <Text variant="bodySm">{count > 1 ? words.several(count) : words.nothing}</Text>;
   } else if (isKitAsset(entity.assetId)) {
     body = <Text variant="bodySm">{words.set}</Text>;
   } else {
     const id = entity.id;
     const labelText = entity.label?.text ?? '';
-    const facing = Math.round(degrees(entity.transform.rotationY));
+    // Where it is placed, which for what rides something is its seat: the place the view draws
+    // it at and a typed number moves it from, whatever an older layout stored for it.
+    const place = scene ? layoutEntityPlace(scene, entity) : { position: entity.transform.position, rotationY: entity.transform.rotationY };
+    const facing = Math.round(degrees(place.rotationY));
+    const there = presenceFields(entity.presence, duration);
     body = (
       <>
         <StudioField label={words.name}>
@@ -66,7 +82,10 @@ export default function LayoutInspector() {
               {...held}
               data-layout-studio-field="name"
               onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur();
+                // Not the Enter that accepts an input method's conversion: that one belongs to the
+                // name being typed, and leaving the field then saved half of it and gave the next
+                // letters to the studio's keys.
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.currentTarget.blur();
               }}
               onBlur={(event) => {
                 const field = event.currentTarget;
@@ -99,21 +118,31 @@ export default function LayoutInspector() {
             );
           })}
         </div>
+        {/* Keyed by whose it is: an expression chosen for one is not left chosen for the next. */}
+        {entity.assetId.startsWith('person.') ? <LayoutFaceFields key={id} entityId={id} given={hasFace(entity.assetId)} /> : null}
         {/* One under the other: side by side their labels wrap in a column this narrow. */}
         <>
           <StudioNumberField
             label={words.x}
-            value={entity.transform.position.x}
+            value={place.position.x}
             step={0.1}
             onCommit={(x) => controller.moveEntity(id, { x })}
             dataName="x"
           />
           <StudioNumberField
             label={words.z}
-            value={entity.transform.position.z}
+            value={place.position.z}
             step={0.1}
             onCommit={(z) => controller.moveEntity(id, { z })}
             dataName="z"
+          />
+          <StudioNumberField
+            label={words.y}
+            value={place.position.y}
+            min={0}
+            step={0.1}
+            onCommit={(y) => controller.moveEntity(id, { y: Math.max(0, y) })}
+            dataName="y"
           />
         </>
         <StudioField label={words.facing}>
@@ -150,14 +179,58 @@ export default function LayoutInspector() {
           )}
         </StudioField>
         <StudioNumberField
+          label={words.facingDegrees}
+          value={facing}
+          min={-180}
+          max={180}
+          step={1}
+          onCommit={(headingDeg) => controller.moveEntity(id, { headingDeg: Math.min(180, Math.max(-180, headingDeg)) })}
+          dataName="facing-degrees"
+        />
+        <StudioNumberField
           label={words.size}
           value={entity.transform.scale}
-          min={0.1}
-          max={10}
+          min={LAYOUT_LIMITS.scaleMin}
+          max={LAYOUT_LIMITS.scaleMax}
           step={0.1}
           onCommit={(scale) => controller.moveEntity(id, { scale })}
           dataName="size"
         />
+        {there ? (
+          <>
+            <StudioNumberField
+              label={words.appears}
+              value={there.appears}
+              min={0}
+              max={duration}
+              step={0.1}
+              onCommit={(appears) => controller.setPresence(id, { appears })}
+              dataName="appears"
+            />
+            <StudioNumberField
+              label={words.goes}
+              value={there.goes}
+              min={0}
+              max={duration}
+              step={0.1}
+              onCommit={(goes) => controller.setPresence(id, { goes })}
+              dataName="goes"
+            />
+            {there.fadeIn !== null ? (
+              <StudioNumberField label={words.fadeIn} value={there.fadeIn} min={0} step={0.1} onCommit={(fadeIn) => controller.setPresence(id, { fadeIn })} dataName="fade-in" />
+            ) : null}
+            {there.fadeOut !== null ? (
+              <StudioNumberField label={words.fadeOut} value={there.fadeOut} min={0} step={0.1} onCommit={(fadeOut) => controller.setPresence(id, { fadeOut })} dataName="fade-out" />
+            ) : null}
+          </>
+        ) : (
+          <>
+            <Text variant="bodySm">{words.comesAndGoes(entity.presence?.length ?? 0)}</Text>
+            <Button variant="secondary" onClick={() => controller.setPresence(id, null)}>
+              {words.alwaysThere}
+            </Button>
+          </>
+        )}
         <SegmentedControl<Gizmo>
           options={GIZMO_OPTIONS}
           value={gizmo}

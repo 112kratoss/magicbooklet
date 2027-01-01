@@ -55,7 +55,7 @@ export const IMAGE_MODELS = {
     badge: 'Recommended',
     badgeColor: 'from-blue-500 to-cyan-500',
     accentColor: 'blue',
-    maxImages: 10,
+    maxImages: 14,
     supportsGoogleSearch: false,
     supportsOutputFormat: true,
     aspectRatios: ['auto', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'] as const,
@@ -408,6 +408,20 @@ export const IMAGE_MODELS = {
     resolutions: ['2K', '4K'] as const,
     outputFormats: ['jpg'] as const,
   },
+  'muse-image-2.0': {
+    id: 'muse-image-2.0' as const,
+    displayName: 'Muse Image 2.0',
+    description: 'Meta’s Muse Image 2.0 from text, or an edit or mix of up to ten pictures, with clean lettering, up to 2K',
+    badge: 'New',
+    badgeColor: 'from-emerald-500 to-teal-500',
+    accentColor: 'blue',
+    maxImages: 10,
+    supportsGoogleSearch: false,
+    supportsOutputFormat: true,
+    aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1'] as const,
+    resolutions: ['1K', '2K'] as const,
+    outputFormats: ['jpg', 'png'] as const,
+  },
 } as const;
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
@@ -436,6 +450,9 @@ function getGptImage25ResolutionOptions(aspectRatio: string): readonly ImageReso
   return IMAGE_MODELS['gpt-image-2.5-flare'].resolutions;
 }
 
+// Mirrors @/lib/models: Muse Image 2.0 picks its own size with `auto`, so 2K needs a named shape.
+const MUSE_IMAGE_AUTO_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
+
 export function getImageResolutionOptions(
   modelId: ImageModelId,
   aspectRatio?: string
@@ -444,6 +461,7 @@ export function getImageResolutionOptions(
   const selectedAspectRatio = aspectRatio ?? IMAGE_MODELS[modelId].aspectRatios[0];
   if (modelId === 'grok-imagine-image') return IMAGE_MODELS[modelId].resolutions;
   if (GPT_IMAGE_2_5_MODEL_IDS.includes(modelId)) return getGptImage25ResolutionOptions(selectedAspectRatio);
+  if (modelId === 'muse-image-2.0' && selectedAspectRatio === 'auto') return MUSE_IMAGE_AUTO_RESOLUTIONS;
   if (modelId !== 'gpt-image-2') return IMAGE_MODELS[modelId].resolutions;
   if (GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_ONE_K_RESOLUTIONS;
   if (GPT_IMAGE_2_NO_2K_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_NO_2K_RESOLUTIONS;
@@ -783,7 +801,7 @@ export const VIDEO_MODELS = {
     supportsFixedLens: false,
     aspectRatios: ['16:9', '9:16'] as const,
     durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const,
-    singleShotDurationRange: { min: 3, max: 15, default: 6 } as const,
+    singleShotDurationRange: { min: 3, max: 15, default: 5 } as const,
     resolutions: ['360p', '720p', '1080p', '4k'] as const,
     modeOptions: [] as const,
   },
@@ -810,7 +828,7 @@ export const VIDEO_MODELS = {
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
     durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
     singleShotDurationRange: { min: 2, max: 45, default: 5 } as const,
-    resolutions: ['480P', '720P', '1080P'] as const,
+    resolutions: ['480P', '720P', '1080P', '4K'] as const,
     modeOptions: [] as const,
   },
   'ltx-2.5-fast': {
@@ -850,7 +868,8 @@ export const VIDEO_MODELS = {
       25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
     ] as const,
     singleShotDurationRange: { min: 3, max: 45, default: 5 } as const,
-    resolutions: ['480p', '1080p'] as const,
+    // 'preview' is Kie's 480p draft, finished later at 1080p (models.ts).
+    resolutions: ['480p', '1080p', 'preview'] as const,
     modeOptions: [] as const,
   },
   'pixverse-v7': {
@@ -912,6 +931,35 @@ export const VIDEO_MODELS = {
     resolutions: ['480p', '720p'] as const,
     modeOptions: [] as const,
   },
+  'seedance-2-6-flash': {
+    id: 'seedance-2-6-flash' as const,
+    displayName: 'Seedance 2.6 Flash',
+    description: 'Faster, lower-cost Seedance 2.6 at 720p or 1080p',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+    durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['720p', '1080p'] as const,
+    modeOptions: [] as const,
+  },
+  'magi-2': {
+    id: 'magi-2' as const,
+    displayName: 'MAGI-2',
+    description: 'Sand AI’s MAGI-2 at 1080p with sound, from text, frames, or picture, clip and audio references, 4 to 30 seconds',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+    durations: [
+      4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+      26, 27, 28, 29, 30,
+    ] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['1080p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -938,8 +986,8 @@ export function getVideoElementSupport(
   if (modelId === 'seedance-2' || modelId === 'seedance-2-fast' || modelId === 'seedance-2-mini' || modelId === 'wan-2.7') return { enabled: true, maxElements: 5, maxNamed: 5, reason: null };
   // 2.5 takes 30 reference images where the rest of the family stops at 5.
   if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
-  // Seedance 2.5 Flash's reference_image_urls stops at 10.
-  if (modelId === 'seedance-2-5-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+  // The reference_image_urls of Seedance 2.5 Flash, Seedance 2.6 Flash and MAGI-2 stops at 10.
+  if (modelId === 'seedance-2-5-flash' || modelId === 'seedance-2-6-flash' || modelId === 'magi-2') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // 7 reference images, at most 3 of them named as provider-resolved subjects.
   if (modelId === 'kling-o3') return { enabled: true, maxElements: 7, maxNamed: 3, reason: null };
   // Kie bills each image past the fifth, so references stop at the five it includes.
@@ -964,10 +1012,12 @@ export function getVideoElementSupport(
   if (modelId === 'gemini-omni-1.2-flash') return { enabled: true, maxElements: 6, maxNamed: 6, reason: null };
   // Wan 3.0's reference_image_urls takes 10 where Wan 2.7's reference mode stops at 5; Kling 4.0's image_urls takes 10, as its Flash tier's does.
   if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'kling-4.0' || modelId === 'kling-4.0-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
-  // HappyWan's reference_image_urls takes 50; the app offers Wan 3.0's 10.
-  if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+  // HappyWan's reference_image_urls takes 50.
+  if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 50, maxNamed: 50, reason: null };
   // Vidu Q4's reference_image_urls takes 1 to 15.
   if (modelId === 'vidu-q4') return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
+  // Kling 4.5 Preview's reference-to-video takes 1 to 9 image_urls.
+  if (modelId === 'kling-4.5-preview') return { enabled: true, maxElements: 9, maxNamed: 9, reason: null };
   // PixVerse V7's image_references takes 30 and Muse Video 2.0's reference_images 20; the app offers ten of each.
   if (modelId === 'pixverse-v7' || modelId === 'muse-video-2.0') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   if (modelId === 'kling-3.0-video') return { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable image references are not available for Kling yet.' };
@@ -998,6 +1048,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     // 720p only, which nothing checks before the hold (generation-model-catalog.ts).
     case 'seedance-2-5-flash':
       return { videos: 0, audios: 5 };
+    // bytedance/seedance-2-6-flash and magi-2/reference-to-video: 5 clips and 5 tracks, 30 s each
+    // kind in total, with no rule on a clip's size.
+    case 'seedance-2-6-flash':
+    case 'magi-2':
+      return { videos: 5, audios: 5 };
     case 'wan-2.7':
       return { videos: 5, audios: 1 };
     case 'minimax-h3':
@@ -1009,11 +1064,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     case 'wan-3.0':
     case 'wan-3.0-prime':
       return { videos: 5, audios: 5 };
-    // happywan/video: Wan 3.0's 5 and 5 offered (45 s each kind in total); Prime takes no clip.
+    // happywan/video: 10 clips and 10 tracks (45 s each kind in total); Prime takes no clip.
     case 'happywan':
-      return { videos: 5, audios: 5 };
+      return { videos: 10, audios: 10 };
     case 'happywan-prime':
-      return { videos: 0, audios: 5 };
+      return { videos: 0, audios: 10 };
     // Kling's slot carries named video elements rather than plain reference clips, but
     // the canvas routes both through the reference-video handle.
     case 'kling-3.0-video':

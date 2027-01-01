@@ -55,7 +55,7 @@ const testDescriptors = vi.hoisted(() => ({
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number; about?: string }>,
   /** The models whose details have loaded; null is Nano Banana 2 alone. */
   models: null as Array<Record<string, unknown>> | null,
   /** False while the catalog has not arrived. */
@@ -403,10 +403,10 @@ describe('CreateImageClient persisted elements', () => {
     expect(screen.getAllByText('@restored_product').length).toBeGreaterThan(0);
   });
 
-  // Nano Banana 2, the default model, takes 10 references since the 2026-10-20 re-check
-  // (14 before), so eleven restored pictures are one over.
+  // Nano Banana 2, the default model, takes 14 references (read 2026-12-26; 10 from 2026-10-20 until
+  // then), so fifteen restored pictures are one over.
   it('preserves restored media exceeding the model limit and explains how to resolve it', async () => {
-    const restoredRecords = Array.from({ length: 11 }, (_, index) => ({
+    const restoredRecords = Array.from({ length: 15 }, (_, index) => ({
       id: `restored-${index + 1}`,
       displayName: `Restored ${index + 1}`,
       file: new File([`image-${index + 1}`], `restored-${index + 1}.png`, { type: 'image/png' }),
@@ -416,16 +416,16 @@ describe('CreateImageClient persisted elements', () => {
     render(<CreateImageClient prefill={{}} />);
 
     await waitFor(() => {
-      expect(screen.getAllByText('11/10')).not.toHaveLength(0);
+      expect(screen.getAllByText('15/14')).not.toHaveLength(0);
     });
     expect(await screen.findByText(/Your references are preserved/)).toBeInTheDocument();
     expect(setPersistedImageElementRecordsMock).not.toHaveBeenCalled();
   });
 
-  it('prices the ten pictures a run would send while eleven are on the grid', async () => {
-    // The run sends the pictures the model takes (the first ten); the quote counted
+  it('prices the fourteen pictures a run would send while fifteen are on the grid', async () => {
+    // The run sends the pictures the model takes (the first fourteen); the quote counted
     // every picture on the grid, so its price was not the price of any run the page sends.
-    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 11 }, (_, index) => ({
+    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 15 }, (_, index) => ({
       id: `restored-${index + 1}`,
       displayName: `Restored ${index + 1}`,
       file: new File([`image-${index + 1}`], `restored-${index + 1}.png`, { type: 'image/png' }),
@@ -435,8 +435,8 @@ describe('CreateImageClient persisted elements', () => {
     expect(await screen.findByText(/Your references are preserved/)).toBeInTheDocument();
 
     const request = quoteStandIn.lastRequest();
-    expect(request?.inputCounts).toMatchObject({ images: 10, videos: 0, audios: 0 });
-    expect(request?.inputMetadata?.slots).toEqual({ imageReferences: { count: 10 } });
+    expect(request?.inputCounts).toMatchObject({ images: 14, videos: 0, audios: 0 });
+    expect(request?.inputMetadata?.slots).toEqual({ imageReferences: { count: 14 } });
   });
 
   // The app's Reference details sheet, under the picture opened at full size (owner, 2026-11-08).
@@ -497,7 +497,7 @@ describe('CreateImageClient persisted elements', () => {
   });
 
   it('clears the over-limit explanation once the extra reference is removed', async () => {
-    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 11 }, (_, index) => ({
+    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 15 }, (_, index) => ({
       id: `restored-${index + 1}`,
       displayName: `Restored ${index + 1}`,
       file: new File([`image-${index + 1}`], `restored-${index + 1}.png`, { type: 'image/png' }),
@@ -506,16 +506,16 @@ describe('CreateImageClient persisted elements', () => {
     render(<CreateImageClient prefill={{}} />);
     expect(await screen.findByText(/Your references are preserved/)).toBeInTheDocument();
 
-    await screen.findByAltText('Restored 11');
-    // The one past the limit says it is kept, not sent: the eleventh, and only it.
-    const notSent = screen.getAllByText(/^Not sent: .+ takes 10$/);
+    await screen.findByAltText('Restored 15');
+    // The one past the limit says it is kept, not sent: the fifteenth, and only it.
+    const notSent = screen.getAllByText(/^Not sent: .+ takes 14$/);
     expect(notSent).toHaveLength(1);
-    expect(notSent[0]?.closest('li')).toContainElement(screen.getByAltText('Restored 11'));
+    expect(notSent[0]?.closest('li')).toContainElement(screen.getByAltText('Restored 15'));
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Restored 11' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Restored 15' }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('10/10')).not.toHaveLength(0);
+      expect(screen.getAllByText('14/14')).not.toHaveLength(0);
     });
     expect(screen.queryByText(/^Not sent:/)).not.toBeInTheDocument();
     await waitFor(() => {
@@ -758,8 +758,8 @@ describe('CreateImageClient element handles', () => {
     });
 
     it('says so when the model now takes fewer references than the run used', async () => {
-      // Nano Banana 2 takes 10 since 2026-10-20; a run from before could hold 14.
-      const twelve = Array.from({ length: 12 }, (_, index) => ({
+      // Nano Banana 2 takes 14; another model's run can hold more (GPT Image 2.6 takes 16).
+      const sixteen = Array.from({ length: 16 }, (_, index) => ({
         id: `remix-${index + 1}`,
         displayName: `Ref ${index + 1}`,
         handle: `@ref_${index + 1}`,
@@ -769,13 +769,13 @@ describe('CreateImageClient element handles', () => {
       }));
       vi.stubGlobal('fetch', vi.fn(async () => ({
         ok: true,
-        json: async () => ({ ...bundle, inputs: { image: { elements: twelve } } }),
+        json: async () => ({ ...bundle, inputs: { image: { elements: sixteen } } }),
       } as Response)));
 
       const view = render(<CreateImageClient prefill={{ remixId: 'gen-1' }} />);
 
-      await waitFor(() => expect(cardHandles(view.container)).toHaveLength(10));
-      expect(await screen.findByText(/takes up to 10 reference images, so 10 of this run's 12 came back\./)).toBeInTheDocument();
+      await waitFor(() => expect(cardHandles(view.container)).toHaveLength(14));
+      expect(await screen.findByText(/takes up to 14 reference images, so 14 of this run's 16 came back\./)).toBeInTheDocument();
     });
 
     // A remix takes an account (`RequireAuth`): once a sign-out made in this browser ends its
@@ -2637,7 +2637,7 @@ describe('CreateImageClient generation pipeline', () => {
     });
 
     it('brings back as many of the original’s pictures as the model has room for beside the creator’s, and says so', async () => {
-      const ten = Array.from({ length: 10 }, (_, index) => ({
+      const fourteen = Array.from({ length: 14 }, (_, index) => ({
         id: `remix-${index + 1}`,
         displayName: `Ref ${index + 1}`,
         handle: `@ref_${index + 1}`,
@@ -2645,7 +2645,7 @@ describe('CreateImageClient generation pipeline', () => {
         storagePath: `generation_inputs/owner-1/gen-1/${String(index).padStart(2, '0')}.png`,
         sourceGenerationId: 'gen-1',
       }));
-      const remix = heldRemix({ ...HARBOUR_REMIX, inputs: { image: { elements: ten } } });
+      const remix = heldRemix({ ...HARBOUR_REMIX, inputs: { image: { elements: fourteen } } });
       const view = render(remixPage());
       await waitFor(() => expect(remixReads(remix.fetchMock)).toHaveLength(1));
 
@@ -2653,10 +2653,10 @@ describe('CreateImageClient generation pipeline', () => {
       expect(await screen.findByAltText('Element 1')).toBeInTheDocument();
       await remix.release();
 
-      // Nano Banana 2 takes 10: nine of the original's beside the creator's one.
-      expect(await screen.findByText(/takes up to 10 reference images, so with the 1 you added, 9 of this run's 10 came back\./)).toBeInTheDocument();
-      expect(screen.getByAltText('Ref 9')).toBeInTheDocument();
-      expect(screen.queryByAltText('Ref 10')).toBeNull();
+      // Nano Banana 2 takes 14: thirteen of the original's beside the creator's one.
+      expect(await screen.findByText(/takes up to 14 reference images, so with the 1 you added, 13 of this run's 14 came back\./)).toBeInTheDocument();
+      expect(screen.getByAltText('Ref 13')).toBeInTheDocument();
+      expect(screen.queryByAltText('Ref 14')).toBeNull();
       expect(screen.getByAltText('Element 1')).toBeInTheDocument();
     });
 
@@ -3430,21 +3430,44 @@ describe('CreateImageClient prices', () => {
     authState.credits = 10_000;
   });
 
-  it('prices each model at this run\'s settings and splits the list by the balance', async () => {
+  it('prices each model at this run\'s settings, each in its place whatever the balance', async () => {
     const view = render(<CreateImageClient prefill={{}} />);
     // 8 credits is past the 6: Top up stands in Generate's place.
     expect(await screen.findByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!);
 
-    expect(within(screen.getByRole('group', { name: 'Fits your 6 credits' })).getByRole('option', { name: /Imagen 4/ }))
-      .toHaveTextContent('4 credits');
-    expect(within(screen.getByRole('group', { name: 'Needs more credits' })).getByRole('option', { name: /Nano Banana 2\.0/ }))
-      .toHaveTextContent('8 credits');
+    const rows = within(screen.getByRole('listbox', { name: 'Image models' })).getAllByRole('option');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/^Nano Banana 2\.0.*8 credits/);
+    expect(rows[1]).toHaveTextContent(/^Imagen 4.*4 credits/);
+  });
+
+  it('draws the catalog\'s word beside a name in the list, reads it in the search, and keeps it off the chip', async () => {
+    modelCatalogState.summaries = [
+      { ...imageModelSummaries[0], badge: 'Start here', recommended: true, sortOrder: 0 },
+      { ...imageModelSummaries[1], badge: null, recommended: false, sortOrder: 20_100, about: 'Google pictures with fine typography' },
+    ];
+    const view = render(<CreateImageClient prefill={{}} />);
+    expect(modelChip(view.container)).toHaveTextContent(/^Nano Banana 2\.0$/);
+
+    fireEvent.click(modelChip(view.container)!);
+    expect(within(screen.getByRole('group', { name: 'Recommended' })).getByRole('option', { name: /^Nano Banana 2\.0 Start here/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Older versions (1)' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('option', { name: /Imagen 4/ })).toBeNull();
+
+    const search = screen.getByRole('searchbox', { name: 'Search image models' });
+    fireEvent.change(search, { target: { value: 'start here' } });
+    expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Nano Banana 2\.0/ })]);
+    // By its name, and by what the server says it is, which its short line leaves out.
+    for (const query of ['imagen', 'typography']) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Imagen 4/ })]);
+    }
   });
 
   it('says what each model keeps of every picture on the grid, the model in use too', async () => {
-    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 11 }, (_, index) => ({
+    getPersistedImageElementRecordsMock.mockResolvedValueOnce(Array.from({ length: 15 }, (_, index) => ({
       id: `restored-${index + 1}`,
       displayName: `Restored ${index + 1}`,
       file: new File([`image-${index + 1}`], `restored-${index + 1}.png`, { type: 'image/png' }),
@@ -3454,15 +3477,16 @@ describe('CreateImageClient prices', () => {
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!);
 
-    // Nano Banana 2.0 takes ten of the eleven; Imagen 4 is prompt-only.
-    expect(screen.getByRole('option', { name: /Nano Banana 2\.0/ })).toHaveTextContent('Keeps 10 of your 11 references');
+    // Nano Banana 2.0 takes fourteen of the fifteen; Imagen 4 is prompt-only.
+    expect(screen.getByRole('option', { name: /Nano Banana 2\.0/ })).toHaveTextContent('Keeps 14 of your 15 references');
     expect(screen.getByRole('option', { name: /Imagen 4/ })).toHaveTextContent('Drops your references');
   });
 
-  it('splits the list once every price is in, a model whose details are missing among the unpriced', async () => {
+  it('leaves a model whose details are missing in its place, with no price', async () => {
     modelCatalogState.summaries = [
-      ...imageModelSummaries,
+      imageModelSummaries[0],
       { id: 'ideogram-v3', kind: 'image', displayName: 'Ideogram V3', description: 'Test model without details' },
+      imageModelSummaries[1],
     ];
     modelCatalogState.missingIds = ['ideogram-v3'];
     const view = render(<CreateImageClient prefill={{}} />);
@@ -3470,8 +3494,8 @@ describe('CreateImageClient prices', () => {
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!);
 
-    expect(screen.getByRole('group', { name: 'Fits your 6 credits' })).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Not priced' })).getByRole('option', { name: /Ideogram V3/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId('model-row-price').map((price) => price.textContent)).toEqual(['8 credits', '—', '4 credits']);
+    expect(screen.getAllByRole('option')[1]).toHaveTextContent(/^Ideogram V3/);
   });
 
   it('prices every option of the settings, and reads the balance under the bar', async () => {

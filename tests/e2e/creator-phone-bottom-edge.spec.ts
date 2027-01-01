@@ -40,6 +40,17 @@ function barAction(page: Page) {
   return creatorBar(page).getByRole('button', { name: /^(Sign up to generate|Generate)/ });
 }
 
+/**
+ * A panel's entrance has run. The fade is on the browser's clock and the move is stepped by the page,
+ * so on a busy machine a panel is opaque while it still moves: its place is final once it has no transform.
+ */
+async function expectSettled(panel: Locator) {
+  await expect.poll(() => panel.evaluate((element) => {
+    const { opacity, transform } = getComputedStyle(element);
+    return { opacity, transform };
+  }), 'the entrance has run').toEqual({ opacity: '1', transform: 'none' });
+}
+
 // On screen, and what the browser draws along its middle is the element itself, not anything over it.
 async function expectPressable(locator: Locator, name: string, { ratio = 1 } = {}) {
   await expect(locator, `${name} is on screen`).toBeInViewport({ ratio });
@@ -169,8 +180,10 @@ test.describe('signed in', () => {
     await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   });
 
-  test('the model picker\'s phone sheet stands above the bottom edge, and its last model can be pressed', async ({ page }) => {
+  test('the model picker\'s phone sheet stands above the bottom edge, and its end can be pressed: the older versions\' fold, then the last model', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    // The fold brings its rows into view with a scroll of its own, which would pull against the jumps to the end below.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '/create-image');
     // The model chip at the head of the creator's column.
     const trigger = page.locator('button[aria-haspopup="listbox"]');
@@ -178,13 +191,18 @@ test.describe('signed in', () => {
     await trigger.click();
     const sheet = page.getByTestId('studio-model-picker');
     await expect(sheet).toBeVisible();
-    // Its entrance has run: it is where it settles.
-    await expect.poll(() => sheet.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    await expectSettled(sheet);
     const models = sheet.getByRole('option');
     await expect.poll(() => models.count(), { message: 'the picker lists models', timeout: 15_000 }).toBeGreaterThan(3);
     expect(await sheet.evaluate((element) => window.innerHeight - element.getBoundingClientRect().bottom), 'the sheet ends 1rem above the edge')
       .toBeCloseTo(16, 0);
-    await sheet.getByRole('listbox').evaluate((list) => { list.scrollTop = list.scrollHeight; });
+    const toTheEnd = () => sheet.locator('.overflow-y-auto').evaluate((list) => { list.scrollTop = list.scrollHeight; });
+    const older = sheet.getByRole('button', { name: /^Older versions/ });
+    await toTheEnd();
+    await expectPressable(older, 'the older versions\' fold', { ratio: 0.95 });
+    await older.click();
+    await expect(older).toHaveAttribute('aria-expanded', 'true');
+    await toTheEnd();
     await expectPressable(models.last(), 'the last model', { ratio: 0.95 });
   });
 
@@ -212,7 +230,7 @@ test.describe('signed in', () => {
     await chip.click();
     const panel = page.getByRole('dialog', { name: 'Generation settings' });
     await expect(panel).toBeFocused();
-    await expect.poll(() => panel.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    await expectSettled(panel);
     const headerBottom = await page.locator('.app-shell-header').evaluate((header) => header.getBoundingClientRect().bottom);
     const expectBetweenTheBars = async (when: string) => {
       // Polled: the panel fits again a frame after the bar changes height.

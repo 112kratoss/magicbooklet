@@ -164,9 +164,9 @@ const BAR_PRIMARY = `${BAR_ACTION} bg-[var(--ui-primary)] text-[var(--ui-primary
 const BAR_SECONDARY = `${BAR_ACTION} bg-[var(--ui-surface-3)] text-[var(--ui-text-primary)] hover:bg-white/15`;
 
 /**
- * The bar along the bottom while selecting: the chosen creations as a stack, how many, and the two
- * ways on, each to its composer with them in this order. Post together is there for as many as one
- * post holds, a project for any number; past five only the project is left. It sticks to the bottom
+ * The bar along the bottom while selecting: the chosen creations as a stack, how many, and the ways
+ * on, each with them in this order: into the video editor, or to a composer. Post together is there
+ * for as many as one post holds, a project for any number; past five only the project is left. It sticks to the bottom
  * of the view inside the grid's own column (so it is centred under the creations, clear of the
  * shell's sidebar), above the shell's bottom navigation, and rests under the grid once that is
  * passed.
@@ -175,12 +175,15 @@ export function PostTogetherBar({
   chosen,
   togetherHref,
   projectHref,
+  editHref,
   onCancel,
 }: {
   chosen: ReadonlyArray<{ id: string; thumbUrl: string | null }>;
   /** The composer of one post holding them, and of a project. Followed only where the count allows it. */
   togetherHref: string;
   projectHref: string;
+  /** The video editor, starting a film of them in this order. It needs a desktop's width, so a narrower page does not offer it. */
+  editHref: string;
   onCancel: () => void;
 }) {
   const { canPost } = multiCreationSelectionState(chosen.length);
@@ -190,7 +193,7 @@ export function PostTogetherBar({
       role="region"
       aria-label={PROJECT_WORDS.selected}
       data-testid="post-together-bar"
-      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-2xl flex-wrap items-center gap-2 rounded-4xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] p-2 shadow-ui-panel sm:flex-nowrap"
+      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-4xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] p-2 shadow-ui-panel sm:flex-nowrap"
     >
       {chosen.length > 0 ? (
         // From the first medium width: on a phone each tile already carries its number.
@@ -222,6 +225,11 @@ export function PostTogetherBar({
       </button>
       {canMake ? (
         <div className="flex w-full gap-2 sm:w-auto">
+          <div className="video-edit-fits">
+            <Link href={editHref} prefetch={false} data-testid="edit-together" className={BAR_SECONDARY}>
+              Edit
+            </Link>
+          </div>
           {canPost ? (
             <Link href={togetherHref} prefetch={false} data-testid="post-together-continue" className={BAR_PRIMARY}>
               {MULTI_CREATION_WORDS.postTogether}

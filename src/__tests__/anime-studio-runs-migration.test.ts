@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { STUDIO_UPDATES_KEPT } from '@/lib/studio-run-updates';
 import { ANIME_STUDIO_DURATIONS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
 const endFrameSql = readFileSync('supabase/migrations/20261222061736_anime_studio_end_frame_and_lengths.sql', 'utf8');
+const filmTriesSql = readFileSync('supabase/migrations/20261226114236_studio_run_film_tries.sql', 'utf8');
+const updatesSql = readFileSync('supabase/migrations/20261227094904_studio_run_updates.sql', 'utf8');
+const editSql = readFileSync('supabase/migrations/20261227104937_studio_run_edit_if_refused.sql', 'utf8');
+const uncheckedSql = readFileSync('supabase/migrations/20261227123038_studio_run_unchecked_since.sql', 'utf8');
 const sql = readFileSync('supabase/migrations/20261220211609_anime_studio_runs.sql', 'utf8');
 
 // What the table does is proved against a real database by
@@ -62,5 +67,45 @@ describe('anime studio end frame migration', () => {
     }
     expect(endFrameSql).toContain("SET LOCAL lock_timeout = '5s'");
     expect(endFrameSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run film tries migration', () => {
+  it('adds a list a run may be without, bounded, with the index the look back reads by', () => {
+    expect(filmTriesSql).toMatch(/ADD COLUMN IF NOT EXISTS film_tries jsonb;/);
+    expect(filmTriesSql).toContain('jsonb_array_length(film_tries) BETWEEN 1 AND 20');
+    expect(filmTriesSql).toMatch(/ON public\.anime_studio_runs \(updated_at DESC\)\s+WHERE film_tries IS NOT NULL/);
+  });
+
+  it('can be sent twice, waits briefly for its lock and gives nobody new a way in', () => {
+    expect(filmTriesSql.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_film_tries_check')).toBeLessThan(filmTriesSql.indexOf('ADD CONSTRAINT anime_studio_runs_film_tries_check'));
+    expect(filmTriesSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(filmTriesSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run edit-if-refused migration', () => {
+  it('leaves every run edited as it was unless the person says not, and can be sent twice', () => {
+    expect(editSql).toMatch(/ADD COLUMN IF NOT EXISTS edit_if_refused boolean NOT NULL DEFAULT true;/);
+    expect(editSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(editSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run unchecked-since migration', () => {
+  it('gives an unread picture a clock of its own, empty for every run there is, and can be sent twice', () => {
+    expect(uncheckedSql).toMatch(/ADD COLUMN IF NOT EXISTS unchecked_since timestamptz;/);
+    expect(uncheckedSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(uncheckedSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run updates migration', () => {
+  it('gives every run a list of messages, as long as the server keeps it, that can be sent twice', () => {
+    expect(updatesSql).toMatch(/ADD COLUMN IF NOT EXISTS updates jsonb NOT NULL DEFAULT '\[\]'::jsonb;/);
+    expect(updatesSql).toContain(`jsonb_array_length(updates) <= ${STUDIO_UPDATES_KEPT}`);
+    expect(updatesSql.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_updates_check')).toBeLessThan(updatesSql.indexOf('ADD CONSTRAINT anime_studio_runs_updates_check'));
+    expect(updatesSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(updatesSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
   });
 });

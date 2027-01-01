@@ -156,18 +156,19 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
    * being made, a save on its way, the choice a refused save brings), it is taken at the first
    * change of the studio's state that lets it be: the server already holds it, and a save from
    * here would only be told so. It waits for its own layout only: once another one is open (a
-   * copy the creator kept meanwhile), it is let go, and `onEnd` says so.
+   * copy the creator kept meanwhile), it is let go, and `onEnd` says so. `outdated`: this page
+   * cannot show it, and asks to be reloaded in place of the whole studio.
    */
   const take = async (
     change: LayoutAssistantChange & { layoutId: string; fromVersion: number },
     /** How a change that waited ended: shown after all, here by another way (the newer version loaded), or its layout no longer the open one. */
     onEnd: (how: 'shown' | 'here' | 'elsewhere') => void,
-  ): Promise<'shown' | 'waiting' | 'elsewhere'> => {
+  ): Promise<'shown' | 'waiting' | 'elsewhere' | 'outdated'> => {
     stopWaiting?.();
     stopWaiting = null;
     const first = await saves.takeAssistantChange(change);
     if (first === 'taken') return 'shown';
-    if (first === 'elsewhere') return 'elsewhere';
+    if (first === 'elsewhere' || first === 'outdated') return first;
     if (disposed) return 'waiting';
     let trying = false;
     const end = (how: 'shown' | 'here' | 'elsewhere'): void => {
@@ -186,6 +187,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
         // `asked`: the choice is the creator's now, and what they choose ends the wait above.
         if (result === 'taken') end('shown');
         else if (result === 'elsewhere') end('elsewhere');
+        else if (result === 'outdated') end('here');
       });
     };
     const stop = store.subscribe(again);
@@ -293,7 +295,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       docVersion: answer.docVersion,
       layoutId: sent.layoutId,
       fromVersion: sent.docVersion,
-      ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc } : {}),
+      ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc, features: answer.layout.features } : {}),
     };
     const took = await take(change, (how) => {
       // The promise that it will show here is kept or void, so it is no longer made.

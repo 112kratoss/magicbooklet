@@ -55,8 +55,9 @@ export type VideoInputAffordances = {
     maxNamed: number;
     disabledReason: string | null;
   };
-  referenceVideos: { max: number; maxDurationSeconds: number | null };
-  referenceAudios: { max: number };
+  /** `takesNames`: the prompt may mention each one by its @handle, as it mentions a picture. */
+  referenceVideos: { max: number; maxDurationSeconds: number | null; takesNames: boolean };
+  referenceAudios: { max: number; takesNames: boolean };
   frames: { start: boolean; end: boolean; startRequired: boolean };
   /** True when a start frame may be attached alongside reusable references. */
   combineFramesWithReferences: boolean;
@@ -210,13 +211,16 @@ function legacyFallbackAffordances(
       // seedance-2-5-flash is sent no clip yet.
       maxDurationSeconds: modelId === 'seedance-2-5-flash'
         ? null
-        : modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
+        : modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'seedance-2-6-flash' || modelId === 'magi-2'
+          || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
           ? 30
           : modelId === 'happywan'
             ? 45
             : (modelId.startsWith('seedance-2') || modelId === 'minimax-h3' || modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' ? 15 : null),
+      // Every model that is sent a clip or a track has a name for it (reference-media-names.ts).
+      takesNames: !isKling && references.videos > 0,
     },
-    referenceAudios: { max: references.audios },
+    referenceAudios: { max: references.audios, takesNames: references.audios > 0 },
     frames: {
       // Gemini Omni video takes references only: its descriptor declares no frame slot, and a
       // start frame here drew a frames side the page dropped once the catalog arrived.
@@ -387,8 +391,12 @@ export function getVideoInputAffordances(
     referenceVideos: {
       max: multiShotBlocks ? 0 : (videoSlot?.max ?? 0),
       maxDurationSeconds: videoSlot?.maxDurationSeconds ?? null,
+      takesNames: videoSlot?.supportsNaming === true,
     },
-    referenceAudios: { max: multiShotBlocks ? 0 : (audioSlot?.max ?? 0) },
+    referenceAudios: {
+      max: multiShotBlocks ? 0 : (audioSlot?.max ?? 0),
+      takesNames: audioSlot?.supportsNaming === true,
+    },
     frames: {
       start: Boolean(startSlot),
       end: Boolean(endSlot),

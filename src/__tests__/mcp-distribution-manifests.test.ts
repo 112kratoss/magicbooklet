@@ -19,7 +19,7 @@ import {
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_CURSOR_SKILLS_ADD_COMMAND,
-  MCP_DEVELOPERS_PAGE_URL,
+  MCP_FORMER_PAGE_URL,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_PLUGIN_MARKETPLACE_NAME,
@@ -190,7 +190,8 @@ describe('the Claude Code plugin marketplace', () => {
       url: MCP_SERVER_URL,
       oauth: { callbackPort: CLAUDE_CODE_CALLBACK_PORT },
     });
-    expect(plugin.homepage).toBe(MCP_DEVELOPERS_PAGE_URL);
+    // The setup page's first address, which redirects: the next version of the plugin names MCP_PAGE_URL.
+    expect(plugin.homepage).toBe(MCP_FORMER_PAGE_URL);
     expect(plugin.repository).toBe(`https://github.com/${MCP_PLUGIN_REPOSITORY}`);
     // One place for the server: a .mcp.json beside it would load as well, and this repository's
     // agent guard refuses every .mcp.json to the agents that review it.
@@ -503,7 +504,7 @@ describe('the Claude Code plugin marketplace', () => {
     expect(readme).toContain(MCP_PLUGIN_INSTALL_COMMAND);
     expect(readme).toContain(MCP_SERVER_URL);
     expect(readme).toContain(`port ${CLAUDE_CODE_CALLBACK_PORT}`);
-    expect(readme).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
+    expect(readme).toContain(MCP_FORMER_PAGE_URL.replace('https://', ''));
     // Codex's half: its own commands, its sign-in and its port.
     expect(readme).toContain(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND);
     expect(readme).toContain(MCP_CODEX_PLUGIN_INSTALL_COMMAND);
@@ -551,7 +552,7 @@ describe('the Codex plugin', () => {
     // updates only when its own manifest's version changes: the two rise together.
     expect(codex.version).toBe(claudeCode.version);
     expect(codex.name).toBe(claudeCode.name);
-    expect(codex.homepage).toBe(MCP_DEVELOPERS_PAGE_URL);
+    expect(codex.homepage).toBe(MCP_FORMER_PAGE_URL);
     expect(codex.repository).toBe(`https://github.com/${MCP_PLUGIN_REPOSITORY}`);
     expect(codex.author.name).toBe('Magic Booklet');
     expect(codex.skills).toBe('./skills/');
@@ -577,7 +578,7 @@ describe('the Codex plugin', () => {
       const { body } = readSkill(path.join(skillsDir, skill, 'SKILL.md'));
       expect(body, skill).toContain('In Claude Code, tell the person to run `/mcp`');
       expect(body, skill).toContain(`In Codex, tell them to run \`${codexLoginCommand()}\``);
-      expect(body, skill).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
+      expect(body, skill).toContain(MCP_FORMER_PAGE_URL.replace('https://', ''));
     }
   });
 

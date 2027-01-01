@@ -43,6 +43,12 @@ const SCREENS = [
   // The @ menu over the prompt, drawn again at every keystroke of a mention and every scroll of
   // the prompt while it is open (2026-11-10).
   ['components/media-creation-screen.tsx', 'PromptMentionMenu'],
+  // The model list, its rows and what prices them, drawn again as each request's prices land and at
+  // every letter of the search (2026-12-25).
+  ['components/media-creation-screen.tsx', 'SearchableModelPickerSheet'],
+  ['components/model-list.tsx', 'ModelList'],
+  ['components/model-list.tsx', 'ModelRow'],
+  ['lib/use-model-list-prices.ts', 'useModelListPrices'],
   // Home's "Make this" shelf, drawn again at every rest of its row, its cards,
   // and the tile they and every feed card play in (2026-10-27).
   ['components/home-shelf.tsx', 'HomeShelf'],

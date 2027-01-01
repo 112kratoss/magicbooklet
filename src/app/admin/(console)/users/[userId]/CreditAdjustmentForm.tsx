@@ -9,6 +9,8 @@ import { Surface, Text } from '@/components/DesignSystem';
 import { planAdminCreditAdjustmentDeltas } from '@/lib/admin-credit-adjustment-policy';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../../AdminNotice';
+
 type Intent = 'goodwill' | 'refund' | 'clawback';
 
 /**
@@ -55,6 +57,7 @@ export function CreditAdjustmentForm({
   promotionalCredits: number;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const fieldId = useId();
   const [intent, setIntent] = useState<Intent>('goodwill');
   const [amount, setAmount] = useState('');
@@ -112,6 +115,7 @@ export function CreditAdjustmentForm({
     setConfirming(false);
     setSubmitting(true);
     setError(null);
+    say(null);
     setSuccess(null);
 
     try {

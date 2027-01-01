@@ -33,8 +33,8 @@ export function useGenerationModelCatalog(api: GenerationCatalogApi, options: { 
     if (nextCursors[key] === undefined || (options.pickerOpen && nextCursors[key])) void session.loadPage(options.kind ?? null);
   }, [session, options.kind, options.pickerOpen, current, nextCursors, error, retryVersion]);
   const refetch = useCallback(() => { void session.retry().then(() => setRetryVersion(v => v + 1)); }, [session]);
-  const loadDetails = useCallback(async (ids: string[]) => {
-    await session.ensureDetails(ids);
+  const loadDetails = useCallback(async (ids: string[], options?: { quiet?: boolean }) => {
+    await session.ensureDetails(ids, options);
     const next = session.getSnapshot();
     if (!next.current) throw new Error('Model catalog is unavailable.');
     if (ids.some(id => !next.details.some(model => model.id === id) && !next.missingIds.includes(id))) {

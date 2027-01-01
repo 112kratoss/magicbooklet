@@ -22,8 +22,8 @@ function createClient({
     return {
           data: {
             allowed,
-            limit: 60,
-            remaining: allowed ? 59 : 0,
+            limit: 140,
+            remaining: allowed ? 139 : 0,
             retryAfterSeconds: allowed ? 0 : 44,
             resetAt: '2026-06-22T06:30:00.000Z',
           },
@@ -110,7 +110,7 @@ describe('createTemporaryMediaUploadIntent', () => {
     expect(client.rpc).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'temporary-media-upload:sign',
       p_subject_key: 'user-1',
-      p_limit: 60,
+      p_limit: 140,
       p_window_seconds: 600,
     });
     expect(client.from).toHaveBeenCalledWith('uploads');
@@ -232,6 +232,21 @@ describe('createTemporaryMediaUploadIntent', () => {
     expect(client.insert).toHaveBeenCalledWith(expect.objectContaining({
       storage_path: 'user-1/upload-id-1-clip.mp4',
     }));
+  });
+
+  it('asks again where the answer to issuing was lost, and takes a refusal at its word', async () => {
+    const issuing = async (...answers: Array<{ data: unknown; error: { message: string } | null }>) => {
+      const h = createClient();
+      const others = h.rpc.getMockImplementation()!;
+      h.rpc.mockImplementation(async (fn) => (fn === 'mark_upload_byte_reservation_issued' ? answers.shift() : others(fn)) as never);
+      const result = await createTemporaryMediaUploadIntent({ body: { kind: 'image', mimeType: 'image/png', fileName: 'a.png', sizeBytes: 12 }, userId: 'user-1', client: h.client });
+      return { ok: result.ok, asked: h.rpc.mock.calls.filter(([fn]) => fn === 'mark_upload_byte_reservation_issued').length };
+    };
+    const lost = { data: null, error: { message: 'connection reset' } };
+    const yes = { data: true, error: null };
+    expect(await issuing(lost, yes)).toEqual({ ok: true, asked: 2 });
+    expect(await issuing(lost, lost, yes)).toEqual({ ok: false, asked: 2 });
+    expect(await issuing({ data: false, error: null }, yes)).toEqual({ ok: false, asked: 1 });
   });
 
   it('refuses to hand out a signed URL it could not record', async () => {

@@ -36,6 +36,7 @@ import {
   type ShowcasePublishRequestBody,
   type ShowcasePublishServiceDependencies,
 } from '@/lib/showcase-publish-service';
+import { EDITED_FILM_MODEL, EDITED_FILM_RECIPE_ERROR } from '@/lib/edited-film';
 import { PUBLIC_UGC_SAFETY_ERROR } from '@/lib/public-ugc-safety';
 import { BODY_MAX_LENGTH, TITLE_MAX_LENGTH } from '@/lib/posts-server';
 import type { PostResourceBundleInput, PostResourceItem } from '@/lib/post-resource-bundles';
@@ -761,6 +762,30 @@ describe('publishGenerationToShowcaseForRoute', () => {
     });
     expect(adminClient.selects[0]).toContain('preset_version_id');
     expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
+  // A film cut in Edit and saved to Studio (edited-film.ts): its file and a caption, and nothing to unlock.
+  it('refuses a recipe on a film cut in Edit, in words of its own, and posts it without one', async () => {
+    const film = {
+      id: 'film-1', user_id: 'user-1', status: 'succeeded', model: EDITED_FILM_MODEL, category: 'video', creation_mode: null,
+      output_url: 'generated_videos/user-1/film_1.mp4', showcase_asset_path: null, title: 'Night chase', description: null, prompt: '',
+      template_run_id: null, template_run_step_id: null, preset_version_id: null,
+    };
+    const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({ postId: 'post-1', visibility: 'private' as const, bundleId: null, bundleStatus: null }));
+    const publish = (body: Record<string, unknown>) => publishGenerationToShowcaseForRoute({
+      adminSupabase: createAdminClientMock(film).client,
+      body: { generationId: 'film-1', visibility: 'private', title: 'Night chase', ...body },
+      userId: 'user-1',
+      dependencies: {
+        ensureDurableGenerationMedia: vi.fn(async ({ generation }) => ({ outputUrl: generation.outputUrl, createdLocation: null })),
+        listSourceToolsCatalog: vi.fn(async () => [{ slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['video' as const] }]),
+        publishGenerationPostWithResourceBundleAtomically,
+      } as never,
+    });
+
+    expect(await publish({ resourceBundle: { accessMode: 'free' } })).toEqual({ ok: false, status: 400, body: { error: EDITED_FILM_RECIPE_ERROR } });
+    expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    expect(await publish({ resourceBundle: { accessMode: 'none' } })).toMatchObject({ ok: true, body: { postId: 'post-1' } });
   });
 
   it('publishes a generation-backed post as private and removes the old showcase derivative', async () => {
@@ -3822,7 +3847,7 @@ describe('a creation’s new post and its posting defaults', () => {
   });
 
   it('refuses removed inputs named wrongly', async () => {
-    for (const leaveOutGenerationReferenceIds of ['row-face', [42], Array.from({ length: 65 }, (_, index) => `row-${index}`)]) {
+    for (const leaveOutGenerationReferenceIds of ['row-face', [42], Array.from({ length: 81 }, (_, index) => `row-${index}`)]) {
       const { result } = await publish({ allowRemixes: true, leaveOutGenerationReferenceIds, resourceBundle: recipe('free') });
       expect(result).toEqual({ ok: false, status: 400, body: { error: 'leaveOutGenerationReferenceIds must list saved input ids.' } });
     }

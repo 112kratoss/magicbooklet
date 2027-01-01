@@ -253,7 +253,9 @@ vi.mock('react-native', () => ({
     return React.createElement('scrollview', props, children);
   },
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  TextInput: React.forwardRef((props: MockProps, ref) => React.createElement('textinput', { ...props, ref })),
+  TextInput: React.forwardRef((props: MockProps, ref) => (
+    followingTextInput.on ? React.createElement(FollowingTextInput, props) : React.createElement('textinput', { ...props, ref })
+  )),
   View: React.forwardRef((_props: MockProps, ref) => {
     const { children, ...props } = _props;
     return React.createElement('view', { ...props, ref }, children);
@@ -344,6 +346,7 @@ vi.mock('expo-file-system', () => ({
 }));
 
 import NewPostScreen from '../app/post/new';
+import { OverlayHost } from '../components/overlay-host';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { postCreateKeyAfterFailure } from '@/lib/post-create-key';
 import { saveMayHaveConsumedUploads } from '@/lib/post-composer-media-recovery';
@@ -359,6 +362,7 @@ import {
 } from '../lib/post-new-view-model';
 import { RECIPE_TITLE_TOO_SHORT_HINT } from '../lib/post-publish-policy/post-publish-policy';
 import { PAID_RECIPE_RESALE_LINE, REMIX_RECIPE_MUST_BE_PAID } from '../lib/creation-recipe/creation-recipe';
+import { FollowingTextInput, followingTextInput } from './mocks/following-text-input';
 
 function collectText(root: renderer.ReactTestInstance) {
   return root
@@ -394,10 +398,14 @@ function findTextInputByAccessibilityLabel(root: renderer.ReactTestInstance, lab
   return input;
 }
 
-async function renderScreen(options: { createNodeMock?: (element: React.ReactElement) => unknown } = {}) {
+async function renderScreen(options: {
+  createNodeMock?: (element: React.ReactElement) => unknown;
+  within?: (screen: React.ReactElement) => React.ReactElement;
+} = {}) {
+  const { within = (screen) => screen } = options;
   let tree: renderer.ReactTestRenderer | undefined;
   await renderer.act(async () => {
-    tree = renderer.create(<NewPostScreen />, options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined);
+    tree = renderer.create(within(<NewPostScreen />), options.createNodeMock ? { createNodeMock: options.createNodeMock } : undefined);
     await Promise.resolve();
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -468,6 +476,7 @@ describe('mobile external post composer', () => {
   });
 
   beforeEach(() => {
+    followingTextInput.reset();
     paramsState.params = { generationId: 'gen-1' };
     preventRemoveState.calls.length = 0;
     routerState.push.mockClear();
@@ -906,8 +915,8 @@ describe('mobile external post composer', () => {
 
   describe('the resource sheet', () => {
     /** The Resources step with "Add a resource" open on its list of kinds. */
-    async function openResourceKinds() {
-      const tree = await renderScreen();
+    async function openResourceKinds(options?: Parameters<typeof renderScreen>[0]) {
+      const tree = await renderScreen(options);
       renderer.act(() => findPressableByText(tree.root, 'Next').props.onPress());
       renderer.act(() => findPressableByText(tree.root, 'Free recipe').props.onPress());
       // Nothing has been asked of the keyboard or the back key by the page alone.
@@ -918,8 +927,8 @@ describe('mobile external post composer', () => {
     }
 
     /** The same sheet a step on: the editor of a new prompt resource. */
-    async function openPromptEditor() {
-      const tree = await openResourceKinds();
+    async function openPromptEditor(options?: Parameters<typeof renderScreen>[0]) {
+      const tree = await openResourceKinds(options);
       renderer.act(() => findPressableByText(tree.root, 'Prompt or script').props.onPress());
       return tree;
     }
@@ -969,6 +978,18 @@ describe('mobile external post composer', () => {
       // What must stay where it can be pressed stays out of what scrolls.
       expect(ancestors(closeButton(tree))).not.toContain(body);
       expect(ancestors(findPressableByAccessibilityLabel(tree.root, 'Save item'))).not.toContain(body);
+    });
+
+    it('never sets a field back to what it held before a key, drawn by the overlay host as in the app', async () => {
+      followingTextInput.on = true;
+      const tree = await openPromptEditor({ within: (screen) => <OverlayHost>{screen}</OverlayHost> });
+      // The page behind it filled its own title from the creation.
+      followingTextInput.setTo.length = 0;
+      for (const label of ['Item title, required', 'Note shown after unlock, optional', 'Prompt or script, required']) {
+        renderer.act(() => findTextInputByAccessibilityLabel(tree.root, label).props.onChangeText('Neon'));
+        expect(findTextInputByAccessibilityLabel(tree.root, label).props.value).toBe('Neon');
+      }
+      expect(followingTextInput.setTo).toEqual([]);
     });
 
     it('takes the keyboard from the page as it opens, and puts its own away as it closes', async () => {

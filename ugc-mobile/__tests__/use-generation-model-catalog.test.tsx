@@ -33,4 +33,19 @@ describe('useGenerationModelCatalog',()=>{
     expect(asked).toEqual(expect.arrayContaining(['future-image-model','future-video-model','future-motion-model']));
     await renderer.act(async()=>{tree.unmount();});
   });
+
+  it('tells a quiet caller its details are not in, and the screen nothing',async()=>{
+    const response=(body:unknown)=>({body,etag:'"catalog"',notModified:false});
+    const api={fetchModelCatalogCurrent:vi.fn(async()=>response(fixture.current)),fetchModelCatalogPage:vi.fn(async()=>response(fixture.page)),fetchModelCatalogDetails:vi.fn(async()=>response(fixture.details))};
+    let latest!:ReturnType<typeof useGenerationModelCatalog>;
+    function Probe(){latest=useGenerationModelCatalog(api,{kind:'image',selectedIds:['future-image-model']});return null;}
+    let tree!:renderer.ReactTestRenderer;
+    await renderer.act(async()=>{tree=renderer.create(<Probe/>);});
+    api.fetchModelCatalogDetails.mockRejectedValue(new Error('offline'));
+    await renderer.act(async()=>{await expect(latest.loadDetails(['another-image-model'],{quiet:true})).rejects.toThrow('Could not load model settings.');});
+    expect(latest.error).toBeNull();
+    await renderer.act(async()=>{await expect(latest.loadDetails(['another-image-model'])).rejects.toThrow('offline');});
+    expect(latest.error?.message).toBe('offline');
+    await renderer.act(async()=>{tree.unmount();});
+  });
 });

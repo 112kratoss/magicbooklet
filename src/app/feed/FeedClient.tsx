@@ -240,12 +240,6 @@ interface FeedClientProps {
     initialChipId: FeedChipId;
     /** Where a post opened from the feed leads back to: Home's lane by default. */
     detailContext?: FeedDetailContext;
-    /** One bounded server-inlined cover for the anonymous home LCP. */
-    initialPriorityPreview?: {
-        postId: string;
-        mediaId: string;
-        dataUrl: string;
-    } | null;
     /**
      * The moment the server drew `initialFeed`'s ages at (`relativeTimeLabelsInstant`). The cards
      * are drawn at it while React hydrates the server's HTML, and at the browser's clock from the
@@ -278,7 +272,6 @@ export default function FeedClient({
     initialFeed,
     initialChipId,
     detailContext = HOME_FEED_DETAIL_CONTEXT,
-    initialPriorityPreview = null,
     renderedAt = null,
 }: FeedClientProps) {
     const router = useRouter();
@@ -1236,9 +1229,6 @@ export default function FeedClient({
         }
         showOutcome(outcome);
     }, [clearNotice, removeFromLane, removedForViewer, requireAccount, setItems, showOutcome, user?.id]);
-    const priorityPoster = useMemo(() => (initialPriorityPreview
-        ? { mediaId: initialPriorityPreview.mediaId, dataUrl: initialPriorityPreview.dataUrl }
-        : null), [initialPriorityPreview]);
 
     // "New posts" (D2): ranked lanes only. Recent has its own order to come
     // back to, and Unlocks is a filter the probe cannot name, so the newest
@@ -1404,7 +1394,6 @@ export default function FeedClient({
                                     commentsOpen={commentsOpenIds.has(card.id)}
                                     accessToken={accessToken}
                                     priorityMedia={cardIndex === 0}
-                                    priorityPoster={card.id === initialPriorityPreview?.postId ? priorityPoster : null}
                                     detailContext={laneDetailContext}
                                     viewerIsOwner={Boolean(user && card.item.creator.id === user.id)}
                                     signedIn={Boolean(user)}

@@ -57,6 +57,8 @@ const authState = vi.hoisted(() => ({
     // whether a completion push can wake it.
     getMobileNotificationPreferences: vi.fn(),
     quoteGenerationModel: vi.fn(),
+    // The model list's prices, asked for together once its sheet is at rest.
+    quoteGenerationModels: vi.fn(),
     getRemixSourceBundle: vi.fn(),
     // The free recipe a remix link's post keeps its remix behind, taken by the restore.
     unlockFreeBundle: vi.fn(),
@@ -138,10 +140,13 @@ function finishAnimations() {
 // (`__tests__/ai-data-consent.test.ts`). Here it answers yes unless a case says
 // otherwise, and the cases check that the screen asks before anything is sent.
 const aiDataConsentState = vi.hoisted(() => ({
-  ensure: vi.fn(async () => true),
+  ensure: vi.fn(async (_maker?: string | null) => true),
 }));
 
 vi.mock('@/lib/ai-data-consent', () => ({
+  aiMakerOfModel: (model: { id: string; maker?: string } | null) => (
+    model?.maker ?? (model?.id.startsWith('muse-') ? 'Meta' : null)
+  ),
   ensureAiDataConsent: aiDataConsentState.ensure,
 }));
 
@@ -229,7 +234,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   Switch: (props: MockProps) => React.createElement('switch', props),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  TextInput: (props: MockProps) => React.createElement('textinput', props),
+  TextInput: (props: MockProps) => React.createElement(followingTextInput.on ? FollowingTextInput : 'textinput', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => ({ width: windowState.width, height: windowState.height, scale: 1, fontScale: windowState.fontScale }),
 }));
@@ -252,6 +257,7 @@ vi.mock('lucide-react-native', () => ({
   AudioLines: (props: MockProps) => React.createElement('audio-lines-icon', props),
   Check: (props: MockProps) => React.createElement('check-icon', props),
   ChevronDown: (props: MockProps) => React.createElement('chevron-down-icon', props),
+  ChevronUp: (props: MockProps) => React.createElement('chevron-up-icon', props),
   ChevronRight: (props: MockProps) => React.createElement('chevron-right-icon', props),
   Expand: (props: MockProps) => React.createElement('expand-icon', props),
   Globe2: (props: MockProps) => React.createElement('globe-icon', props),
@@ -332,6 +338,7 @@ import * as Haptics from 'expo-haptics';
 import { createDefaultCreationDraft } from '../lib/media-creation-view-model';
 import { normalizeCreationDraftForCatalog } from '../lib/generation-model-draft';
 import { MediaCreationScreen } from '../components/media-creation-screen';
+import { OverlayHost } from '../components/overlay-host';
 import { SkeletonBone } from '../components/skeleton';
 import { PUSH_OFFER_STORAGE_KEY, resetPushOffersForTests } from '../lib/push-prompt';
 import { readCreatorSession, resetCreatorSessionForTests } from '../lib/creator-session-diagnostics';
@@ -363,6 +370,7 @@ import { KeyboardAvoidingArea } from '../components/keyboard-aware';
 import { createResultFrameOverCard, createResultMediaHeight, createResultMediaHeightOverCard, createResultMediaHeightOverMeasuredCard } from '../lib/create-pane-layout';
 import { startCreationCardDraft } from '../lib/creation-publish-card';
 import { PostVisibilitySheet } from '../components/post-visibility-sheet';
+import { FollowingTextInput, followingTextInput } from './mocks/following-text-input';
 import { screenFocus } from './mocks/screen-focus';
 import { buildPublishGenerationPostPayload } from '../lib/post-new-view-model';
 import type { GenerationListItem } from '../lib/types';
@@ -657,6 +665,7 @@ beforeEach(() => {
   windowState.width = 390;
   windowState.height = 844;
   announcementState.announce.mockReset();
+  followingTextInput.reset();
 });
 
 function collectText(root: renderer.ReactTestInstance) {
@@ -696,6 +705,21 @@ function findPressableByLabelPrefix(root: renderer.ReactTestInstance, prefix: st
     && typeof node.props.accessibilityLabel === 'string'
     && node.props.accessibilityLabel.startsWith(prefix)
   ));
+}
+
+/** The name field of the open details sheet, a reference's or a subject's, whatever it is called by now. */
+function shownNameField(tree: renderer.ReactTestRenderer) {
+  return tree.root.find((node) => (
+    String(node.type) === 'textinput' && /^(?:Reference|Subject) name for /.test(String(node.props.accessibilityLabel))
+  ));
+}
+
+/** Types on the end of the name field a key at a time, as on a phone: each key goes after what the field shows by then. */
+function typeOnName(tree: renderer.ReactTestRenderer, keys: string) {
+  for (const key of keys) {
+    const { value, onChangeText } = shownNameField(tree).props;
+    renderer.act(() => { onChangeText(`${value}${key}`); });
+  }
 }
 
 /** The action sheets the test's screen asks for, in order; the app's host is not mounted here. */
@@ -777,6 +801,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     authState.api.startMotionGeneration.mockReset();
     authState.api.getMotionGeneration.mockReset();
     authState.api.quoteGenerationModel.mockReset();
+    authState.api.quoteGenerationModels.mockReset().mockResolvedValue({ quotes: [] });
     authState.api.getRemixSourceBundle.mockReset();
     authState.api.createMediaReadUrl.mockReset();
     authState.api.createSeedanceAsset.mockReset();
@@ -933,166 +958,56 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(text).not.toContain('Model updated');
   });
 
+  // Owner, 2026-12-25: which model a new person's first video opens on is changed on the server,
+  // with no app update. It was a model written into the app until then.
   describe('a guided first video', () => {
     const quotedModels = () => authState.api.quoteGenerationModel.mock.calls.map(([request]) => (request as { modelId: string }).modelId);
-
-    it('starts on the starter and quotes it inside the welcome credits, never the default first', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(19);
+    const openGuided = () => {
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
         tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
       });
+      return tree!;
+    };
+
+    it.each(['seedance-2-mini', 'seedance-2'])('opens on the default the published catalog names, %s', async (modelId) => {
+      vi.useFakeTimers();
+      catalogState.catalog = createPublishedDefaultsCatalog({
+        defaults: { image: 'nano-banana-2', video: modelId, motion: 'kling-2.6' },
+      });
+      quoteEchoingSettings(19);
+      openGuided();
       await renderer.act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(collectText(tree!.root)).toContain('Seedance 2 Mini');
-      expect(collectText(tree!.root).some((item) => item.includes('19 credits'))).toBe(true);
+      expect(quotedModels()).toEqual([modelId]);
       vi.useRealTimers();
     });
 
-    it('is the only creator that starts there: an ordinary one keeps the catalog default', async () => {
+    it('keeps words typed before the catalog arrives, on that default', async () => {
       vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(70);
-      renderer.act(() => {
-        renderer.create(<MediaCreationScreen initialTool="video" insideTab />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['kling-3.0-video']);
-    });
-
-    it('waits for the starter details, then starts on them', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
+      catalogState.catalog = null;
       quoteEchoingSettings(19);
-      let tree: renderer.ReactTestRenderer | undefined;
+      const tree = openGuided();
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
+        tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.onChangeText('A lighthouse in a storm');
       });
       expect(quotedModels()).toEqual([]);
 
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
+      catalogState.catalog = createPublishedDefaultsCatalog({
+        defaults: { image: 'nano-banana-2', video: 'seedance-2', motion: 'kling-2.6' },
+      });
       renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
+        tree.update(<MediaCreationScreen initialTool="video" insideTab guided />);
       });
       await renderer.act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
 
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(collectText(tree!.root).some((item) => item.includes('19 credits'))).toBe(true);
-      expect(collectText(tree!.root)).not.toContain('This model is no longer available. Your draft is saved; choose another model.');
-    });
-
-    it('takes the default once the catalog says every starter is gone', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
-      quoteEchoingSettings(70);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-      expect(quotedModels()).toEqual([]);
-
-      catalogState.catalog = createTestGenerationModelCatalog();
-      EMPTY_MISSING_IDS.push(seedance2MiniModel.id);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['kling-3.0-video']);
-      expect(collectText(tree!.root)).not.toContain('This model is no longer available. Your draft is saved; choose another model.');
-    });
-
-    it('keeps the starter when a prompt is typed before its details arrive, with no settings notice', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog();
-      quoteEchoingSettings(19);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      renderer.act(() => {
-        tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.onChangeText('A lighthouse in a storm');
-      });
-
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({
-        settings: { resolution: '480p', duration: 5, sound: false },
-      });
-      expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('A lighthouse in a storm');
-      expect(collectText(tree!.root).some((item) => item.includes('no longer supported'))).toBe(false);
-    });
-
-    it('asks for the starter details only while the guided draft can still take them', () => {
-      catalogState.catalog = createTestGenerationModelCatalog();
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      expect(catalogHookCalls.selectedIds).toContain('seedance-2-mini');
-
-      // Every starter gone from the catalog: the draft settles on the default and lets them go,
-      // which would otherwise keep the creator "unavailable" through any later catalog error.
-      catalogState.catalog = createTestGenerationModelCatalog();
-      EMPTY_MISSING_IDS.push(seedance2MiniModel.id);
-      renderer.act(() => {
-        tree!.update(<MediaCreationScreen initialTool="video" insideTab guided />);
-      });
-      expect(catalogHookCalls.selectedIds).toContain('kling-3.0-video');
-      expect(catalogHookCalls.selectedIds).not.toContain('seedance-2-mini');
-    });
-
-    it('leaves the video draft on the catalog default in a guided image session', async () => {
-      vi.useFakeTimers();
-      catalogState.catalog = createTestGenerationModelCatalog([seedance2MiniModel]);
-      quoteEchoingSettings(8);
-      let tree: renderer.ReactTestRenderer | undefined;
-      renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" insideTab guided />);
-      });
-      const videoTab = tree!.root.findAll((node) => (
-        node.props.accessibilityRole === 'button' && node.props.accessibilityLabel === 'Video' && typeof node.props.onPress === 'function'
-      ))[0];
-      renderer.act(() => {
-        videoTab.props.onPress();
-      });
-      await renderer.act(async () => {
-        await vi.advanceTimersByTimeAsync(200);
-      });
-
-      expect(quotedModels()).toContain('kling-3.0-video');
-      expect(quotedModels()).not.toContain('seedance-2-mini');
+      expect(quotedModels()).toEqual(['seedance-2']);
+      expect(tree.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('A lighthouse in a storm');
+      vi.useRealTimers();
     });
   });
 
@@ -1241,7 +1156,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
   describe('before the catalog arrives', () => {
     const quotedModels = () => authState.api.quoteGenerationModel.mock.calls.map(([request]) => (request as { modelId: string }).modelId);
     const OPENINGS = [
-      { tool: 'video', model: 'Seedance 2 Mini', settings: '480P · 16:9 · 5s · Sound off' },
+      { tool: 'video', model: 'Gemini Omni 1.2 Flash', settings: '360P · 16:9 · 5s' },
       { tool: 'image', model: 'Nano Banana 2.0', settings: '1K · AUTO · JPG' },
       { tool: 'motion', model: 'Kling 2.6', settings: '720P · Add motion' },
     ] as const;
@@ -1293,7 +1208,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         settings: `Generation parameters. ${settings}`,
       });
       // Only the defaults' details are asked for: a stand-in's came with them and was drawn for a frame.
-      expect([...catalogHookCalls.selectedIds].sort()).toEqual(['kling-2.6', 'nano-banana-2', 'seedance-2-mini']);
+      expect([...catalogHookCalls.selectedIds].sort()).toEqual(['gemini-omni-1.2-flash', 'kling-2.6', 'nano-banana-2']);
     });
 
     it.each(OPENINGS)('changes nothing on the $tool chips when the catalog arrives', async ({ tool }) => {
@@ -1314,7 +1229,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       const textOnly = 'This model creates from text without reference media.';
       const tree = open(editor('video'));
 
-      // Seedance 2 Mini takes frames and references: before its details, the card claimed it took neither.
+      // The video default takes frames and references: before its details, the card claimed it took neither.
       expect(collectText(tree.root)).not.toContain(textOnly);
       await catalogArrives(tree, editor('video'));
       expect(collectText(tree.root)).not.toContain(textOnly);
@@ -1343,8 +1258,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await catalogArrives(tree, editor('video'));
 
       // The draft was started on the stand-in, so it kept Kling 3.0 (70 credits) for good.
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
     });
 
     it('moves words typed early to the default a later release names, keeping them', async () => {
@@ -1365,12 +1280,12 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     it('moves them with no notice when the release took the opening\'s model away', async () => {
       vi.useFakeTimers();
       quoteEchoingSettings(19);
-      EMPTY_MISSING_IDS.push('seedance-2-mini');
-      const withoutMini = laterRelease();
+      EMPTY_MISSING_IDS.push('gemini-omni-1.2-flash');
+      const withoutOpening = laterRelease();
       const tree = open(editor('video'));
       typePrompt(tree, 'A lighthouse in a storm');
 
-      await catalogArrives(tree, editor('video'), { ...withoutMini, models: withoutMini.models.filter((model) => model.id !== 'seedance-2-mini') });
+      await catalogArrives(tree, editor('video'), { ...withoutOpening, models: withoutOpening.models.filter((model) => model.id !== 'gemini-omni-1.2-flash') });
 
       expect(quotedModels()).toEqual(['seedance-2']);
       expect(collectText(tree.root).some((text) => text.includes('no longer available'))).toBe(false);
@@ -1392,13 +1307,13 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       typePrompt(tree, 'A lighthouse in a storm');
 
       // The stored revision neither settles nor prices the new draft: it went to Kling 3.0, and words typed
-      // then kept it there after the network named Seedance 2 Mini.
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
+      // then kept it there after the network named the default.
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
       expect(quotedModels()).toEqual([]);
 
       await catalogArrives(tree, editor('video'));
-      expect(shown(tree).model).toBe('Selected model Seedance 2 Mini. Change model');
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
+      expect(shown(tree).model).toBe('Selected model Gemini Omni 1.2 Flash. Change model');
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
       expect(promptOf(tree)).toBe('A lighthouse in a storm');
     });
 
@@ -1425,15 +1340,15 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await vi.advanceTimersByTimeAsync(500);
       });
 
-      expect(savedVideo()).toMatchObject({ model: 'seedance-2-mini', catalogRevision: 'kie-catalog-inputs-20261029' });
-      expect(quotedModels()).toEqual(['seedance-2-mini']);
+      expect(savedVideo()).toMatchObject({ model: 'gemini-omni-1.2-flash', catalogRevision: 'kie-catalog-inputs-20261029' });
+      expect(quotedModels()).toEqual(['gemini-omni-1.2-flash']);
     });
 
     it('names the opening on a Recreate that names a post but brings no source, and not on a remix', () => {
       const recreate = open(<MediaCreationScreen initialTool="video" initialPrompt="A lighthouse in a storm" remixSource={{ postId: 'post-1' }} />);
       expect(shown(recreate)).toEqual({
-        model: 'Selected model Seedance 2 Mini. Change model',
-        settings: 'Generation parameters. 480P · 16:9 · 5s · Sound off',
+        model: 'Selected model Gemini Omni 1.2 Flash. Change model',
+        settings: 'Generation parameters. 360P · 16:9 · 5s',
       });
 
       const remix = open(<MediaCreationScreen initialTool="video" remixSource={{ generationId: 'generation-1', postId: 'post-1' }} />);
@@ -2189,7 +2104,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       authState.api.createSeedanceAsset.mockResolvedValue(assetAnswer('processing', 'Image'));
       const tree = await openEditor('seedance-2');
 
-      // From the details sheet, and from an audio tile, which has none.
+      // From the details sheet, and from an audio tile, which offers it too.
       renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Open details for Girl' }).props.onPress(); });
       await press(tree, 'Prepare for Seedance for Girl');
       await press(tree, 'Prepare for Seedance for Voice');
@@ -3863,7 +3778,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(prompt().props.value).toBe('Use @roses for color, then @roses @roses');
   });
 
-  it('keeps a cleared reference name blank and removes its old prompt handle', async () => {
+  it('keeps a cleared reference name blank, and its mention until a new name takes its place', async () => {
     vi.mocked(pickMediaList).mockResolvedValue([
       { uri: 'file:///hero.png', fileName: 'hero.png', mimeType: 'image/png', fileSize: 2048 } as never,
     ]);
@@ -3899,8 +3814,13 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
     const clearedInput = tree!.root.findByProps({ accessibilityLabel: 'Reference name for hero.png' });
     expect(clearedInput.props.value).toBe('');
-    expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).not.toContain('@hero');
-    expect(collectText(tree!.root).some((item) => item.includes('Insert @hero'))).toBe(false);
+    const prompt = () => tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value;
+    expect(prompt()).toContain('@hero');
+    expect(collectText(tree!.root).some((item) => item.includes('Insert @hero'))).toBe(true);
+
+    renderer.act(() => { clearedInput.props.onChangeText('Lead'); });
+    expect(prompt()).toContain('@lead');
+    expect(prompt()).not.toContain('@hero');
   });
 
   it('confirms reference removal and cleans its handle from the prompt', async () => {
@@ -3995,7 +3915,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
   describe('the Reference details sheet', () => {
     /** The image composer with one uploaded picture, "hero", and its details sheet open. */
-    async function openHeroDetails() {
+    async function openHeroDetails(hosted = (screen: React.ReactElement) => screen) {
       vi.mocked(pickMediaList).mockResolvedValue([
         { uri: 'file:///hero.png', fileName: 'hero.png', mimeType: 'image/png', fileSize: 2048 } as never,
       ]);
@@ -4011,7 +3931,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+        tree = renderer.create(hosted(<MediaCreationScreen initialTool="image" />));
       });
       await renderer.act(async () => {
         await findPressableByLabelPrefix(tree!.root, 'Add reference images').props.onPress();
@@ -4118,6 +4038,51 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(collectText(tree.root)).not.toContain('Reference details');
     });
 
+    // The draft keeps a name without its outer spaces, and the field drawn from the draft lost the space
+    // after a word as it was typed: "Dance loop" came out "Danceloop", and answered to @danceloop.
+    it('keeps the space between two words of a name as it is typed, and stores the name without its outer ones', async () => {
+      const tree = await openHeroDetails();
+      renderer.act(() => { shownNameField(tree).props.onChangeText(''); });
+      typeOnName(tree, 'Dance ');
+      expect(shownNameField(tree).props.value).toBe('Dance ');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance' })).toBeTruthy();
+
+      typeOnName(tree, 'loop ');
+      expect(shownNameField(tree).props.value).toBe('Dance loop ');
+      expect(collectText(tree.root)).toContain('Insert @dance_loop');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance loop' })).toBeTruthy();
+
+      // Left, the field shows the name the draft keeps.
+      renderer.act(() => { shownNameField(tree).props.onBlur(); });
+      expect(shownNameField(tree).props.value).toBe('Dance loop');
+    });
+
+    // The app's overlay host draws the sheet's rows a commit after the key that changed them. A name handed
+    // down from above reached the field that late: it went back to the name before every key, then to the new
+    // one, and Android's caret slipped a place back at each key inside a name (emulator, 2026-12-28).
+    it('is never set back to the name before a key, drawn by the overlay host as in the app', async () => {
+      followingTextInput.on = true;
+      const tree = await openHeroDetails((screen) => <OverlayHost>{screen}</OverlayHost>);
+      for (const name of ['heo', 'hetro', 'hetro ']) {
+        renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
+        expect(shownNameField(tree).props.value).toBe(name);
+      }
+      expect(followingTextInput.setTo).toEqual([]);
+
+      renderer.act(() => { shownNameField(tree).props.onBlur(); });
+      expect(followingTextInput.setTo).toEqual(['hetro']);
+    });
+
+    it('opens on the stored name after closing on a name still being typed', async () => {
+      const tree = await openHeroDetails();
+      typeOnName(tree, ' ');
+      expect(shownNameField(tree).props.value).toBe('hero ');
+      // Closed with the field never left: no blur reaches it here.
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Close reference details' }).props.onPress(); });
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Open details for hero' }).props.onPress(); });
+      expect(shownNameField(tree).props.value).toBe('hero');
+    });
+
     /** The sheet's preview, and the panel whose first layout its slide waits for. */
     const sheetPreview = (tree: renderer.ReactTestRenderer) => sheetBody(tree).findAll((node) => String(node.type) === 'media-preview')[0];
     const sheetPanel = (tree: renderer.ReactTestRenderer) => ancestors(sheetBody(tree)).find((node) => typeof node.props.onLayout === 'function')!;
@@ -4182,10 +4147,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
   describe('the model picker', () => {
     /** The image composer with its model picker open. */
-    function openPicker() {
+    function openPicker(options?: Parameters<typeof renderer.create>[1], within = (screen: React.ReactElement) => screen) {
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+        tree = renderer.create(within(<MediaCreationScreen initialTool="image" />), options);
       });
       // Nothing has been asked of the keyboard or the back key by the page alone.
       expect(keyboardState.dismiss).not.toHaveBeenCalled();
@@ -4230,6 +4195,22 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       // The search field and the way out stay put while the list scrolls under them.
       expect(above).not.toContain(list);
       expect(ancestors(closeButton(tree))).not.toContain(list);
+    });
+
+    // The search is held above the overlay host, which draws the sheet a commit after the key that changed it.
+    // The field went back to the search before every key, then to the new one, and Android's caret slipped a
+    // place back at each key inside it (emulator, 2026-12-28).
+    it('is never set back to the search before a key, drawn by the overlay host as in the app', () => {
+      followingTextInput.on = true;
+      const tree = openPicker(undefined, (screen) => <OverlayHost>{screen}</OverlayHost>);
+      const field = () => tree.root.find((node) => String(node.type) === 'textinput' && node.props.accessibilityLabel === 'Search model names');
+      for (const search of ['gok', 'grok']) {
+        renderer.act(() => { field().props.onChangeText(search); });
+        expect(field().props.value).toBe(search);
+      }
+      expect(followingTextInput.setTo).toEqual([]);
+      expect(collectText(tree.root)).toContain('Grok Imagine');
+      expect(collectText(tree.root)).not.toContain('GPT Image 2');
     });
 
     it('takes the keyboard from the page as it opens, and puts its own away as it closes', () => {
@@ -4291,6 +4272,120 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       });
       expect(searchField(tree).props.value).toBe('');
       expect(collectText(tree.root)).toContain('GPT Image 2');
+    });
+
+    describe('over a catalog a release has arranged', () => {
+      /** Two recommended models, one other current one, and two that a newer model replaced. */
+      beforeEach(() => {
+        const placed = (id: string, displayName: string, sortOrder: number, badge: string | null, description: string): GenerationModelDescriptor => ({
+          ...parityImageModel(id, displayName, 2), sortOrder, badge, description, recommended: sortOrder < 10_000,
+        });
+        catalogState.catalog = parityCatalog([
+          placed('nano-banana-2', 'Nano Banana 2.0', 10, 'Start here', 'Good at most things'),
+          placed('kling-image', 'Kling Image 4.0', 20, null, 'Stills at 2K or 4K'),
+          placed('flux', 'FLUX.3 Klein', 10_010, 'Quick', 'Low cost'),
+          { ...placed('kling-image-old', 'Kling Image 3.0', 20_010, null, 'Newer version: Kling Image 4.0'), ...{ about: 'Kling edits with exact typography' } },
+          placed('flux-old', 'FLUX.2', 20_020, null, 'Newer version: FLUX.3 Klein'),
+        ]);
+      });
+
+      /** What the sheet reads, top to bottom, under its title. */
+      const sheetText = (tree: renderer.ReactTestRenderer) => collectText(tree.root.findAll((node) => node.props.testID === 'model-picker-keyboard-area')[0]);
+      const olderFold = (tree: renderer.ReactTestRenderer) => findPressableByLabelPrefix(tree.root, 'Older versions');
+      const row = (tree: renderer.ReactTestRenderer, name: string) => findPressableByLabelPrefix(tree.root, `${name}.`);
+      const reopen = (tree: renderer.ReactTestRenderer) => renderer.act(() => { findPressableByLabelPrefix(tree.root, 'Selected model').props.onPress(); });
+
+      it('is titled alone, and draws the parts in the catalog’s order with the older versions folded', () => {
+        const tree = openPicker();
+        expect(sheetText(tree)).toEqual([
+          'Choose model',
+          'Recommended', 'Nano Banana 2.0', 'Start here', 'Good at most things', 'Kling Image 4.0', 'Stills at 2K or 4K',
+          'More models, newest first', 'FLUX.3 Klein', 'Quick', 'Low cost',
+          'Older versions (2)',
+        ]);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        expect(sheetText(tree).slice(-5)).toEqual(['Older versions (2)', 'Kling Image 3.0', 'Newer version: Kling Image 4.0', 'FLUX.2', 'Newer version: FLUX.3 Klein']);
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        expect(sheetText(tree)).not.toContain('Kling Image 3.0');
+
+        // Left open, it is folded again at the next opening: the model in use is no older version.
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        renderer.act(() => { closeButton(tree).props.onPress(); });
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+      });
+
+      it('opens unfolded on an older version in use, and holds the fold still while a pick takes the sheet away', () => {
+        const tree = openPicker();
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        renderer.act(() => { row(tree, 'FLUX.2').props.onPress(); });
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: true });
+        expect(row(tree, 'FLUX.2').props.accessibilityState).toMatchObject({ selected: true });
+
+        animatedState.hold = true;
+        renderer.act(() => { row(tree, 'Kling Image 4.0').props.onPress(); });
+        // The model in use is a current one now, and the sheet is still sliding out over these rows.
+        expect(row(tree, 'Kling Image 4.0').props.accessibilityState).toMatchObject({ selected: true });
+        expect(sheetText(tree)).toContain('FLUX.2');
+        renderer.act(() => finishAnimations());
+        animatedState.hold = false;
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+      });
+
+      it('goes down to the older versions a press opens, and stays where it is otherwise', () => {
+        const list = railScroller('model-picker-list');
+        const tree = openPicker(list.options);
+        /** The part under the fold is laid out, as Fabric says after each change of its height. */
+        const layOutOlder = (y: number) => renderer.act(() => {
+          ancestors(olderFold(tree)).find((node) => String(node.type) === 'view' && node.props.onLayout)!
+            .props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 350, height: 180 } } });
+        });
+        layOutOlder(620);
+        expect(list.scrollTo).not.toHaveBeenCalled();
+
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        layOutOlder(620);
+        expect(list.scrollTo.mock.calls).toEqual([[{ y: 620, animated: true }]]);
+        // The rows above grow as their prices land: the creator is reading, and the list stays put.
+        layOutOlder(640);
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        layOutOlder(640);
+        expect(list.scrollTo).toHaveBeenCalledTimes(1);
+
+        try {
+          motionState.reduced = true;
+          renderer.act(() => { olderFold(tree).props.onPress(); });
+          layOutOlder(640);
+          expect(list.scrollTo).toHaveBeenLastCalledWith({ y: 640, animated: false });
+        } finally {
+          motionState.reduced = false;
+        }
+      });
+
+      it('searches names, words, lines and what each model is as one flat list, the older versions among the results', () => {
+        const tree = openPicker();
+        const search = (query: string) => {
+          renderer.act(() => { searchField(tree).props.onChangeText(query); });
+          return sheetText(tree).slice(1);
+        };
+        expect(search('kling image')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K', 'Kling Image 3.0', 'Newer version: Kling Image 4.0']);
+        expect(search('quick')).toEqual(['FLUX.3 Klein', 'Quick', 'Low cost']);
+        expect(search('stills')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K']);
+        expect(search('typography')).toEqual(['Kling Image 3.0', 'Newer version: Kling Image 4.0']);
+        expect(search('nothing like it')).toEqual(['No models found.']);
+        expect(search('')[0]).toBe('Recommended');
+      });
+
+      it('shows a search from its first result, wherever the list was scrolled to', () => {
+        const list = railScroller('model-picker-list');
+        const tree = openPicker(list.options);
+        renderer.act(() => { searchField(tree).props.onChangeText('kling'); });
+        expect(list.scrollTo.mock.calls).toEqual([[{ y: 0, animated: false }]]);
+      });
     });
 
     it('takes a pull from its title as from its grabber, and leaves a touch-down on its list to the scroll view', () => {
@@ -4425,7 +4520,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(chips(tree).map((node) => node.props.disabled)).toEqual([true, true, true, true]);
       expect(modelChip(tree)).toContain('Nano Banana 2.0');
       expect(generateButton(tree).props.disabled).toBe(true);
-      // The newest models end their kind's list: a picker opened for the wait would show the rows above.
+      // A picker opened for the wait would only shut itself, its row often below the ones in view.
       expect(collectText(tree.root)).not.toContain('Choose model');
 
       await renderer.act(async () => {
@@ -5026,6 +5121,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     });
 
     expect(aiDataConsentState.ensure).toHaveBeenCalledTimes(1);
+    // By who makes its model, so a company the person's answer does not cover is asked about.
+    expect(aiDataConsentState.ensure).toHaveBeenCalledWith(null);
     expect(authState.api.startGeneration).not.toHaveBeenCalled();
     // Not even saved as an attempt: there is no request to check later.
     expect(draftStorage.setItem.mock.calls.map(([key]) => key))
@@ -5050,6 +5147,38 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(authState.api.startGeneration.mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       prompt: 'A product shot on linen.',
     }));
+  });
+
+  // Owner, 2026-12-25: a model from a company this build has never heard of runs with no app update.
+  it('asks by the company the server names, and names it on the run', async () => {
+    vi.useFakeTimers();
+    const catalog = createTestGenerationModelCatalog();
+    catalogState.catalog = {
+      ...catalog,
+      models: catalog.models.map((model) => (model.id === 'nano-banana-2' ? { ...model, maker: 'NewCo' } : model)),
+    };
+    authState.api.startGeneration.mockResolvedValue({
+      success: true, predictionId: 'prediction-newco', generationId: 'gen-newco', status: 'processing', remainingCredits: 990,
+    });
+    authState.api.getImageGeneration.mockResolvedValue({ status: 'processing' });
+
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => {
+      tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+    });
+    renderer.act(() => {
+      tree!.root.findAll((node) => String(node.type) === 'textinput')[0].props.onChangeText('A product shot on linen.');
+    });
+    await renderer.act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    await renderer.act(async () => {
+      await findPressableByText(tree!.root, 'Generate \u00b7 8 credits').props.onPress();
+    });
+
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['NewCo']]);
+    expect(authState.api.startGeneration).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'NewCo');
+    vi.useRealTimers();
   });
 
   it('asks before a prompt is enhanced, and leaves the prompt alone when the person declines', async () => {
@@ -5566,6 +5695,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(startGeneration).toHaveBeenCalledTimes(2);
     expect(startGeneration.mock.calls[1]?.[1]).toBe(firstKey);
     expect(startGeneration.mock.calls[1]?.[0]).toEqual(startGeneration.mock.calls[0]?.[0]);
+    // The replay asks by the saved run's maker, as the run itself did.
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([[null], [null]]);
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('unified-video-prediction');
     expect(draftStorage.removeItem).toHaveBeenCalledWith(attemptKey);
     vi.useRealTimers();
@@ -5598,7 +5729,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     const attemptKey = 'magicbooklet.generation.pendingAttempt.v1:user-123';
     const savedRequest = {
       kind: 'video',
-      modelId: 'fallback-video-v2',
+      // Not the model the creator opens on: the question is about the run that is sent again.
+      modelId: 'muse-video-2.0',
       catalogRevision: 'catalog-v2-revision',
       settings: { duration: 7 },
       prompt: 'The run from before the restart.',
@@ -5648,7 +5780,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await findPressableByText(tree!.root, 'Check again').props.onPress();
     });
 
-    expect(startGeneration).toHaveBeenCalledWith(savedRequest, 'video:before-restart');
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['Meta']]);
+    expect(startGeneration).toHaveBeenCalledWith(savedRequest, 'video:before-restart', 'Meta');
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('restored-prediction');
     vi.useRealTimers();
   });
@@ -7238,6 +7371,144 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       });
     });
 
+    // Owner, 2026-12-25: a row of the model list says what Generate would show next if it were picked.
+    describe('the prices on the model list', () => {
+      type Run = { modelId: string; catalogRevision: string; settings: Record<string, unknown> };
+      const costs: Record<string, number> = { 'kling-3.0-video': 45, 'seedance-2': 60, 'seedance-1.5-pro': 24, 'kling-o3': 72, 'wan-2.7': 33 };
+      const quoteOf = (run: Run) => ({ modelId: run.modelId, catalogRevision: run.catalogRevision, normalizedSettings: {}, costCredits: costs[run.modelId] ?? 8 });
+      /** The runs the list has asked the prices of, a request at a time. */
+      const listed = () => authState.api.quoteGenerationModels.mock.calls.map(([runs]) => runs as Run[]);
+      const row = (tree: renderer.ReactTestRenderer, name: string) => findPressableByLabelPrefix(tree.root, `${name}.`);
+      const waiting = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'model-row-price-pending');
+      const openList = (tree: renderer.ReactTestRenderer) => renderer.act(() => { findPressableByLabelPrefix(tree.root, 'Selected model').props.onPress(); });
+      /** The panel is laid out, its entrance plays and the sheet comes to rest. */
+      const rest = async (tree: renderer.ReactTestRenderer) => {
+        const panel = tree.root.find((node) => String(node.type) === 'view' && node.props.accessibilityViewIsModal && node.props.onLayout);
+        await renderer.act(async () => { panel.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } }); });
+        await settle();
+      };
+      const videos = () => [parityKlingVideo(), paritySeedanceVideo(), paritySeedanceOneFive(), parityKlingO3(), liveWan27()];
+
+      beforeEach(() => {
+        authState.api.quoteGenerationModel.mockImplementation(async (run: Run) => quoteOf(run));
+        authState.api.quoteGenerationModels.mockImplementation(async (runs: Run[]) => ({ quotes: runs.map((run) => ({ ok: true, quote: quoteOf(run) })) }));
+      });
+
+      it('are asked for together once the sheet is at rest, and Generate says the same after a pick without asking', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        memory.set(ordinaryKey, savedDrafts({ video: { model: 'kling-3.0-video', catalogRevision: 'parity-rev', prompt: 'A slow push in' } }));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+        expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+
+        openList(tree);
+        await settle();
+        // Still coming in: the model in use repeats Generate's price, and the others keep the room of theirs.
+        expect(listed()).toEqual([]);
+        expect(row(tree, 'Kling 3.0 Cinematic').props.accessibilityLabel).toContain('45 credits');
+        expect(waiting(tree)).toHaveLength(8);
+
+        await rest(tree);
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['seedance-2', 'seedance-1.5-pro', 'kling-o3', 'wan-2.7']]);
+        expect(waiting(tree)).toHaveLength(0);
+        expect(collectText(row(tree, 'Seedance 2'))).toEqual(expect.arrayContaining(['60 credits', '720P · 5s']));
+
+        await renderer.act(async () => { row(tree, 'Seedance 2').props.onPress(); });
+        await settle();
+        expect(modelChip(tree)).toContain('Seedance 2');
+        expect(generateButton(tree).props.accessibilityLabel).toContain('60 credits');
+        expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+
+        // Opened again on the draft that pick left: priced minutes ago but for the model it left.
+        openList(tree);
+        await rest(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        const requests = listed().length;
+        renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Close model picker' }).props.onPress(); });
+        openList(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        await rest(tree);
+        expect(listed()).toHaveLength(requests);
+      });
+
+      it('are for the very run each pick makes, references and settings with it', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        memory.set(ordinaryKey, savedDrafts({ video: {
+          model: 'kling-3.0-video', catalogRevision: 'parity-rev', prompt: 'A slow push in', duration: 9, sound: true, mode: 'pro', aspectRatio: '9:16',
+          startFrame: stagedMedia('opening'), references: [stagedMedia('girl'), stagedMedia('street'), stagedMedia('walk', 'video')],
+        } }));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+
+        for (const [id, name] of [['seedance-2', 'Seedance 2'], ['wan-2.7', 'Wan 2.7'], ['kling-o3', 'Kling O3'], ['seedance-1.5-pro', 'Seedance 1.5 Pro'], ['kling-3.0-video', 'Kling 3.0 Cinematic']]) {
+          forgetQuotedCosts();
+          openList(tree);
+          await rest(tree);
+          const priced = listed().at(-1)!.find((run) => run.modelId === id);
+          // With the prices forgotten, Generate has to ask for the picked run itself.
+          forgetQuotedCosts();
+          authState.api.quoteGenerationModel.mockClear();
+          await renderer.act(async () => { row(tree, name).props.onPress(); });
+          await settle();
+          expect(modelChip(tree)).toContain(name);
+          expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+          expect(JSON.stringify(authState.api.quoteGenerationModel.mock.calls[0][0])).toBe(JSON.stringify(priced));
+        }
+      });
+
+      it('wait for the details of the rows drawn alone: an older version is loaded and priced once its fold is open', async () => {
+        const lead = { ...parityImageModel('nano-banana-2', 'Nano Banana 2.0', 2), recommended: true, sortOrder: 10 };
+        const other = { ...parityImageModel('flux', 'FLUX.3 Klein', 2), sortOrder: 10_010 };
+        const older = { ...parityImageModel('flux-old', 'FLUX.2', 2), sortOrder: 20_010 };
+        const full = parityCatalog([lead, other, older]);
+        catalogState.catalog = parityCatalog([lead]);
+        catalogState.summaries = full.models;
+        const loadDetails = vi.fn(async (_ids: string[]) => full);
+        catalogState.loadDetails = loadDetails;
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        openList(tree);
+        await rest(tree);
+        expect(loadDetails.mock.calls).toEqual([[['flux']]]);
+        expect(collectText(row(tree, 'FLUX.3 Klein'))).toEqual(expect.arrayContaining(['8 credits', '1K']));
+
+        await renderer.act(async () => { findPressableByLabelPrefix(tree.root, 'Older versions').props.onPress(); });
+        await settle();
+        expect(loadDetails.mock.calls).toEqual([[['flux']], [['flux-old']]]);
+        expect(collectText(row(tree, 'FLUX.2'))).toEqual(expect.arrayContaining(['8 credits', '1K']));
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['flux'], ['flux-old']]);
+      });
+
+      it('are nowhere on a motion list before Generate has a clip and a picture to price, and on every row after', async () => {
+        const second = { ...parityMotionModel(), id: 'kling-2.6', displayName: 'Kling 2.6', recommended: false };
+        catalogState.catalog = parityCatalog([parityMotionModel(), second]);
+        const without = await open(<MediaCreationScreen initialTool="motion" />);
+        openList(without);
+        await rest(without);
+        expect(waiting(without)).toHaveLength(0);
+        expect(listed()).toEqual([]);
+        renderer.act(() => without.unmount());
+        mountedTrees.length = 0;
+
+        memory.set(ordinaryKey, savedDrafts({ motion: { model: 'kling-3.0', catalogRevision: 'parity-rev', characterImage: stagedMedia('dancer'), referenceVideo: stagedMedia('moves', 'video') } }));
+        const tree = await open(<MediaCreationScreen initialTool="motion" />);
+        openList(tree);
+        await rest(tree);
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['kling-2.6']]);
+        expect(collectText(row(tree, 'Kling 2.6'))).toEqual(expect.arrayContaining(['8 credits', '720P · 4s']));
+      });
+
+      it('leave a row bare and pressable when they cannot be asked for, with no error said', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        authState.api.quoteGenerationModels.mockRejectedValue(new ApiError('Network request failed.', 0));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+        openList(tree);
+        await rest(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        expect(collectText(row(tree, 'Seedance 2'))).toEqual(['Seedance 2', 'Kling 3.0 test descriptor']);
+        expect(text(tree)).not.toMatch(/Tap to retry|Network request failed/);
+        await renderer.act(async () => { row(tree, 'Seedance 2').props.onPress(); });
+        expect(modelChip(tree)).toContain('Seedance 2');
+      });
+    });
+
     // Veo 3.1's pictures go on Lite and Fast only (release veo-quality-references-20261030). On Quality
     // its references open no slot, so the pictures a draft holds wait apart, and the list says which
     // variants take them, as the web's standby card does.
@@ -8666,10 +8937,9 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         });
       });
 
-      // Rename runs at every keystroke and an emptied name has no handle. A clip got one back only
-      // while it still held one, so a name backspaced away on the way to a new one left the clip
+      // Rename runs at every keystroke. A name backspaced away on the way to a new one once left the clip
       // with no "Insert @…" and no place in the mention list (the redundant-UI leftovers' review).
-      it('gives a clip whose name was emptied its @handle back with the name typed after it', async () => {
+      it('gives a clip whose name was emptied the @handle of the name typed after it', async () => {
         catalogState.catalog = parityCatalog([parityKlingVideo()]);
         memory.set(ordinaryKey, savedDrafts({ video: {
           model: 'kling-3.0-video',
@@ -8960,6 +9230,34 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             'https://cdn.example.com/hero-side-renewed.png',
           ]);
           expect(generateButton(tree).props.disabled).toBe(false);
+        });
+
+        it('takes a new name of two words, typed over the old one, and its mention follows', async () => {
+          catalogState.catalog = parityCatalog([parityKlingO3()]);
+          memory.set(ordinaryKey, heroDraft({}));
+          const tree = await open(<MediaCreationScreen initialTool="video" />);
+          renderer.act(() => { labelled(tree.root, 'Open details for Hero, @hero').props.onPress(); });
+          for (const name of ['Her', 'He', 'H', '']) {
+            renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
+            expect(shownNameField(tree).props.value).toBe(name);
+          }
+          // The draft keeps a subject's name until it is given another, so an empty field saves nothing.
+          expect(text(tree)).not.toContain('Saving…');
+          renderer.act(() => { shownNameField(tree).props.onBlur(); });
+          expect(shownNameField(tree).props.value).toBe('H');
+          expect(text(tree)).not.toContain('Saved to draft');
+
+          renderer.act(() => { shownNameField(tree).props.onChangeText(''); });
+          typeOnName(tree, 'Lead role');
+          expect(shownNameField(tree).props.value).toBe('Lead role');
+          expect(text(tree)).toContain('Saving…');
+          await settle();
+
+          expect(storedDrafts().video).toMatchObject({
+            prompt: expect.stringContaining('@lead_role'),
+            subjects: [expect.objectContaining({ displayName: 'Lead role', handle: '@lead_role' })],
+          });
+          expect(storedDrafts().video.prompt).not.toContain('@hero');
         });
 
         // A model without a subjects slot keeps a draft's subjects, as it keeps references: they wait apart
@@ -9890,6 +10188,152 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await settle();
 
         expect(storedTracks().map((track) => track.durationSeconds)).toEqual([3]);
+      });
+
+      // Pictures had an @handle on every model, clips on Kling 3.0 alone and tracks on none, though the
+      // models read all three by name. The catalog says which slots name theirs (reference-handles-20261228).
+      describe('on a model that takes clips and tracks by name', () => {
+        const seedanceNamed = () => {
+          const model = paritySeedanceVideo();
+          for (const slot of (model.inputModes ?? []).flatMap((mode) => mode.slots)) {
+            if (slot.kind === 'video' || slot.kind === 'audio') slot.supportsNaming = true;
+          }
+          return model;
+        };
+        const prompt = (tree: renderer.ReactTestRenderer) => tree.root.findByProps({ accessibilityLabel: 'Generation prompt' });
+        const openNamed = async (video: Record<string, unknown> = {}) => {
+          const opened = await openSeedance();
+          renderer.act(() => { opened.tree.unmount(); });
+          catalogState.catalog = parityCatalog([seedanceNamed()]);
+          memory.set(ordinaryKey, savedDrafts({ video: {
+            model: 'seedance-2',
+            catalogRevision: 'parity-rev',
+            prompt: 'A dancer moves to the beat',
+            references: [stagedMedia('hero')],
+            ...video,
+          } }));
+          return open(<MediaCreationScreen initialTool="video" />);
+        };
+
+        it('are given an @handle as they are added, offered after "@" and sent under it', async () => {
+          vi.mocked(readMediaFileLength).mockResolvedValue(4);
+          authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+          const tree = await openNamed({ referenceVideos: [stagedMedia('turn', 'video', { displayName: 'Reference Video', handle: undefined })] });
+          const sheets = captureActionSheets();
+          renderer.act(() => { labelled(tree.root, 'Add References').props.onPress(); });
+          await renderer.act(async () => { await sheets.at(-1)!.actions.find((action) => action.label === 'Audio')!.onPress?.(); });
+          await settle();
+          expect(storedDrafts().video.referenceAudios).toEqual([expect.objectContaining({ displayName: 'beat', handle: '@beat' })]);
+
+          renderer.act(() => prompt(tree).props.onFocus());
+          renderer.act(() => prompt(tree).props.onChangeText('@'));
+          renderer.act(() => prompt(tree).props.onSelectionChange({ nativeEvent: { selection: { start: 1, end: 1 } } }));
+          const menu = tree.root.findByProps({ testID: 'reference-mention-suggestions' });
+          expect(labelsIn(menu)).toEqual([
+            'Insert @hero, Hero', 'Insert @reference_video, Reference Video', 'Insert @beat, beat',
+          ]);
+          // The word under a track's icon has no room beside a suggestion.
+          expect(collectText(menu)).not.toContain('Audio');
+          renderer.act(() => labelled(tree.root, 'Insert @beat, beat').props.onPress());
+          await typePrompt(tree, '@hero follows @reference_video to @beat');
+
+          await pressGenerate(tree);
+          const request = authState.api.startGeneration.mock.calls[0][0] as { prompt: string; inputs: Array<{ slot: string; handle: string }> };
+          expect(request.prompt).toBe('@hero follows @reference_video to @beat');
+          expect(request.inputs.map((input) => [input.slot, input.handle])).toEqual([
+            ['imageReferences', '@hero'], ['videoReferences', '@reference_video'], ['audioReferences', '@beat'],
+          ]);
+        });
+
+        // One prompt names pictures, clips and tracks from one set, and what the creator added while the
+        // remix was read is named by their own words, so an original's picture may not take its handle.
+        it('keep the @handle the creator’s words name beside a remix whose picture has it too', async () => {
+          vi.mocked(readMediaFileLength).mockResolvedValue(4);
+          authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+          let answer: (bundle: unknown) => void = () => undefined;
+          authState.api.getRemixSourceBundle.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+          // Only for its catalog and its picked track: the remix opens on a draft of its own.
+          const ordinary = await openNamed();
+          renderer.act(() => { ordinary.unmount(); });
+          memory.clear();
+          const sheets = captureActionSheets();
+          const tree = await open(<MediaCreationScreen initialTool="video" remixSource={{ generationId: 'gen-beat', postId: 'post-beat' }} />);
+          renderer.act(() => { labelled(tree.root, 'Add References').props.onPress(); });
+          await renderer.act(async () => { await sheets.at(-1)!.actions.find((action) => action.label === 'Audio')!.onPress?.(); });
+          await typePrompt(tree, 'A dancer cuts to @beat');
+
+          await renderer.act(async () => {
+            answer({
+              generation: { id: 'gen-beat', title: 'Beat', prompt: '@beat walks the pier', category: 'video', model: 'seedance-2' },
+              result: null,
+              inputs: { video: {
+                referenceMode: 'elements', startFrame: null, endFrame: null, referenceVideos: [], referenceAudios: [],
+                elements: [{ id: 'theirs', displayName: 'Beat', handle: '@beat', url: 'https://cdn.example.com/theirs.png', storagePath: 'generation_inputs/owner/gen-beat/theirs.png', sourceGenerationId: null }],
+              } },
+              workflowSettings: { model: 'seedance-2', referenceMode: 'elements', duration: 4 },
+              restoreIssues: [],
+            });
+          });
+          await settle();
+
+          await pressGenerate(tree);
+          const request = authState.api.startGeneration.mock.calls[0][0] as { prompt: string; inputs: Array<{ slot: string; handle: string }> };
+          expect(request.prompt).toBe('A dancer cuts to @beat');
+          expect(request.inputs.map((input) => [input.slot, input.handle])).toEqual([['imageReferences', '@beat_2'], ['audioReferences', '@beat']]);
+        });
+
+        it('are renamed and inserted from a track’s details, as a picture is, and leave the prompt with it', async () => {
+          const tree = await openNamed({
+            prompt: 'Cut on @voice, then @hero waves',
+            referenceAudios: [stagedMedia('voice', 'audio')],
+          });
+          renderer.act(() => { labelled(tree.root, 'Open details for Voice').props.onPress(); });
+          expect(text(tree)).toContain('Reference details');
+          expect(text(tree)).toContain('Insert @voice');
+          const nameField = () => tree.root.find((node) => (
+            String(node.type) === 'textinput' && String(node.props.accessibilityLabel).startsWith('Reference name for')
+          ));
+          // Backspaced away first, as a name is replaced on a phone: the mention stays, and follows the new name.
+          renderer.act(() => { nameField().props.onChangeText(''); });
+          await settle();
+          expect(storedDrafts().video).toMatchObject({
+            prompt: 'Cut on @voice, then @hero waves',
+            referenceAudios: [expect.objectContaining({ displayName: '', handle: '@voice' })],
+          });
+          for (const name of ['H', 'Hero']) renderer.act(() => { nameField().props.onChangeText(name); });
+          await settle();
+
+          // Past the picture that answers to @hero, and nothing in the words means the picture's by it.
+          expect(storedDrafts().video).toMatchObject({
+            prompt: 'Cut on @hero_2, then @hero waves',
+            referenceAudios: [expect.objectContaining({ displayName: 'Hero', handle: '@hero_2' })],
+          });
+          expect(text(tree)).toContain('Insert @hero_2');
+          renderer.act(() => { findPressableByText(tree.root, 'Insert @hero_2').props.onPress(); });
+          await settle();
+          expect(storedDrafts().video.prompt).toContain('@hero_2');
+
+          const railRemove = () => tree.root.findByProps({ testID: 'video-reference-scroller' })
+            .find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Remove Hero');
+          renderer.act(() => { railRemove().props.onPress(); });
+          await settle();
+          expect(storedDrafts().video.referenceAudios).toEqual([]);
+          expect(storedDrafts().video.prompt).not.toContain('@hero_2');
+          expect(storedDrafts().video.prompt).toContain('@hero waves');
+          expect(text(tree)).toContain('Hero and @hero_2 were removed from this draft.');
+        });
+      });
+
+      it('have no @handle, and offer none, where the catalog does not say the model takes one', async () => {
+        vi.mocked(readMediaFileLength).mockResolvedValue(4);
+        const { tree, pickTrack } = await openSeedance();
+        await renderer.act(async () => { await pickTrack(); });
+        await settle();
+
+        expect(storedDrafts().video.referenceAudios[0]).not.toHaveProperty('handle');
+        renderer.act(() => { labelled(tree.root, 'Open details for beat').props.onPress(); });
+        expect(text(tree)).toContain('Reference details');
+        expect(text(tree)).not.toContain('Insert @');
       });
     });
 

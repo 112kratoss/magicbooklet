@@ -401,7 +401,7 @@ describe('Model Pricing', () => {
             expect(getVideoCost('gemini-omni-1.2-flash', { resolution: '1080p', durationSeconds: 10, hasReferenceImage: true })).toBe(100);
             expect(getVideoCost('gemini-omni-1.2-flash', { resolution: '4k', durationSeconds: 15 })).toBe(330);
             expect(getVideoDurationRange('kling-4.0-flash')).toEqual({ min: 3, max: 20, default: 5 });
-            expect(getVideoDurationRange('gemini-omni-1.2-flash')).toEqual({ min: 3, max: 15, default: 6 });
+            expect(getVideoDurationRange('gemini-omni-1.2-flash')).toEqual({ min: 3, max: 15, default: 5 });
         });
         it('prices Nano Banana 3 by tier, and Kling Image 4.0 with 0.5 for every picture, rounded up', () => {
             // docs/model-api-references/nano-banana-3.md and kling-4-0-image.md, read 2026-12-12.
@@ -422,6 +422,8 @@ describe('Model Pricing', () => {
             expect(getVideoCost('happywan-prime', { resolution: '480P', durationSeconds: 5 })).toBe(68);
             expect(getVideoCost('happywan-prime', { resolution: '720P', durationSeconds: 45 })).toBe(1260);
             expect(getVideoCost('happywan-prime', { resolution: '1080P', durationSeconds: 2 })).toBe(112);
+            // 4K: 102 a second, read 2026-12-26 (happywan.md).
+            expect(getVideoCost('happywan-prime', { resolution: '4K', durationSeconds: 5 })).toBe(510);
             expect(getVideoDurationRange('happywan')).toEqual({ min: 2, max: 45, default: 5 });
             expect(isValidVideoDuration('happywan-prime', 45)).toBe(true);
             expect(isValidVideoDuration('happywan-prime', 46)).toBe(false);
@@ -437,21 +439,22 @@ describe('Model Pricing', () => {
             expect(isValidVideoDuration('ltx-2.5-pro', 12)).toBe(false);
         });
 
-        it('prices Kling 4.5 Preview per second of output at the rates pinned on 2026-12-16', () => {
-            // docs/model-api-references/kling-4-5-preview.md: 8.8 credits/s at 480p, 35.4 at 1080p,
-            // text and frames alike; 3–45 s in whole seconds.
-            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 5 })).toBe(44);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 5 })).toBe(177);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 3 })).toBe(27);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 45 })).toBe(1593);
-            // 25 × 8.8 is 220.00000000000003 in floating point: the exact product, rounded up, is
-            // what every length costs (review of #1104, finding 1). Tenths of a credit stay whole.
+        it("prices Kling 4.5 Preview per second of output at Kie's rates of 2026-12-24", () => {
+            // docs/model-api-references/kling-4-5-preview.md: 11.8 credits/s at 480p, 44.2 at 1080p,
+            // text and frames alike; 3–45 s in whole seconds. (8.8 / 35.4 while Kie's offer ran.)
+            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 5 })).toBe(59);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 5 })).toBe(221);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 3 })).toBe(36);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 45 })).toBe(1989);
+            // Every length costs the exact product rounded up, never a credit more where floating
+            // point lands a hair over a whole number (review of #1104, finding 1). Tenths of a
+            // credit stay whole.
             for (let seconds = 3; seconds <= 45; seconds += 1) {
-                expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((88 * seconds) / 10));
-                expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((354 * seconds) / 10));
+                expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((118 * seconds) / 10));
+                expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((442 * seconds) / 10));
             }
             // The lowest resolution and the 5-second default when the run names neither.
-            expect(getVideoCost('kling-4.5-preview', {})).toBe(44);
+            expect(getVideoCost('kling-4.5-preview', {})).toBe(59);
             expect(getVideoDurationRange('kling-4.5-preview')).toEqual({ min: 3, max: 45, default: 5 });
             expect(isValidVideoDuration('kling-4.5-preview', 45)).toBe(true);
             expect(isValidVideoDuration('kling-4.5-preview', 46)).toBe(false);
@@ -543,6 +546,38 @@ describe('Model Pricing', () => {
             expect(getVideoDurationRange('seedance-2-5-flash')).toEqual({ min: 4, max: 30, default: 5 });
             expect(isValidVideoDuration('seedance-2-5-flash', 31)).toBe(false);
         });
+
+        it('prices Seedance 2.6 Flash at Kie\'s regular rates, not its offer until 2027-01-31 (2026-12-24)', () => {
+            // docs/model-api-references/seedance-2-6-flash.md: "(Regular: 720P 16.5 | 27.5 credits/s,
+            // 1080P 34 | 56.5 credits/s)", with a clip | without; the offer is 20% under both.
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '720p', durationSeconds: 5 })).toBe(138);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '720p', durationSeconds: 5, hasReferenceVideo: true })).toBe(83);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 5 })).toBe(283);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 10, hasReferenceVideo: true })).toBe(340);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 30 })).toBe(1695);
+            expect(getVideoCost('seedance-2-6-flash', {})).toBe(138);
+            expect(VIDEO_MODELS['seedance-2-6-flash'].resolutions).toEqual(['720p', '1080p']);
+            expect(getVideoDurationRange('seedance-2-6-flash')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('seedance-2-6-flash', 3)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6-flash', 31)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6-flash', -1)).toBe(false);
+        });
+
+        it('prices MAGI-2 at 17.6 credits per second of 1080p output, whatever it is sent (2026-12-24)', () => {
+            // docs/model-api-references/magi-2.md: 17.6 credits/s on all three endpoints, "audio
+            // included; reference images, videos and audio do not add to the price"; 4–30 s.
+            for (let seconds = 4; seconds <= 30; seconds += 1) {
+                expect(getVideoCost('magi-2', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((176 * seconds) / 10));
+            }
+            const run = { resolution: '1080p', durationSeconds: 5 };
+            expect(getVideoCost('magi-2', run)).toBe(88);
+            expect(getVideoCost('magi-2', { ...run, sound: true, hasReferenceVideo: true, hasReferenceImage: true, hasReusableReference: true })).toBe(88);
+            expect(getVideoCost('magi-2', {})).toBe(88);
+            expect(VIDEO_MODELS['magi-2'].resolutions).toEqual(['1080p']);
+            expect(getVideoDurationRange('magi-2')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('magi-2', 3)).toBe(false);
+            expect(isValidVideoDuration('magi-2', 31)).toBe(false);
+        });
     });
 
     describe('video duration metadata', () => {
@@ -573,6 +608,15 @@ describe('Model Pricing', () => {
             expect(getVoiceoverCost('text-to-speech-multilingual-v2', { text: 'a'.repeat(1000) })).toBe(12);
         });
 
+        // docs/model-api-references/elevenlabs/text-to-speech-v4.md: billed by the characters sent.
+        it('prices v4 by its characters, and a whole price stays whole', () => {
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(60) })).toBe(1);
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(90) })).toBe(2);
+            // 625 x 11.2 / 1000 is 7, which floating point may land a hair above.
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(625) })).toBe(7);
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(626) })).toBe(8);
+        });
+
         it('dialogue sums turn text only', () => {
             expect(getVoiceoverCost('text-to-dialogue-v3', {
                 dialogueTurns: [
@@ -586,6 +630,11 @@ describe('Model Pricing', () => {
     describe('getSoundEffectCost', () => {
         it('rounds up per-minute SFX pricing', () => {
             expect(getSoundEffectCost('sound-effect-v2', 5)).toBe(2);
+        });
+
+        // docs/model-api-references/suno-sounds.md: 2.5 credits a request.
+        it('prices a Suno sound the same however long it is', () => {
+            expect([1, 5, 60].map((seconds) => getSoundEffectCost('suno-sounds', seconds))).toEqual([3, 3, 3]);
         });
     });
 });
@@ -614,6 +663,7 @@ describe('Model Type Checks', () => {
     it('identifies audio models correctly', () => {
         expect(isAudioModel('text-to-speech-turbo-2-5')).toBe(true);
         expect(isAudioModel('elevenlabs/text-to-dialogue-v3')).toBe(true);
+        expect(['text-to-speech-v4', 'elevenlabs/text-to-speech-v4', 'suno-sounds', 'ai-music-api/sounds'].every(isAudioModel)).toBe(true);
         expect(isAudioModel('kling-3.0/video')).toBe(false);
     });
 
@@ -624,6 +674,9 @@ describe('Model Type Checks', () => {
         expect(isVoiceoverModel('sound-effect-v2')).toBe(false);
         expect(isVoiceoverModel('elevenlabs/sound-effect-v2')).toBe(false);
 
+        expect(isVoiceoverModel('elevenlabs/text-to-speech-v4')).toBe(true);
+        expect(isVoiceoverModel('ai-music-api/sounds')).toBe(false);
+        expect(isSoundEffectModel('ai-music-api/sounds')).toBe(true);
         expect(isSoundEffectModel('sound-effect-v2')).toBe(true);
         expect(isSoundEffectModel('elevenlabs/sound-effect-v2')).toBe(true);
         expect(isSoundEffectModel('text-to-dialogue-v3')).toBe(false);

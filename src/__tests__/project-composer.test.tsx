@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDraftShot } from '../../ugc-mobile/lib/post-project-policy/project-draft';
 import ProjectComposer, { type ProjectEditing } from '@/app/post/new/ProjectComposer';
 import { readFeedbackSnapshot, resetFeedbackState } from '@/components/feedback-state';
+import { FILM_DID_NOT_COME, handOverFilm } from '@/lib/post-film-handover';
 import { TYPED_BEFORE_HYDRATION_CAPTURE } from '@/lib/typed-before-hydration';
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn() }));
@@ -227,6 +228,39 @@ describe('making a project', () => {
     expect(JSON.parse(String((requests()[0]!.body as FormData).get('finalCut')))).toEqual({
       storagePath: 'user-1/staged.mp4', originalName: 'part-1.mp4', contentType: 'video/mp4', durationSeconds: 177.2,
     });
+  });
+});
+
+describe('a film from the video editor', () => {
+  const film = { file: new File(['film'], 'Rooftop.mp4', { type: 'video/mp4' }), title: 'Rooftop' };
+  const open = (name?: string) => act(async () => {
+    draw(<ProjectComposer initialShots={[shot('a')]} film={name} returnTo="/creations" />);
+  });
+  beforeEach(() => {
+    uploadMock.mockResolvedValue({ storagePath: 'user-1/film.mp4' });
+  });
+
+  it('is the final cut of the project it was made from, by its own name', async () => {
+    await open(handOverFilm(film, 'user-1'));
+    expect(uploadMock).toHaveBeenCalledExactlyOnceWith(film.file, expect.anything());
+    expect(screen.getByRole('textbox', { name: /^Title$/ })).toHaveValue('Rooftop');
+    expect(standing()).toBe('1 shot · Public');
+    expect(screen.queryByText(FILM_DID_NOT_COME)).toBeNull();
+  });
+
+  it('is not put into a project that was opened for something else, nor given to somebody else', async () => {
+    handOverFilm(film, 'user-1');
+    await open();
+    expect(uploadMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(FILM_DID_NOT_COME)).toBeNull();
+    authMock.session = { access_token: 'test-token', user: { id: 'user-2' } };
+    await open(handOverFilm(film, 'user-1'));
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it('is said to be missing where it did not come along', async () => {
+    await open('gone');
+    expect(screen.getByText(FILM_DID_NOT_COME)).toBeInTheDocument();
   });
 });
 

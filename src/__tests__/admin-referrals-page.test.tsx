@@ -24,11 +24,12 @@ vi.mock('next/link', () => ({
 }));
 
 vi.mock('@/app/admin/(console)/referrals/ReferralReviewActions', () => ({
-  ReferralReviewActions: (props: { attributionId: string; rewardState: string; inviterCode: { id: string; enabled: boolean } | null }) => (
+  ReferralReviewActions: (props: { attributionId: string; rewardState: string; blockedByGuard: boolean; inviterCode: { id: string; enabled: boolean } | null }) => (
     <div
       data-testid="referral-actions"
       data-attribution={props.attributionId}
       data-state={props.rewardState}
+      data-guard={String(props.blockedByGuard)}
       data-link={props.inviterCode ? `${props.inviterCode.id}:${props.inviterCode.enabled}` : 'none'}
     />
   ),
@@ -127,6 +128,18 @@ describe('admin referrals page', () => {
     expect(html).toContain('Link switched off');
   });
 
+  it('asks only of the guard’s own block whether it stays', async () => {
+    const [blocked, paying] = overview().referrals;
+    getAdminReferralOverviewMock.mockResolvedValue(overview({
+      referrals: [blocked, { ...blocked, id: 'attribution-decided', rewardStateSource: 'operator' }, paying],
+    }));
+
+    const html = await renderPageToHtml(await AdminReferralsPage({ searchParams: Promise.resolve({}) }));
+
+    expect([...html.matchAll(/data-attribution="([^"]*)" data-state="[^"]*" data-guard="true"/g)].map((match) => match[1]))
+      .toEqual(['attribution-blocked']);
+  });
+
   it('shows an operator’s own reason as written, the flags as hints, and what the referral has paid', async () => {
     getAdminReferralOverviewMock.mockResolvedValue(overview());
 
@@ -147,8 +160,8 @@ describe('admin referrals page', () => {
     expect(html).toContain('Deleted account');
     expect(html).toContain(GONE);
     expect(html).not.toContain(`/admin/users/${GONE}`);
-    expect(html).toContain('data-attribution="attribution-paying" data-state="eligible" data-link="none"');
-    expect(html).toContain('data-attribution="attribution-blocked" data-state="blocked" data-link="code-1:false"');
+    expect(html).toContain('data-attribution="attribution-paying" data-state="eligible" data-guard="false" data-link="none"');
+    expect(html).toContain('data-attribution="attribution-blocked" data-state="blocked" data-guard="true" data-link="code-1:false"');
   });
 
   it('asks the service for the filter and page the address names, and keeps the filter in the pager', async () => {

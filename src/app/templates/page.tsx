@@ -8,6 +8,7 @@ import { loadLivePresets } from '@/lib/generation-preset-pages';
 import { listActiveMediaTemplatesPage } from '@/lib/media-template-service';
 import { createServiceClient } from '@/lib/server-helpers';
 import { STUDIO_TEMPLATE_PAGES } from '@/lib/studio-template-pages';
+import { loadShownStudioTemplates } from '@/lib/studio-template-switches';
 import {
   buildBreadcrumbSchema,
   buildItemListSchema,
@@ -50,12 +51,16 @@ export const metadata: Metadata = createMetadata({
 });
 
 export default async function TemplatesPage() {
-  const [initialPage, presets] = await Promise.all([loadInitialTemplates(), loadLivePresets()]);
+  const [initialPage, presets, studioTemplates] = await Promise.all([
+    loadInitialTemplates(),
+    loadLivePresets(),
+    loadShownStudioTemplates(),
+  ]);
 
   const listedTemplates = [
     // In the order the page draws them: the studio's own, then the one-tap templates
     // (generation-preset-pages.ts), then the community's.
-    ...STUDIO_TEMPLATE_PAGES,
+    ...STUDIO_TEMPLATE_PAGES.filter(({ slug }) => studioTemplates.includes(slug)),
     ...(presets ?? []).map((preset) => ({ name: preset.name, slug: preset.slug })),
     ...(initialPage?.templates ?? [])
       .filter((template): template is MediaTemplate & { slug: string } => Boolean(template.slug)),
@@ -83,6 +88,7 @@ export default async function TemplatesPage() {
         initialTemplates={initialPage?.templates}
         initialNextCursor={initialPage?.nextCursor ?? null}
         presets={presets ?? []}
+        studioTemplates={studioTemplates}
       />
     </OptionalAuth>
   );

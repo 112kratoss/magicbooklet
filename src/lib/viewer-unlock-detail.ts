@@ -29,6 +29,7 @@ import {
   unreadViewerUnlockPayment,
   type ViewerUnlockPayment,
 } from '@/lib/viewer-unlocks';
+import { isProjectRecipe } from '../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 const VIEWER_UNLOCK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -125,6 +126,11 @@ export interface ViewerUnlockDetail extends ViewerUnlockPayment {
   post: PostResourceBundleDetail['post'] | null;
   /** Full proof-media order and stable keys power per-output resource scopes. */
   mediaItems: ShowcaseMediaItem[];
+  /**
+   * The post is a project, so its prompts are each named by their shot. Said here because the media
+   * of a version its holder took name none.
+   */
+  isProject: boolean;
 }
 
 function normalizeOptionalText(value: string | null | undefined): string | null {
@@ -377,6 +383,11 @@ export async function getViewerUnlockDetail({
       ? { ...liveDetail.post, mediaPreviewUrl: mediaItems[0]?.previewUrl ?? null }
       : null,
     mediaItems,
+    // Its media say so while they can be read. Without them (its creator's account is gone, the live
+    // recipe came back empty) the version its holder took does.
+    isProject: keepsTakenVersion || (currentMediaItems.length > 0
+      ? currentMediaItems.some((item) => item.projectRole)
+      : isProjectRecipe(purchasedRevision.resources.items)),
   };
 }
 

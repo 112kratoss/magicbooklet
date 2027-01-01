@@ -24,6 +24,7 @@ export type {
 import type { RemixInputSlot } from './remix-input-slots/remix-input-slots';
 import type { RemixCredit } from './remix-credit/remix-credit';
 import type { PostMediaCreation } from './multi-creation-post-policy/multi-creation-post-policy';
+import type { ProjectRole, ProjectSummary } from './post-project-policy/post-project-policy';
 
 export type CreatorToolId = 'image' | 'video' | 'motion';
 
@@ -421,8 +422,8 @@ export interface GenerationListItem {
   /** The run failed and its settlement returned `cost`. */
   refunded?: boolean;
   /**
-   * A Seedance 2.5 preview, which can be finished in 1080p or 4K for a while
-   * (`lib/seedance-preview/`); sent only when true. Its offer and prices are
+   * A preview (Seedance 2.5's or Kling 4.5's), which can be finished in full
+   * quality for a while (`lib/seedance-preview/`); sent only when true. Its offer and prices are
    * asked of `GET /api/generations/:id/finish`.
    */
   seedance_preview?: boolean;
@@ -946,7 +947,8 @@ export interface PromptEnhancementRequest {
     referenceImageCount?: number;
     isMultiShot?: boolean;
     shotCount?: number;
-    elementReferences?: Array<{ handle: string; displayName: string }>;
+    /** `imageUrl`: the reference's uploaded picture, for a model whose Enhance looks at it. `kind`: a clip or a track its model reads by number. */
+    elementReferences?: Array<{ handle: string; displayName: string; imageUrl?: string; kind?: 'video' | 'audio' }>;
     /** Uploaded frame URLs so the enhancer LLM can see the actual start/end frames. */
     frameImageUrls?: string[];
     /** 'faithful' = light-touch slot filling; 'cinematic' (default) = full rewrite. */
@@ -1032,6 +1034,16 @@ export interface ShowcaseMediaItem {
    * model and settings. Absent on every other post, and on a place whose creation was deleted.
    */
   creation?: PostMediaCreation | null;
+  /**
+   * On the cover of a project (owner, 2026-12-23), what stands behind it: "Project · 28 shots". A
+   * list sends the cover alone; the by-id reads send the shots too (`projectShots`).
+   */
+  project?: ProjectSummary;
+  /** On a project read by id: what this item is to it, and the title its creator gave a shot. */
+  projectRole?: ProjectRole;
+  shotTitle?: string;
+  /** On a shot whose creation was deleted: the project keeps the picture or clip. */
+  creationDeleted?: true;
 }
 
 export interface ShowcaseRecommendationMetadata {
@@ -1205,6 +1217,8 @@ export interface ShowcaseFeedItem {
    * Absent on a post that is no remix, and on a card from an older server.
    */
   remixCredit?: RemixCredit;
+  /** A project's shots, in play order: the by-id read alone sends them (`lib/use-project-shots.ts`). */
+  projectShots?: ShowcaseMediaItem[];
 }
 
 /** A post's posted remixes, a page at a time (`GET /api/showcase/posts/:id/remixes`). */
@@ -1936,6 +1950,8 @@ export interface OwnerPostListItem {
    * or deleted and kept for its recipe's holders), whose count nobody is shown.
    */
   viewCount?: number;
+  /** A project's shots, in play order: the owner's by-id read alone sends them. */
+  projectShots?: ShowcaseMediaItem[];
 }
 
 export interface OwnerPostsResponse {
@@ -1979,6 +1995,19 @@ export interface CreatePostResponse {
   recipeItemsAdded?: PostResourceItem[];
   /** Saved inputs asked for that are not in the recipe: a copy failed, or the creation shares none. */
   referencesNotCopied?: number;
+  /**
+   * Whether the post is covered as mature, which the content check or a creation marked mature on
+   * its own post can decide for a creator who did not mark it. Absent from an older server.
+   */
+  isNsfw?: boolean;
+}
+
+/** The answer of a project's save (`PUT /api/posts/:postId/project`), as far as the app reads it. */
+export interface SaveProjectResponse {
+  success: boolean;
+  postId: string;
+  visibility: 'public' | 'unlisted' | 'private';
+  isNsfw?: boolean;
 }
 
 export interface MobileCommerceSyncResponse {
@@ -2175,6 +2204,8 @@ export interface ViewerUnlockDetail extends ViewerUnlockPayment {
   /** `mediaPreviewUrl` is the first media item's still, the cover the detail draws. */
   post: (NonNullable<MarketplaceResource['post']> & { mediaPreviewUrl: string | null }) | null;
   mediaItems: ShowcaseMediaItem[];
+  /** The post is a project: its prompts are named by their shots, whichever version is read. */
+  isProject?: boolean;
 }
 
 export interface ViewerUnlockDetailResponse {

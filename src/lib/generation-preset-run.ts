@@ -384,11 +384,13 @@ export function presetPublicSummary(
     price,
     publicMediaUrl,
     staged,
+    aiMaker = null,
   }: {
     descriptor: Pick<GenerationModelDescriptor, 'controls' | 'inputModes'> | null;
     price: PresetPrice | null;
     publicMediaUrl: (path: string) => string;
     staged: boolean;
+    aiMaker?: string | null;
   },
 ): PresetSummary {
   const boxes: PresetBox[] = version.boxes.map((box) => {
@@ -426,5 +428,6 @@ export function presetPublicSummary(
     boxes,
     price,
     staged,
+    ...(aiMaker ? { aiMaker } : {}),
   };
 }

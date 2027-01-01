@@ -312,6 +312,100 @@ describe('prompt enhancer strategy', () => {
     }
   });
 
+  it('says which @names are a clip’s and a track’s, and that each stands in place of the file’s number', () => {
+    const named = [
+      { handle: '@mira', displayName: 'Mira' },
+      { handle: '@dance', displayName: 'Dance', kind: 'video' as const },
+      { handle: '@song', displayName: 'Song', kind: 'audio' as const },
+    ];
+    const told = buildEnhancerSystemPrompt('video', 'happywan', { duration: 5, elementReferences: named }, '@mira does @dance to @song');
+    expect(told).toContain('- Named reference elements: @mira (Mira), @dance (Dance, a reference clip), @song (Song, a reference track)');
+    expect(told).toContain('write the @handle in place of its number ("Video 1", "Audio 1"), never both');
+
+    // A run of pictures alone reads as it did.
+    const pictures = buildEnhancerSystemPrompt('video', 'happywan', { duration: 5, elementReferences: named.slice(0, 1) }, '@mira dances');
+    expect(pictures).toContain('- Named reference elements: @mira (Mira)\n');
+    expect(pictures).not.toContain('in place of its number');
+  });
+
+  // The start writes the model's own name for a clip or a track where its @handle stands, so a rewrite that
+  // named one both ways was sent "Video1 (Video1)", and the sentence a dropped @handle was given back in,
+  // written for a picture's subject, asked for a clip to be preserved as it is (2026-12-28 review).
+  describe('a clip’s and a track’s @handle after the rewrite', () => {
+    const DANCE = { handle: '@dance', displayName: 'Dance', kind: 'video' as const };
+    const WALK = { handle: '@walk', displayName: 'Walk', kind: 'video' as const };
+    const SONG = { handle: '@song', displayName: 'Song', kind: 'audio' as const };
+    const MIRA = { handle: '@mira', displayName: 'Mira' };
+    const safeguarded = (original: string, rewritten: string, elementReferences = [MIRA, DANCE, WALK, SONG], model = 'happywan') => (
+      applyPromptEnhancementSafeguardsWithMetadata(original, rewritten, { elementReferences }, model).enhancedPrompt
+    );
+
+    it.each([
+      ['its number, with the handle in brackets', 'She moves as in Video1 (@dance), slow push in.', 'She moves as in @dance, slow push in.'],
+      ['the handle, with its number in brackets', 'She moves as in @dance (Video 1), slow push in.', 'She moves as in @dance, slow push in.'],
+      ['both, one after the other', 'Video1 @dance gives the steps. Video1, @dance, is loose. Video1: @dance leads.', '@dance gives the steps. @dance is loose. @dance leads.'],
+      ['one as the other', 'Video1 is @dance: take only the steps.', '@dance: take only the steps.'],
+      ['its number at a line’s end and the handle on the next', 'Steps: Video1\n@dance leads.', 'Steps: @dance\n@dance leads.'],
+      ['its number alone', 'She moves as in Video1. Keep the pace of video 1’s last beat.', 'She moves as in @dance. Keep the pace of @dance’s last beat.'],
+    ])('is the one name of a clip the writer called by %s', (_, rewritten, expected) => {
+      expect(safeguarded('She moves like @dance', rewritten)).toBe(expected);
+    });
+
+    it('goes by each file’s place among its own kind, and leaves what the creator did not name as it was written', () => {
+      expect(safeguarded('@mira moves like @walk to @song', '@mira moves as in Video2, not Video1, to Audio1; Video21 is no clip of hers.'))
+        .toBe('@mira moves as in @walk, not Video1, to @song; Video21 is no clip of hers.');
+      expect(safeguarded('She moves like Video1', 'She moves as in Video1.')).toBe('She moves as in Video1.');
+      // A shape is no clip's number: the creator was shown "a square @dance:1".
+      expect(safeguarded('She moves like @dance', 'A square video 1:1 where she moves as in Video1: slow, then fast.'))
+        .toBe('A square video 1:1 where she moves as in @dance: slow, then fast.');
+    });
+
+    it('follows the words each model reads its files by', () => {
+      expect(safeguarded('Redraw @dance as anime', 'Redraw the reference video as anime. Keep everything else the same.', [DANCE], 'gemini-omni-video'))
+        .toBe('Redraw @dance as anime. Keep everything else the same.');
+      expect(safeguarded('She speaks as @song does', 'She speaks in the reference voice.', [SONG], 'wan-2.7')).toBe('She speaks in @song.');
+      expect(safeguarded('She moves like @dance', 'Video 1 (@dance) controls body movement and timing only.', [DANCE], 'minimax-h3'))
+        .toBe('@dance controls body movement and timing only.');
+    });
+
+    it('is given back in words that ask for no more than the reference, where the rewrite dropped it', () => {
+      expect(safeguarded('She moves like @dance to @song', 'She spins across the quay.')).toBe('She spins across the quay. Refer to @dance and @song.');
+      // A picture's stays with the picture's own words.
+      expect(safeguarded('@mira moves like @dance', 'She spins across the quay.'))
+        .toBe('She spins across the quay. Preserve the named reference elements @mira exactly as referenced. Refer to @dance.');
+    });
+
+    it('says once that a name was restored, and nothing where the rewrite kept it', () => {
+      const codes = (rewritten: string) => applyPromptEnhancementSafeguardsWithMetadata('She moves like @dance', rewritten, { elementReferences: [DANCE] }, 'happywan')
+        .appliedSafeguards.map(({ code }) => code);
+      expect(codes('She moves as in Video1.')).toEqual(['restored_named_handles']);
+      expect(codes('She moves like @dance.')).toEqual([]);
+    });
+  });
+
+  it('tells a writer whose model reads files by place to leave an @handle alone', () => {
+    for (const model of ['happywan', 'wan-3.0']) {
+      const told = buildEnhancerSystemPrompt('video', model, { duration: 5, elementReferences: [{ handle: '@dance', displayName: 'Dance', kind: 'video' }] }, 'She moves like @dance');
+      expect(told).toContain('one the creator named with an @handle goes by the @handle alone');
+      expect(told).not.toContain('are the only handle the model reads');
+    }
+  });
+
+  it('asks for a mention of an attached picture, and not of a clip or a track, which its number names', () => {
+    const codes = (elementReferences: Array<{ handle: string; displayName: string; kind?: 'video' | 'audio' }>, prompt: string) => (
+      inspectPromptQuality({ medium: 'video', selectedModel: 'happywan', prompt, context: { duration: 5, elementReferences } })
+        .warnings.map((warning) => warning.code)
+    );
+    const clip = { handle: '@dance', displayName: 'Dance', kind: 'video' as const };
+    const picture = { handle: '@mira', displayName: 'Mira' };
+
+    expect(codes([clip], 'She moves as in Video1, slow push in.')).not.toContain('references_not_mentioned');
+    expect(codes([picture], 'She walks the quay, slow push in.')).toContain('references_not_mentioned');
+    // The clip's mention does not stand in for the picture's.
+    expect(codes([picture, clip], 'She moves like @dance, slow push in.')).toContain('references_not_mentioned');
+    expect(codes([picture, clip], '@mira moves like @dance, slow push in.')).not.toContain('references_not_mentioned');
+  });
+
   it('only adds text rendering guidance when the image prompt asks for text', () => {
     const withText = buildEnhancerSystemPrompt(
       'image',

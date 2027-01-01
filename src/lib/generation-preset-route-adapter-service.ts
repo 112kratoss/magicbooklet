@@ -29,6 +29,7 @@ import { withProviderFetchRequestId } from '@/lib/provider-fetch';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { createServiceClient, createUserClient } from '@/lib/server-helpers';
 import { getFeedNetworkKeyHash } from '@/lib/showcase-feed-identity';
+import { listShownStudioTemplates } from '@/lib/studio-template-switches';
 import { isPresetSlug, PRESET_NOT_FOUND_CODE } from '../../ugc-mobile/lib/preset-policy/preset-policy';
 
 /**
@@ -47,6 +48,7 @@ type PresetRouteDependencies = {
   logError?: typeof logBackendRouteError;
   service?: PresetServiceDependencies;
   listPresets?: typeof listPresetsForRoute;
+  listShownStudioTemplates?: typeof listShownStudioTemplates;
   getPreset?: typeof getPresetForRoute;
   quotePreset?: typeof quotePresetForRoute;
 };
@@ -60,6 +62,7 @@ function resolveDependencies(dependencies: PresetRouteDependencies = {}) {
     logError: dependencies.logError ?? logBackendRouteError,
     service: dependencies.service ?? {},
     listPresets: dependencies.listPresets ?? listPresetsForRoute,
+    listShownStudioTemplates: dependencies.listShownStudioTemplates ?? listShownStudioTemplates,
     getPreset: dependencies.getPreset ?? getPresetForRoute,
     quotePreset: dependencies.quotePreset ?? quotePresetForRoute,
   };
@@ -146,7 +149,10 @@ function readPlatform(request: Request): 'web' | 'mobile' {
   return presetPlatformForRequest(request);
 }
 
-/** `GET /api/presets?platform=web|mobile`. */
+/**
+ * `GET /api/presets?platform=web|mobile`: the one-tap templates, and which of the studio's own
+ * templates, whose cards are built into the app, are switched on (`studio-template-switches.ts`).
+ */
 export async function getPresetListRouteResponse({
   request,
   dependencies,
@@ -159,12 +165,16 @@ export async function getPresetListRouteResponse({
     try {
       const viewerUserId = await resolveViewerUserId(request, resolved);
       await countRequest(request, resolved, GENERATION_PRESET_READ_RATE_LIMIT, viewerUserId);
-      const body = await resolved.listPresets({
-        client: resolved.createServiceClient(),
-        platform: readPlatform(request),
-        dependencies: resolved.service,
-      });
-      return viewerAwareJson(request, body, viewerUserId);
+      const client = resolved.createServiceClient();
+      const [body, studioTemplates] = await Promise.all([
+        resolved.listPresets({ client, platform: readPlatform(request), dependencies: resolved.service }),
+        // Left out when it cannot be read: the app then goes by the last answer it had.
+        resolved.listShownStudioTemplates(client).catch((error: unknown) => {
+          resolved.logError('studio_template_switches_read_failed', error);
+          return null;
+        }),
+      ]);
+      return viewerAwareJson(request, { ...body, ...(studioTemplates ? { studioTemplates } : {}) }, viewerUserId);
     } catch (error) {
       return refusalResponse(request, error, resolved, 'generation_presets_list_failed');
     }

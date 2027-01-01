@@ -27,17 +27,18 @@ import {
 } from '../../../ugc-mobile/lib/in-the-hood-policy/in-the-hood-policy';
 import { PRESET_CONSENT_LINE } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 
-export default function InTheHoodClient() {
-  return <InTheHoodPage key={useStudioPageKey()} />;
+export default function InTheHoodClient({ off = false }: { off?: boolean }) {
+  return <InTheHoodPage key={useStudioPageKey()} off={off} />;
 }
 
-function InTheHoodPage() {
+function InTheHoodPage({ off }: { off: boolean }) {
   const [character, setCharacter] = useState('');
   const [picture, choosePicture] = useChosenPicture();
   const studio = useStudioRun({
     template: IN_THE_HOOD_TEMPLATE_ID,
     returnUrl: '/templates/in-the-hood',
     quote: { pictureCount: picture ? 1 : 0 },
+    words: character,
     ready: picture !== null || normalizeAnimeStudioIdea(character).length > 0,
     pictures: picture ? [picture.file] : [],
     given: (pictures) => ({ idea: character, pictures }),
@@ -48,7 +49,7 @@ function InTheHoodPage() {
   });
 
   return (
-    <StudioTemplatePage name={IN_THE_HOOD_NAME} tagline={IN_THE_HOOD_TAGLINE} studio={studio}>
+    <StudioTemplatePage name={IN_THE_HOOD_NAME} tagline={IN_THE_HOOD_TAGLINE} studio={studio} off={off}>
       <StudioIdeaField id="in-the-hood-character" label="Character" placeholder={IN_THE_HOOD_PLACEHOLDER} value={character} onChange={setCharacter} />
       <div>
         <Text variant="bodySm" className="font-bold text-white">Picture</Text>

@@ -36,6 +36,7 @@ export default function LayoutMarkLane() {
   });
   const words = LAYOUT_STUDIO_WORDS.lane;
   const delivering = useLayoutStudio((state) => state.mode === 'deliver');
+  const shooting = useLayoutStudio((state) => state.mode === 'shoot');
   const selectedMarkId = selection?.kind === 'mark' ? selection.markId : null;
   const isCamera = laneId === CAMERA_LANE_ID;
 
@@ -47,7 +48,7 @@ export default function LayoutMarkLane() {
       <div style={STUDIO_LANE_STYLE} data-layout-studio-lane="">
         <div style={STUDIO_LANE_NOTE_STYLE}>
           <Text variant="bodySm" className="truncate text-[var(--ui-text-muted)]">
-            {words.empty}
+            {selection?.kind !== 'effect' ? words.empty : shooting ? LAYOUT_STUDIO_WORDS.effect.noMarksHere : LAYOUT_STUDIO_WORDS.effect.noMarks}
           </Text>
         </div>
       </div>
@@ -86,6 +87,9 @@ export default function LayoutMarkLane() {
                   selection: { kind: 'mark', entityId: laneId, markId: mark.id },
                   playing: false,
                   time: Math.min(mark.time, duration),
+                  // A mark is picked to be worked on, and the mark tool reads a subject or the
+                  // camera: left up, its next press on the ground did nothing.
+                  ...(store.getState().tool?.kind === 'mark' ? { tool: null } : {}),
                 })
               }
             >

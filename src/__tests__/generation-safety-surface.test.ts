@@ -4,6 +4,7 @@ import {
   currentGenerationSafetySurface,
   generationSafetySurfaceForRequest,
   withGenerationSafetySurface,
+  withSoundSafetySurface,
 } from '@/lib/generation-safety-surface';
 
 describe('generation safety surface', () => {
@@ -25,6 +26,13 @@ describe('generation safety surface', () => {
       return currentGenerationSafetySurface();
     });
     expect(seen).toBe('web');
+    expect(currentGenerationSafetySurface()).toBe('app');
+  });
+
+  it('is the website for a voice or a sound with no request around it, and an app\'s where that is set', async () => {
+    await expect(withSoundSafetySurface(async () => currentGenerationSafetySurface())).resolves.toBe('web');
+    expect(withGenerationSafetySurface('app', () => withSoundSafetySurface(currentGenerationSafetySurface))).toBe('app');
+    expect(withGenerationSafetySurface('web', () => withSoundSafetySurface(currentGenerationSafetySurface))).toBe('web');
     expect(currentGenerationSafetySurface()).toBe('app');
   });
 

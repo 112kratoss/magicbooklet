@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 
+/** The questions that are up, the last to come over the others. The keys are its alone: heard by one beneath it as well, Escape would put both away. */
+const onScreen: object[] = [];
+
 /** The page an address names: a change of hash alone stays on it. */
 function readAddress() {
   return `${window.location.pathname}${window.location.search}`;
@@ -26,7 +29,8 @@ interface ModalQuestionOptions {
  * - Every key is the question's: heard first (on the window, in the capture
  *   phase) and kept from everything beneath it, so a modal under it never
  *   takes its Escape for its own or pulls Tab back into itself. Typing still
- *   reaches a field; its changes arrive as input events.
+ *   reaches a field; its changes arrive as input events. Of two that are up
+ *   (the top-up sheet over one of the editor's), the last to come has them.
  * - Tab cycles through its own controls, and Escape puts it away.
  * - A Back that leaves the address it was asked at has left the page the
  *   question was about, and puts it away too; a change of hash does not.
@@ -54,8 +58,11 @@ export function useModalQuestion({ questionId, dialogRef, initialFocus, focusabl
       latest.current.initialFocus()?.focus({ preventScroll: true });
     });
     const askedAt = readAddress();
+    const self = {};
+    onScreen.push(self);
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (onScreen[onScreen.length - 1] !== self) return;
       event.stopPropagation();
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -92,6 +99,7 @@ export function useModalQuestion({ questionId, dialogRef, initialFocus, focusabl
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('popstate', handlePopState);
     return () => {
+      onScreen.splice(onScreen.indexOf(self), 1);
       window.cancelAnimationFrame(focusFrame);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('popstate', handlePopState);

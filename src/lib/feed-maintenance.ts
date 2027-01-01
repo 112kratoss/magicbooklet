@@ -223,10 +223,10 @@ async function pruneFeedTelemetry(
  *
  * v4 adds two phases, each isolated: the account safety labels (after creator
  * stats, which they read) and the viewer-grain daily rollup (before the prune,
- * like the fact rollup). A failure in either is held while every other phase
- * still runs — a new phase must never starve the stats and the prune v1–v3
- * depend on — and then fails the run with that phase's message, so job health
- * still shows it.
+ * like the fact rollup). A failure in either, or in the engagement refresh, is
+ * held while every other phase still runs — such a phase must never starve the
+ * stats and the prune the rest depend on — and then fails the run with that
+ * phase's message, so job health still shows it.
  */
 export async function maintainFeedPersonalization(
   client: SupabaseClient,
@@ -258,14 +258,28 @@ export async function maintainFeedPersonalization(
     'refresh_post_feed_stats',
   );
 
+  const deferredFailures: string[] = [];
+
   // Fact-derived aggregates are refreshed separately from the v1 event rollup
-  // so a failure in the newer path cannot stall v1's inputs.
-  const engagementStatsResult = await client.rpc('refresh_post_feed_engagement_stats', {
-    p_as_of: asOf,
-    p_limit: POST_STATS_REFRESH_LIMIT,
-  });
-  if (engagementStatsResult.error) {
-    throw rpcError('refresh_post_feed_engagement_stats', engagementStatsResult.error);
+  // so a failure in the newer path cannot stall v1's inputs. Held, like the v4
+  // phases below: this is the run's heaviest read, it grows with the facts, and
+  // the prune that bounds them comes last. Ending the run here on a statement
+  // timeout would leave the facts to grow and the next refresh slower still.
+  let postEngagementStatsRefreshed = 0;
+  try {
+    const engagementStatsResult = await client.rpc('refresh_post_feed_engagement_stats', {
+      p_as_of: asOf,
+      p_limit: POST_STATS_REFRESH_LIMIT,
+    });
+    if (engagementStatsResult.error) {
+      throw rpcError('refresh_post_feed_engagement_stats', engagementStatsResult.error);
+    }
+    postEngagementStatsRefreshed = nonNegativeInteger(
+      engagementStatsResult.data,
+      'refresh_post_feed_engagement_stats',
+    );
+  } catch (error) {
+    deferredFailures.push(errorMessage(error));
   }
 
   const creatorStatsResult = await client.rpc('refresh_creator_feed_stats', {
@@ -285,7 +299,6 @@ export async function maintainFeedPersonalization(
   // backstop as before.
   (options.refreshShowcaseFeedsInBackground ?? refreshShowcaseFeedsInBackground)();
 
-  const deferredFailures: string[] = [];
   let accountLabels: AccountSafetyLabelSummary = {
     nsfwAccounts: 0,
     negativeFeedbackAccounts: 0,
@@ -357,10 +370,7 @@ export async function maintainFeedPersonalization(
   return {
     asOf,
     postStatsRefreshed,
-    postEngagementStatsRefreshed: nonNegativeInteger(
-      engagementStatsResult.data,
-      'refresh_post_feed_engagement_stats',
-    ),
+    postEngagementStatsRefreshed,
     creatorStatsRefreshed: nonNegativeInteger(
       creatorStatsResult.data,
       'refresh_creator_feed_stats',

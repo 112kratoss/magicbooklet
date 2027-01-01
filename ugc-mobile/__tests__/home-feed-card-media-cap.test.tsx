@@ -104,6 +104,7 @@ function renderCardIn(window: { width: number; height: number }) {
         onSave={noop}
         onComments={noop}
         onRemix={noop}
+        onOpenShots={noop}
         onShare={noop}
         onAssetPress={noop}
       />,

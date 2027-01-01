@@ -44,9 +44,9 @@ const STORAGE_KEY = 'model-catalog:transport-v1';
  * of the stored copy too, so an update that teaches the parser a key raises this, and entries
  * stored under another value are fetched again: an app that read Kling 3.0's
  * `minDurationSeconds` before its parser kept it would otherwise go on without it until the
- * catalog's next revision.
+ * catalog's next revision. 3: each model's `maker` (2026-12-25).
  */
-export const DESCRIPTOR_CACHE_VERSION = 2;
+export const DESCRIPTOR_CACHE_VERSION = 3;
 const BASE = '/api/model-catalog/v1';
 const CACHE_LIMIT = 100;
 
@@ -230,7 +230,11 @@ export class ModelCatalogSession<T extends CatalogDescriptorIdentity> {
       },
     );
   };
-  ensureDetails = async (requested: string[]) => {
+  /**
+   * `quiet` is for details nothing on screen waits for (a list's prices): it neither sets the
+   * session's error when a batch fails nor clears one that stands for another read.
+   */
+  ensureDetails = async (requested: string[], { quiet = false }: { quiet?: boolean } = {}) => {
     const revision = this.state.current?.revision;
     if (!revision) return;
     const wanted = [...new Set(requested.filter(Boolean))];
@@ -325,11 +329,11 @@ export class ModelCatalogSession<T extends CatalogDescriptorIdentity> {
                 missingIds: [
                   ...new Set([...this.state.missingIds, ...body.missingIds]),
                 ],
-                error: null,
+                ...(quiet ? null : { error: null }),
               });
               this.persist();
             } catch (error) {
-              if (this.state.current?.revision === revision)
+              if (!quiet && this.state.current?.revision === revision)
                 this.update({
                   error:
                     error instanceof Error

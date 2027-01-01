@@ -68,6 +68,8 @@ vi.mock('@/lib/backend-rate-limit', () => ({
 vi.mock('@/lib/remix-access', () => ({
   REMIX_UNLOCK_REQUIRED_CODE: 'REMIX_UNLOCK_REQUIRED',
   REMIX_UNLOCK_REQUIRED_MESSAGE: 'Unlock this post to remix it.',
+  EDITED_FILM_REMIX_CODE: 'EDITED_FILM_NOT_REMIXABLE',
+  EDITED_FILM_REMIX_MESSAGE: 'This film was cut in Edit, so it has no prompt to start from.',
   TEMPLATE_RESULT_REMIX_CODE: 'TEMPLATE_RESULT_NOT_REMIXABLE',
   TEMPLATE_RESULT_REMIX_MESSAGE: 'Template results cannot be remixed. Use the template again to make another.',
   resolveRemixAccess: mocks.resolveRemixAccess,
@@ -92,6 +94,7 @@ import {
   collectSeedanceAssetCandidates,
   collectSubjectImageCandidates,
 } from '@/lib/generation-input-media';
+import { compilePromptWithElements } from '@/lib/image-elements';
 import { loadRemixSourceBundle, RemixSourceError } from '@/lib/remix-source-server';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { USER_SCOPED_STORAGE_BUCKETS } from '@/lib/storage-ownership';
@@ -171,6 +174,7 @@ describe('loadRemixSourceBundle access', () => {
         template_run_id: null,
         template_run_step_id: null,
         preset_version_id: null,
+        model: 'nano-banana-2',
         remix_recipe_mode: null,
       },
     }));
@@ -209,6 +213,13 @@ describe('loadRemixSourceBundle access', () => {
     expect(mocks.resolveRemixAccess).toHaveBeenCalledWith(expect.objectContaining({
       generation: expect.objectContaining({ template_run_id: 'run-1', template_run_step_id: 'step-1' }),
     }));
+    expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
+  });
+
+  it('refuses a film cut in Edit in the words of /api/showcase/remix', async () => {
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: false, reason: 'edited_film' });
+    const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.editedFilm;
+    await expect(loadRemixSourceBundle(request(), 'gen-1')).rejects.toMatchObject({ status: refusal.status, message: refusal.response.error, code: refusal.response.code });
     expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
   });
 
@@ -297,6 +308,65 @@ describe('loadRemixSourceBundle access', () => {
       referenceImageUrls: ['https://cdn.example/private-face.png'],
     });
     expect(mocks.loadGenerationInputMediaMap).toHaveBeenCalled();
+  });
+});
+
+describe('a prompt the start cut at 5,000 characters', () => {
+  // What a start until 2026-12-28 left: the column's first 5,000 characters, beside the prompt as
+  // it was sent, whole, with the legend that names its pictures.
+  const WORDS = `${'Panel by panel, she turns to @hero and the camera follows. '.repeat(110)}The last shot holds on the empty street.`;
+  const SENT = compilePromptWithElements(
+    WORDS,
+    [{ id: 'el-1', displayName: 'Hero', handle: '@hero', storagePath: null }],
+    'video',
+  );
+  const OWNER = { allowed: true, basis: 'owner', recipeEntitled: true, includeSharedInputMedia: true, post: null };
+
+  function cutRun(overrides: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
+    mocks.generation = {
+      ...mocks.generation,
+      category: 'video',
+      model: 'happywan',
+      prompt: WORDS.slice(0, 5000),
+      workflow_settings: { model: 'happywan', compiledPrompt: SENT, ...settings },
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    expect(WORDS.length).toBeGreaterThan(6000);
+    expect(SENT.startsWith('Reference elements:')).toBe(true);
+    mocks.resolveRemixAccess.mockResolvedValue(OWNER);
+  });
+
+  it('comes back whole for its creator, in their own words without the legend', async () => {
+    cutRun();
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS);
+  });
+
+  it('comes back whole where it was sent as typed', async () => {
+    cutRun({}, { compiledPrompt: WORDS });
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS);
+  });
+
+  it.each([
+    ['a public remixer', { basis: 'public', recipeEntitled: false, recipe: null }],
+    ['someone who bought its recipe', {
+      basis: 'unlocked',
+      recipeEntitled: true,
+      recipe: { id: 'bundle-verified', ownerUserId: 'creator-1', published: true, viewerHasPurchased: true },
+    }],
+  ])('stays as it was saved for %s, who is given no more than before', async (_who, access) => {
+    cutRun();
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, includeSharedInputMedia: false, post: EXPOSED_POST, ...access });
+    const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1');
+    expect(bundle.generation.prompt).toBe(WORDS.slice(0, 5000).trim());
+    expect(JSON.stringify(bundle)).not.toContain('The last shot holds');
+  });
+
+  it('stays as it was saved where nothing holds the rest', async () => {
+    cutRun({}, { compiledPrompt: undefined });
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS.slice(0, 5000).trim());
   });
 });
 
@@ -820,6 +890,7 @@ describe('input slots for a remix given none of the run’s inputs', () => {
   it.each([
     ['a recipe it has not unlocked', { allowed: false, reason: 'unlock_required' }, 403],
     ['a template result', { allowed: false, reason: 'template_result' }, 400],
+    ['a film cut in Edit', { allowed: false, reason: 'edited_film' }, 400],
     ['a source it may not see', { allowed: false, reason: 'not_found' }, 404],
   ])('reads no input and names no slot for %s', async (_, access, status) => {
     mocks.resolveRemixAccess.mockResolvedValue(access);

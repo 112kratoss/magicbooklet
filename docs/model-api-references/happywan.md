@@ -7,6 +7,14 @@ the billing tip and example ids differ) and the market page `https://kie.ai/happ
 (`full_happywan_video.md`, `full_happywan_video-prime.md`, `pricing-happywan-2026-12-12.txt`).
 Listed by Kie on 2026-12-07; the page names the maker "Alibaba" ("Alibaba Multimodal Video").
 
+**Re-read on 2026-12-26**: Prime renders 4K, offered since release `kie-additions-20261226` (4K, below).
+The other prices and both pages' fields were as captured. Raw copy of Prime's page:
+`UGC copy/archive/kie-additions-2026-12-26/evidence/market__happywan__video-prime.md`.
+
+**Re-read on 2026-12-28**: both pages still take 50 pictures, 10 clips and 10 tracks, and the app now
+offers them all (release `happywan-50-pictures-20261228`; "Offered counts", below). Raw copies:
+`UGC copy/archive/happywan-50-pictures-2026-12-28/evidence/`.
+
 ## Provider ids
 
 | App id | `model` enum |
@@ -61,15 +69,47 @@ HappyWan Video Prime is billed per second: generated video 13.6 credits ($0.068)
 No discount wording on either block. Each block names its own model, so attribution does not
 depend on page order.
 
+## 4K on Prime (read 2026-12-26)
+
+- `resolution: 4K` on `happywan/video-prime` alone: 3840×2160 at 16:9, "10-bit color depth with
+  H.265/HEVC encoding", `output_format` `mp4` only, which is the default and is not sent (:85-108).
+  Feed copies of H.265 are already made as H.264 (`post-media-rendition.ts`), as for Seedance 2.5's 4k.
+- Price (`pricingDesc`): "102 credits ($0.51)/s at 4K, 118 credits ($0.59)/s at 4K HDR; input
+  reference video … 62 credits ($0.31)/s at 4K and 4K HDR". No discount wording. A 5 s clip is 510
+  credits and a 45 s one 4,590.
+- Offered: 4K at 102 a second, text, frames and references, 2 to 45 s; the model still opens on the
+  size it opened on.
+- Not offered: `dynamic_range: hdr` (HDR may look washed out on a screen without it, as for Kling
+  4.0's), and the 4K-only shapes `UHD`, the same video as 16:9, and `DCI` (17:9).
+- A file over 250 MB cannot be stored (`MAX_REMOTE_MEDIA_BYTES`), and such a run is refunded. How large
+  a long 4K clip is has not been measured.
+
+## Offered counts (2026-12-28)
+
+| | HappyWan | HappyWan Prime |
+| --- | --- | --- |
+| Reference pictures | 50 (10 until 2026-12-28) | 50 (10) |
+| Reference clips | 10 (5), 45 s in total | none: a rate of their own |
+| Tracks | 10 (5), 45 s in total | 10 (5), 45 s in total |
+
+HappyWan was added with Wan 3.0's counts beside Wan 3.0's request body; nothing at Kie asked for
+fewer. Fifty pictures needed four more limits raised with the counts, and
+`generation-input-asset-cap.test.ts` holds them to whatever a model takes: the files one start may
+name (`MAX_INPUT_ASSETS`, 80), the pictures the safety check reads (`MAX_MODERATED_IMAGES`, 50, with
+longer for their copies), and the uploads, finalizations and links an account may ask for in ten
+minutes. Not measured: how well a clip follows more than ten pictures. Enhance reads the first nine
+pictures (`MAX_REFERENCE_PICTURES`) and names the rest by their @handles.
+
 ## Shipped (2026-12-12)
 
 - App ids `happywan` and `happywan-prime`, maker Alibaba (already named), provider `wan-3`: Wan
   3.0's request branch, whose fields this spec shares name for name.
 - Resolutions 480P, 720P, 1080P; duration 2–45 s; ratios 16:9, 9:16, 1:1, 4:3, 3:4, 21:9; the
   Sound toggle.
-- Inputs: a start frame with an optional end frame, or up to 10 reference pictures and 5 audio
-  tracks (2–45 s each, 45 s in total). HappyWan also takes up to 5 reference clips (2–45 s each,
-  45 s in total; 45 s of clips plus a 45 s output stays within the spec's 90).
+- Inputs, as shipped that day (the counts are now as above): a start frame with an optional end
+  frame, or up to 10 reference pictures and 5 audio tracks (2–45 s each, 45 s in total). HappyWan
+  also took up to 5 reference clips (2–45 s each, 45 s in total; 45 s of clips plus a 45 s output
+  stays within the spec's 90).
 - HappyWan Prime is offered without reference clips: its clip seconds bill at a rate of their
   own, which the catalog's reference-adjustment pricing (one rate for output and clip seconds)
   cannot express. Pictures and audio cost nothing extra on either id.

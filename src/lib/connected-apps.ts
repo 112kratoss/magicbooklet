@@ -22,7 +22,7 @@ export type ConnectedApp = {
 };
 
 /** What a connected app may do, in the consent screen's words. */
-export const CONNECTED_APP_ACCESS = 'Can create media with your credits, publish posts as you, and read and change your 3D layouts.';
+export const CONNECTED_APP_ACCESS = 'Can create media with your credits, publish posts as you, and read and change your 3D layouts and video edits.';
 
 /** What a posting-only app may do (`MCP_POSTING_ONLY_CLIENT_IDS`): the server refuses it the rest. */
 export const POSTING_CONNECTED_APP_ACCESS = 'Can publish, change and delete posts as you. Cannot create media or spend credits.';
@@ -36,7 +36,7 @@ export const CONNECTED_APPS_COPY = {
   title: 'Connected apps',
   eyebrow: 'Agent access',
   description: 'Apps and AI agents you have let act as you on Magic Booklet. Disconnect one to end its access at once.',
-  /** The link to the setup page (`/developers/mcp`): the only way from the app to how an agent is connected. */
+  /** The link to the setup page (`/mcp`): the only way from the app to how an agent is connected. */
   guideLabel: 'How to connect an agent',
   emptyTitle: 'No apps connected',
   emptyBody: 'When you connect Magic Booklet to an agent such as Claude, ChatGPT, Codex or Cursor and approve it, it is listed here.',

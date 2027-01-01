@@ -1,6 +1,8 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
 
 import { INVITE_SHARE_QUERY_PARAM, normalizeInviteShareCode } from '@/lib/invite-share-link/invite-share-link';
+import { PROJECT_SHOTS_SECTION } from '@/lib/post-project-policy/post-project-policy';
+import { SHOT_PARAM } from '@/lib/post-project-policy/project-page';
 
 /**
  * Shared post links land here without declaring their kind, so they route
@@ -11,7 +13,7 @@ import { INVITE_SHARE_QUERY_PARAM, normalizeInviteShareCode } from '@/lib/invite
  * post page records for someone with no account yet.
  */
 export default function ShowcaseDetailScreen() {
-  const { id, s, r, page, section } = useLocalSearchParams<{ id: string; s?: string; r?: string; page?: string; section?: string }>();
+  const { id, s, r, page, section, shot, '#': hash } = useLocalSearchParams<{ id: string; s?: string; r?: string; page?: string; section?: string; shot?: string; '#'?: string }>();
   const postId = Array.isArray(id) ? id[0] : id;
   const shareSurface = Array.isArray(s) ? s[0] : s;
   const inviteCode = normalizeInviteShareCode(Array.isArray(r) ? r[0] : r);
@@ -31,7 +33,13 @@ export default function ShowcaseDetailScreen() {
   if (requestedPage === 'details') {
     params.push('page=details');
     if (requestedSection) params.push(`section=${encodeURIComponent(requestedSection)}`);
+  } else if (hash === PROJECT_SHOTS_SECTION) {
+    // The website's own link to a project's shots, which head its Details page here.
+    params.push('page=details');
   }
+  // One shot of a project, full screen (`?shot=3`).
+  const requestedShot = Array.isArray(shot) ? shot[0] : shot;
+  if (requestedShot) params.push(`${SHOT_PARAM}=${encodeURIComponent(requestedShot)}`);
   const query = params.length > 0 ? `?${params.join('&')}` : '';
   return <Redirect href={`/post/${encodeURIComponent(postId)}${query}` as never} />;
 }

@@ -241,6 +241,15 @@ const REGISTERED_ROUTES = [
   // The layout assistant: the one layout route that spends credits, by use (layout-assistant.ts).
   '/api/layouts/[id]/assistant',
   '/api/layouts/[id]/export-requests/[requestId]',
+  // The video editor: a creator's edits. Its shots are filmed through /api/generations.
+  '/api/edits',
+  // The voices and sounds an edit has made: the one edit route that spends credits.
+  '/api/edits/sounds',
+  '/api/edits/[id]',
+  // A film an edit was exported to, saved to Studio as a creation.
+  '/api/edits/[id]/films',
+  '/api/edits/[id]/versions',
+  '/api/edits/[id]/versions/[versionId]',
   '/api/workflow-shares/[shareId]',
   '/api/workflow-shares/[shareId]/import',
   '/api/workflow-blueprint',
@@ -283,6 +292,9 @@ const PUBLIC_ROUTES = [
   '/api/app-version',
   '/api/contact',
   '/api/fx',
+  // How many credits signing up gives, for the texts drawn before anyone has: no identity is read,
+  // and every caller gets the same cacheable answer. An account's own standing is `/api/credits/welcome`.
+  '/api/credits/welcome/offer',
   '/api/generation-models',
   // One-tap templates: the list, one template and the price of a run with the
   // caller's clip. A token only shows a template's testers its staged version
@@ -347,6 +359,8 @@ const PUBLIC_ROUTES = [
 /** Cron, webhooks, ops and the admin console: no end-user identity involved. */
 const SERVICE_ROUTES = [
   '/api/admin/session',
+  '/api/admin/search',
+  '/api/admin/media/open',
   '/api/admin/users/credits',
   '/api/admin/payouts',
   '/api/admin/referrals',
@@ -355,6 +369,8 @@ const SERVICE_ROUTES = [
   '/api/admin/moderation/subject-reports',
   '/api/admin/users/sanctions',
   '/api/admin/users/referral-partner',
+  '/api/admin/users/own',
+  '/api/admin/templates',
   '/api/admin/moderation/generations',
   '/api/admin/contact',
   '/api/admin/support',
@@ -367,6 +383,8 @@ const SERVICE_ROUTES = [
   '/api/cron/generation-completions',
   '/api/cron/generation-model-verification',
   '/api/cron/kie-account-balance',
+  // No scheduled job: request_layout_export wakes it for the one clip it names.
+  '/api/cron/layout-export-draw',
   '/api/cron/media-preview-repair',
   '/api/cron/media-upload-reclaim',
   '/api/cron/mobile-push-receipts',
@@ -379,6 +397,10 @@ const SERVICE_ROUTES = [
   // A manual trigger, no scheduled job: the moderation CLI refreshes the feed's cached pages.
   '/api/cron/showcase-feed-invalidate',
   '/api/cron/showcase-media-revocations',
+  // Makes one part of a studio write; only the server's own wakes call it (studio-write-wake.ts).
+  '/api/cron/studio-write',
+  // No scheduled job: make_film, get_film and a run that hands its film on wake it for the one film it names.
+  '/api/cron/video-edit-film',
   '/api/cron/workflow-run-steps',
   '/api/ops/backend-alerts',
   '/api/ops/backend-costs',

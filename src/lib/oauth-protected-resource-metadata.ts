@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { MCP_DEVELOPERS_PAGE_PATH, MCP_POSTS_PAGE_PATH } from '@/lib/mcp-client-directory';
+import { MCP_PAGE_PATH, MCP_POSTS_PAGE_PATH } from '@/lib/mcp-client-directory';
 import { MCP_SURFACE_ROUTE_PATHS, type McpSurface } from '@/lib/mcp-surfaces';
 
 /**
@@ -26,7 +26,7 @@ export type OAuthProtectedResourceMetadata = {
   authorization_servers: string[];
   bearer_methods_supported: ['header'];
   resource_name: string;
-  /** The setup page on the same origin (`/developers/mcp`), for a person reading the document. */
+  /** The setup page on the same origin (`/mcp`), for a person reading the document. */
   resource_documentation: string;
 };
 
@@ -42,7 +42,7 @@ const RESOURCE_NAMES: Readonly<Record<McpSurface, string>> = {
 };
 
 const RESOURCE_DOCUMENTATION_PATHS: Readonly<Record<McpSurface, string>> = {
-  full: MCP_DEVELOPERS_PAGE_PATH,
+  full: MCP_PAGE_PATH,
   posts: MCP_POSTS_PAGE_PATH,
 };
 

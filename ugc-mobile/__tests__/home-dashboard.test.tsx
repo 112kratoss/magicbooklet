@@ -434,10 +434,14 @@ vi.mock('@/lib/feed-attention-view-model', async (importOriginal) => {
 import { HomeDashboard } from '../components/home-dashboard';
 import { AppShellContext } from '../lib/app-shell-context';
 import { appShellFor, type WindowSize } from '../lib/app-shell-layout';
+import { keepWelcomeOffer, resetWelcomeOfferForTests } from '../lib/welcome-offer';
 import { endWelcomePromise, resetWelcomePromiseForTests } from '../lib/welcome-promise';
 
 // The phone's welcome-credit record is a module singleton: each test starts on a fresh launch.
-afterEach(() => resetWelcomePromiseForTests());
+afterEach(() => {
+  resetWelcomePromiseForTests();
+  resetWelcomeOfferForTests();
+});
 import { resetAutoplayPreferenceForTests } from '../lib/autoplay-preference';
 import { resetGoneFeedMediaForTests } from '../lib/gone-feed-media';
 import { haptic } from '../lib/haptics';
@@ -2188,6 +2192,31 @@ describe('Home screen', () => {
 
     expect(authState.api.remixShowcasePost).not.toHaveBeenCalled();
     expect(routerState.push).toHaveBeenCalledWith({ pathname: '/join', params: { returnTo: '/post/post-1' } });
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  it('promises a guest the credits the server gives, and none while it gives none (owner 12-27)', () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    const { tree } = renderHome();
+    renderer.act(() => {
+      void keepWelcomeOffer({ credits: 60 });
+    });
+    let header = renderHeader(tree);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 60 free credits' }).length).toBeGreaterThan(0);
+    expect(JSON.stringify(header.toJSON())).toContain('60 free credits');
+    expect(hostProps(header, 'home-shelf').offerFreeToTry).toBe(true);
+    renderer.act(() => header.unmount());
+
+    renderer.act(() => {
+      void keepWelcomeOffer({ credits: null });
+    });
+    header = renderHeader(tree);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in' }).length).toBeGreaterThan(0);
+    expect(JSON.stringify(header.toJSON())).not.toContain('free credits');
+    expect(hostProps(header, 'home-shelf').offerFreeToTry).toBe(false);
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

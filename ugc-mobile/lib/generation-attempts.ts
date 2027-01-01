@@ -37,6 +37,8 @@ export type PendingGenerationAttempt = {
   /** Exactly what was sent, so a check replays the request the server hashed. */
   requestJson: string;
   createdAt: string;
+  /** Who makes its model, which the person allowed: a check asks about it, and sends it, again. */
+  aiMaker?: string | null;
 };
 
 type AttemptStorage = Pick<typeof AsyncStorage, 'getItem' | 'setItem' | 'removeItem'>;

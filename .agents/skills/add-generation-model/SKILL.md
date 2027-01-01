@@ -22,6 +22,12 @@ skill only adds how an agent runs it.
 - Pin down the Kie market slug for each model. If the request names a product rather than a
   slug, list the slugs with `node scripts/ops/kie-evidence.mjs slugs`.
 
+## Ask the owner about the model lists
+
+Three questions, before the code: is the model a pick, and in place of which one; which model does
+it make an older version; which one loses `New`, once four carry it. The answers go in
+`src/lib/model-list-order.ts`, and every model whose row changes goes in the release.
+
 ## Stop and ask the owner before
 
 - any Kie request that can create a task. Every real run costs credits, and the empty-input id

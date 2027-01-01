@@ -1,11 +1,11 @@
 /**
  * How a creator fits a run to a model and to a balance, on the web and, once it adopts
- * it, in the app: which settings a model opens on when a creator switches to it, how the
- * model list is split by what the balance covers, and how an option's price is read
- * against the balance ("23", in amber past it). A remix is never fitted: it opens on its original's
- * model and settings whatever the balance, and a balance short of it is offered a top-up
- * (owner, 2026-11-01: another model would not make what the creator came to remake), as
- * every short balance is (owner, 2026-11-02: never a picture instead).
+ * it, in the app: which settings a model opens on when a creator switches to it, and how
+ * an option's price is read against the balance ("23", in amber past it). A remix is never
+ * fitted: it opens on its original's model and settings whatever the balance, and a balance
+ * short of it is offered a top-up (owner, 2026-11-01: another model would not make what the
+ * creator came to remake), as every short balance is (owner, 2026-11-02: never a picture
+ * instead).
  * Each side brings its own facts (its descriptors, its form, the prices its server
  * quoted); the decisions are made here, so the two cannot decide differently. The web
  * bundle compiles this file too: keep it free of React Native, Expo and Node imports.
@@ -97,33 +97,6 @@ export function fitSettingsToControls(
     else fitted[control.key] = typeof value === 'boolean' ? value : control.defaultValue;
   }
   return fitted;
-}
-
-/** One model in the model list, with the price of the run it would make. */
-export type PricedModel<T> = {
-  id: string;
-  /** The run's price on this model; null while it is not known, or the model refused it. */
-  cost: number | null;
-  item: T;
-};
-
-/**
- * The model list split by what a balance covers: the models whose run fits it (the one in
- * use first, then the cheapest), those that need more credits (cheapest first), and those
- * with no price, in the list's own order. A caller without a balance, or still waiting for
- * prices, shows its list as it is.
- */
-export function groupModelsByBalance<T>(
-  models: readonly PricedModel<T>[],
-  balance: number,
-  selectedId: string | null,
-): { fits: PricedModel<T>[]; needsMore: PricedModel<T>[]; unpriced: PricedModel<T>[] } {
-  const byCost = (left: PricedModel<T>, right: PricedModel<T>) => (left.cost ?? 0) - (right.cost ?? 0);
-  const priced = models.filter((model) => model.cost !== null);
-  const fits = priced.filter((model) => (model.cost as number) <= balance)
-    .sort((left, right) => Number(right.id === selectedId) - Number(left.id === selectedId) || byCost(left, right));
-  const needsMore = priced.filter((model) => (model.cost as number) > balance).sort(byCost);
-  return { fits, needsMore, unpriced: models.filter((model) => model.cost === null) };
 }
 
 /**

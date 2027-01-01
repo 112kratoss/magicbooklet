@@ -48,7 +48,7 @@ import {
   loadBlendedPostRows,
   type BlendedPostRow,
 } from '@/lib/search-blended-posts';
-import { searchEntityLabel } from '@/lib/search-entity-label';
+import { isSearchableEntity, searchEntityLabel } from '@/lib/search-entity-label';
 import { findRelatedSearches, isSearchRelatedSearchesDisabled } from '@/lib/search-related-searches';
 import { createServiceClient } from '@/lib/server-helpers';
 import type { ShowcaseFeedItem } from '@/lib/showcase';
@@ -355,7 +355,7 @@ async function searchEntities({
       p_made_with: madeWith ?? null,
     });
     if (error) throw error;
-    return ((data ?? []) as EntitySearchRpcRow[]).map(entityResult);
+    return ((data ?? []) as EntitySearchRpcRow[]).filter(isSearchableEntity).map(entityResult);
   } catch (error) {
     logEvent('warn', 'public_search_entities_failed', { error });
     return [];

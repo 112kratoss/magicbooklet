@@ -45,6 +45,22 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'signedOut' });
   });
 
+  it('gives a save, a create and a read a deadline too: one that never settled held every later save behind it', async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'));
+    const api = createLayoutStudioApi(fetchImpl);
+    expect(await api.save('layout-1', { docVersion: 1, doc: { name: 'x' } as never })).toMatchObject({ ok: false, reason: 'failed' });
+    expect(await api.create({ title: 'x', doc: { name: 'x' } as never })).toMatchObject({ ok: false, reason: 'failed' });
+    expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    for (const call of fetchImpl.mock.calls) expect(call[1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('gives the question a deadline, so one that never settles does not end the following', async () => {
+    const fetchImpl = vi.fn().mockRejectedValueOnce(new DOMException('The operation timed out.', 'TimeoutError'));
+    const api = createLayoutStudioApi(fetchImpl);
+    expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    expect(fetchImpl.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('reads when it changed and which clip an agent waits for, and nothing of a request it cannot use', async () => {
     const exportRequest = { id: 'request-1', docVersion: 5, sceneId: 'scene-1', shotId: 'shot-1' };
     const layout = { docVersion: 5, changedBy: 'agent', changedAt: '2026-12-22T10:00:00+00:00' };
@@ -147,6 +163,15 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
     // An answer with no document in it is not a layout to open.
     expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
+  });
+
+  it('reads the features a layout uses beside it, and nothing where the server named none', async () => {
+    const doc = { version: 1 };
+    const layout = { id: 'layout-1', title: 'T', docVersion: 3, doc };
+    const fetched = vi.fn().mockResolvedValueOnce(json(200, { layout: { ...layout, features: ['fight', 7, 'from-tomorrow'] } })).mockResolvedValueOnce(json(200, { layout }));
+    const api = createLayoutStudioApi(fetched);
+    expect(await api.load('layout-1')).toEqual({ ok: true, ...layout, features: ['fight', 'from-tomorrow'] });
+    expect(await api.load('layout-1')).toEqual({ ok: true, ...layout });
   });
 
   it('records an export, and tells an unsaved version from the other refusals', async () => {

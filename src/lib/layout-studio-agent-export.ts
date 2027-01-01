@@ -1,5 +1,5 @@
-// Makes the clips an agent asks for. The server has no renderer, so a request waits until a studio
-// that holds the layout takes it: this one, when the follower hears of it
+// Makes the clips an agent asks for that the server does not (layout-server-clip.ts): a request
+// nobody has taken waits for a studio that holds the layout, this one when the follower hears of it
 // (layout-studio-agent-follower.ts). It takes a request only for the very version it holds, stored,
 // while the creator is not in the middle of something, and one at a time. The claim holds nothing:
 // it can take seconds, and what the creator begins meanwhile is waited for, or ends the request

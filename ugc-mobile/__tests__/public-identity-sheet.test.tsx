@@ -75,7 +75,7 @@ vi.mock('react-native', () => ({
   ),
   ScrollView: ({ children, ...props }: MockProps) => React.createElement('scrollview', props, children),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  TextInput: (props: MockProps) => React.createElement('textinput', props),
+  TextInput: (props: MockProps) => React.createElement(followingTextInput.on ? FollowingTextInput : 'textinput', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
 }));
@@ -95,10 +95,12 @@ vi.mock('@/lib/auth', () => ({ useAuth: () => authState }));
 // The module's real imports reach expo-crypto, which reads __DEV__ as it loads.
 vi.mock('@/lib/use-onboarding-destination', () => ({ invalidateWelcomeCredits: welcomeCreditsState.invalidate }));
 
+import { OverlayHost } from '../components/overlay-host';
 import { PublicIdentitySheetHost } from '../components/public-identity-sheet';
 import { AccountDeletingError, ApiError, SessionMergedError } from '../lib/api-client';
 import { requestPublicIdentity, type PublicIdentityOutcome } from '../lib/public-identity-prompt';
 import { HANDLE_CHECK_DELAY_MS } from '../lib/use-handle-availability';
+import { FollowingTextInput, followingTextInput } from './mocks/following-text-input';
 
 function collectText(root: renderer.ReactTestInstance) {
   return root
@@ -120,10 +122,10 @@ function button(root: renderer.ReactTestInstance, label: string) {
 
 const mounted: renderer.ReactTestRenderer[] = [];
 
-function mountHost() {
+function mountHost(within = (host: React.ReactElement) => host) {
   let tree!: renderer.ReactTestRenderer;
   act(() => {
-    tree = renderer.create(<PublicIdentitySheetHost />);
+    tree = renderer.create(within(<PublicIdentitySheetHost />));
   });
   mounted.push(tree);
   return tree;
@@ -154,6 +156,7 @@ const taken = new ApiError('That username is already taken.', 409, {
 describe('the sheet a list opens to ask for a name and handle before a post goes public', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    followingTextInput.reset();
     authState.user = { ...MAYA, user_metadata: { full_name: 'Maya Kapoor' } };
     profileState.profile = { ...placeholderProfile };
     authState.api.getProfile.mockReset();
@@ -186,6 +189,21 @@ describe('the sheet a list opens to ask for a name and handle before a post goes
     expect(field(tree.root, 'Display name, required').props.value).toBe('Maya Kapoor');
     expect(field(tree.root, 'Handle, required').props.value).toBe('maya-kapoor');
     expect(keyboardState.dismiss).toHaveBeenCalled();
+  });
+
+  it('never sets a field back to what it held before a key, drawn by the overlay host as in the app', () => {
+    followingTextInput.on = true;
+    const tree = mountHost((host) => <OverlayHost>{host}</OverlayHost>);
+    void ask();
+    for (const [label, text] of [['Display name, required', 'Maya K'], ['Handle, required', 'maya-k']]) {
+      act(() => field(tree.root, label).props.onChangeText(text));
+      expect(field(tree.root, label).props.value).toBe(text);
+    }
+    expect(followingTextInput.setTo).toEqual([]);
+
+    // What a handle may not hold still leaves the field as it is typed.
+    act(() => field(tree.root, 'Handle, required').props.onChangeText('Maya K'));
+    expect(field(tree.root, 'Handle, required').props.value).toBe('mayak');
   });
 
   it('says a taken handle beside the field as it is typed, and an available one too', async () => {

@@ -48,6 +48,7 @@ export function MangaToAnimeScreen() {
     template: MANGA_TO_ANIME_TEMPLATE_ID,
     name: MANGA_TO_ANIME_NAME,
     quote: { pictureCount: pages.length },
+    words: note,
     ready: pages.length > 0,
     pictures: pages.map(({ page }) => page),
     given: (pictures) => ({ idea: note, pictures }),

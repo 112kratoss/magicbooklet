@@ -15,6 +15,7 @@ import { getDetailsTitle, type PostDetailsSection } from '@/lib/post-details-vie
 import { useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { REEL_DETAILS_PAGE_PARTS, REEL_SLIDE_BUILD_STEP_MS } from '@/lib/reel-slide-build';
 import { appTheme } from '@/lib/theme';
+import type { ShowcaseMediaItem } from '@/lib/types';
 import { useAppTheme } from '@/lib/theme-context';
 import { useViewerTopControlsShown } from '@/lib/viewer-top-controls';
 
@@ -65,6 +66,7 @@ export function ReelDetailsPanel({
   deliveryId,
   initialReplyToId,
   initialSection,
+  mediaInView = null,
   onCommentCountChange,
   onActionsOpen,
   onCreatorOpen,
@@ -115,6 +117,8 @@ export function ReelDetailsPanel({
   deliveryId: string | null;
   initialReplyToId: string | null;
   initialSection?: PostDetailsSection;
+  /** The picture in view on the reel, for the details page's remix link. */
+  mediaInView?: ShowcaseMediaItem | null;
   onCommentCountChange: (commentCount: number) => void;
   onActionsOpen: () => void;
   onCreatorOpen: (item: ImmersivePreviewItem) => void;
@@ -218,6 +222,7 @@ export function ReelDetailsPanel({
             height={height}
             item={item}
             initialSection={initialSection}
+            mediaInView={mediaInView}
             onActionsOpen={onActionsOpen}
             onComments={threadPostId ? onOpenComments : undefined}
             onCreatorOpen={onCreatorOpen}

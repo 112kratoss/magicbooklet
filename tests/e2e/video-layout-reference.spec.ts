@@ -154,9 +154,9 @@ async function answerApi(page: Page) {
 const promptBox = (page: Page) => page.getByRole('textbox', { name: 'Prompt' });
 const clips = (page: Page) => page.getByRole('list', { name: 'Reference videos' });
 const settingsChip = (page: Page) => page.getByRole('button', { name: /^Generation settings: / });
-/** The clips' names in the strip's order, the marked one starred. */
+/** The clips' names in the strip's order, each read from the field that renames it, the marked one starred. */
 const clipOrder = (page: Page) => clips(page).getByRole('listitem').evaluateAll((tiles) => tiles.map((tile) => (
-  `${tile.querySelector('p')?.textContent ?? ''}${tile.hasAttribute('data-layout-clip') ? '*' : ''}`
+  `${tile.querySelector<HTMLInputElement>('input[type="text"]')?.value ?? ''}${tile.hasAttribute('data-layout-clip') ? '*' : ''}`
 )));
 
 /**
@@ -242,7 +242,7 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await expect(page.getByText(/Seedance 2\.5’s shortest run/)).toHaveCount(0);
 
   // A model with no clip slot: the clip is on standby, and the run has no first clip to name.
-  await pickModel(page, /^Kling 4\.0/);
+  await pickModel(page, /^Kling 4\.0(?! Flash)/);
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Kling 4.0');
   await expect(promptBox(page)).toHaveValue(WORDS);
 

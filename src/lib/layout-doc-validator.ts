@@ -19,6 +19,7 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 
 import { layoutTakeId } from './layout-doc';
+import { FACE_EXPRESSION_IDS, FACE_HEAD_LIMITS, hasFace, isFaceChannel, isFaceHeadJoint } from './layout-face';
 import {
   LAYOUT_ACTOR_MARK_ID_PATTERN,
   LAYOUT_ASPECT_IDS,
@@ -35,8 +36,16 @@ import {
   LAYOUT_SENSOR_IDS,
   isLayoutId,
   isLayoutPlainText,
+  isLayoutPromptText,
+  layoutFaceBeats,
   type LayoutDoc,
 } from './layout-doc-limits';
+import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
+import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
+import { LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE } from './layout-light';
+import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
+import { EFFECT_KIND_IDS, EFFECT_PARTS, effectFamilies, effectKind } from './layout-effects';
+import { presenceFault, type LayoutPresenceSpan } from './layout-presence';
 
 export interface LayoutDocIssue {
   /** Where in the document, for example `scenes[0].shots[1].camera.marks[2].focalLength`. */
@@ -169,6 +178,12 @@ class Issues {
     return false;
   }
 
+  promptText(value: unknown, at: string, field: string, maxLength: number): value is string {
+    if (isLayoutPromptText(value, maxLength)) return true;
+    this.add(at + field, `must be 1 to ${maxLength} characters of plain text, on one line and not blank`);
+    return false;
+  }
+
   id(value: unknown, at: string, field: string): value is string {
     if (isLayoutId(value)) return true;
     this.add(at + field, 'must be an id: 1 to 32 lowercase letters, digits, "-" or "_", starting with a letter');
@@ -278,11 +293,79 @@ interface CheckedEntity {
   attachedTo: string | null;
 }
 
+/** Words, a picture, or both. The picture is an id and nothing else: a document holds no address. */
+function checkLook(issues: Issues, value: unknown, path: string): void {
+  const look = issues.dict(value, path);
+  if (!look || !issues.keys(look, path, '', [], ['words', 'generationId'])) return;
+  if (look.words === undefined && look.generationId === undefined) issues.add(path, 'has neither words nor a picture');
+  if (look.words !== undefined) issues.promptText(look.words, path, '.words', LAYOUT_LOOK_WORDS_LENGTH);
+  if (look.generationId !== undefined && !(typeof look.generationId === 'string' && LAYOUT_PICTURE_ID_PATTERN.test(look.generationId))) {
+    issues.add(`${path}.generationId`, `must be ${LAYOUT_PICTURE_ID_WORDS}`);
+  }
+}
+
+function checkPresence(issues: Issues, value: unknown, path: string): void {
+  const spans = issues.listOf(value, path, '.presence', LIMITS.presenceSpans, 1);
+  let sound = spans !== null;
+  for (let i = 0; spans && i < spans.length; i++) {
+    const field = `.presence[${i}]`;
+    const span = issues.dict(spans[i], path, field);
+    if (!span || !issues.keys(span, path, field, ['from', 'fadeIn', 'fadeOut'], ['to'])) {
+      sound = false;
+      continue;
+    }
+    for (const key of ['from', 'fadeIn', 'fadeOut', 'to'] as const) {
+      if (span[key] !== undefined && !issues.number(span[key], path, `${field}.${key}`, 0, LIMITS.shotDurationMaxS)) sound = false;
+    }
+  }
+  const fault = sound ? presenceFault(spans as LayoutPresenceSpan[]) : null;
+  if (fault) issues.add(`${path}.presence[${fault.index}]`, fault.message);
+}
+
+function checkEffectAnchor(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>, mustFollow = false): void {
+  const anchor = issues.dict(value, path, '');
+  if (!anchor) return;
+  if (!('entityId' in anchor)) {
+    if (mustFollow) issues.add(path, 'must be on somebody: this kind is drawn round them');
+    else point(issues, anchor, path, '', LIMITS.entityYMinM);
+    return;
+  }
+  if (!issues.keys(anchor, path, '', ['entityId', 'part'])) return;
+  const entity = typeof anchor.entityId === 'string' ? entities.get(anchor.entityId) : undefined;
+  if (!entity || entity.isKit) issues.add(`${path}.entityId`, 'names an entity that is not in the scene');
+  issues.oneOf(anchor.part, path, '.part', EFFECT_PARTS);
+}
+
+function checkEffect(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>): string | null {
+  const effect = issues.dict(value, path, '');
+  if (!effect || !issues.keys(effect, path, '', ['id', 'kind', 'start', 'strength', 'seed'], ['at', 'to', 'length', 'size', 'family', 'blow'])) return null;
+  const okId = issues.id(effect.id, path, '.id');
+  issues.number(effect.start, path, '.start', 0, LIMITS.shotDurationMaxS);
+  issues.number(effect.strength, path, '.strength', 0, 1);
+  issues.integer(effect.seed, path, '.seed', 0, 2 ** 31 - 1);
+  if (effect.length !== undefined) issues.number(effect.length, path, '.length', LIMITS.effectLengthMinS, LIMITS.shotDurationMaxS);
+  if (!issues.oneOf(effect.kind, path, '.kind', EFFECT_KIND_IDS)) return okId ? (effect.id as string) : null;
+  const kind = effectKind(effect.kind);
+  if (kind.bursts && effect.length === undefined) issues.add(`${path}.length`, `is missing: ${kind.noun} is over in its own time`);
+  if (effect.family !== undefined) issues.oneOf(effect.family, path, '.family', effectFamilies(effect.kind));
+  if (kind.weather) {
+    for (const field of ['at', 'to', 'size', 'blow'] as const) if (effect[field] !== undefined) issues.add(`${path}.${field}`, `is not a field of ${effect.kind}, which is all round the camera`);
+  } else {
+    issues.number(effect.size, path, '.size', LIMITS.effectSizeMinM, LIMITS.effectSizeMaxM);
+    checkEffectAnchor(issues, effect.at, `${path}.at`, entities, kind.onSomebody);
+    if (effect.to !== undefined && !kind.to) issues.add(`${path}.to`, `is not a field of ${effect.kind}, which goes nowhere`);
+    else if (effect.to !== undefined || kind.to === 'must') checkEffectAnchor(issues, effect.to, `${path}.to`, entities);
+    const blow = effect.blow === undefined ? null : issues.dict(effect.blow, path, '.blow');
+    if (blow && issues.keys(blow, path, '.blow', ['by']) && !(typeof blow.by === 'string' && entities.has(blow.by))) issues.add(`${path}.blow.by`, 'names an entity that is not in the scene');
+  }
+  return okId ? (effect.id as string) : null;
+}
+
 function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntity | null {
   const entity = issues.dict(value, path, '');
   if (!entity) return null;
   if (
-    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal'])
+    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal', 'look', 'presence'])
   ) {
     return null;
   }
@@ -308,6 +391,8 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
     }
   }
 
+  if (entity.look !== undefined) checkLook(issues, entity.look, `${path}.look`);
+
   let attachedTo: string | null = null;
   if (entity.attachedTo !== undefined) {
     if (issues.id(entity.attachedTo, path, '.attachedTo')) attachedTo = entity.attachedTo;
@@ -321,21 +406,64 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
   } else if (entity.attachedLocal !== undefined) {
     issues.add(`${path}.attachedLocal`, 'is set on an entity that rides nothing');
   }
+  if (entity.presence !== undefined) {
+    checkPresence(issues, entity.presence, path);
+    if (okAsset && LAYOUT_KIT_IDS.has(entity.assetId as string)) issues.add(`${path}.presence`, 'the environment kit is there for the whole shot');
+  }
 
   if (!okId || !okAsset) return null;
   const assetId = entity.assetId as string;
   return { id: entity.id as string, assetId, isKit: LAYOUT_KIT_IDS.has(assetId), attachedTo };
 }
 
+/** The blow a mark of a fight is the moment of: at someone else of the scene, in the words a fight has. */
+function checkHit(issues: Issues, value: unknown, path: string, by: string, entities: Map<string, CheckedEntity>): void {
+  const hit = issues.dict(value, path, '.hit');
+  if (!hit || !issues.keys(hit, path, '.hit', ['on', 'move', 'at', 'outcome'])) return;
+  const on = typeof hit.on === 'string' ? entities.get(hit.on) : undefined;
+  if (!on || on.id === by || !on.assetId.startsWith('person.')) issues.add(`${path}.hit.on`, 'must name another person of the scene');
+  issues.oneOf(hit.move, path, '.hit.move', FIGHT_MOVE_IDS);
+  issues.oneOf(hit.at, path, '.hit.at', FIGHT_REGIONS);
+  issues.oneOf(hit.outcome, path, '.hit.outcome', FIGHT_OUTCOMES);
+}
+
+/** What a person does over their marks: today a face, for a stand-in that has one. */
+function checkLayers(issues: Issues, value: unknown, path: string, entity: CheckedEntity): void {
+  const layers = issues.dict(value, path, '.layers');
+  if (!layers || !issues.keys(layers, path, '.layers', [], ['face'])) return;
+  if (layers.face === undefined) return;
+  if (!hasFace(entity.assetId)) return void issues.add(`${path}.layers.face`, `is on "${entity.id}", which has no face`);
+  const beats = issues.listOf(layers.face, path, '.layers.face', LIMITS.faceBeats, 1);
+  let before = 0;
+  for (let i = 0; beats && i < beats.length && !issues.full; i++) {
+    const beatPath = `${path}.layers.face[${i}]`;
+    const beat = issues.dict(beats[i], beatPath, '');
+    if (!beat || !issues.keys(beat, beatPath, '', ['time', 'over', 'expression', 'joints'], ['strength'])) continue;
+    issues.oneOf(beat.expression, beatPath, '.expression', [...FACE_EXPRESSION_IDS]);
+    if (beat.strength !== undefined) issues.number(beat.strength, beatPath, '.strength', 0, 1);
+    const joints = issues.dict(beat.joints, beatPath, '.joints');
+    for (const key of joints ? Object.keys(joints) : []) {
+      if (isFaceChannel(key)) issues.number(joints![key], beatPath, `.joints.${key}`, 0, 1);
+      else if (isFaceHeadJoint(key)) issues.number(joints![key], beatPath, `.joints.${key}`, -FACE_HEAD_LIMITS[key], FACE_HEAD_LIMITS[key]);
+      else issues.add(`${beatPath}.joints.${key}`, 'is not something a face moves');
+    }
+    if (!issues.number(beat.time, beatPath, '.time', 0, LIMITS.shotDurationMaxS)) continue;
+    if (i > 0 && beat.time <= before + TIME_STEP / 2) issues.add(`${beatPath}.time`, 'beats are in time order and no two share a time');
+    else issues.number(beat.over, beatPath, '.over', 0, beat.time - before);
+    before = beat.time;
+  }
+}
+
 function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>): string | null {
   const track = issues.dict(value, path, '');
-  if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'])) return null;
+  if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'], ['layers'])) return null;
   const entity = typeof track.entityId === 'string' ? entities.get(track.entityId) : undefined;
   if (!entity) {
     issues.add(`${path}.entityId`, 'names an entity that is not in the scene');
     return null;
   }
   if (entity.isKit) issues.add(`${path}.entityId`, 'the environment kit takes no marks');
+  if (track.layers !== undefined) checkLayers(issues, track.layers, path, entity);
   // A track may be empty: its marks were removed and it stays to keep its count of them.
   const marks = issues.listOf(track.marks, path, '.marks', LIMITS.marksPerTrack);
   const okSeq = issues.integer(track.markSeq, path, '.markSeq', 0, LIMITS.markSeqMax);
@@ -356,7 +484,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
       markPath,
       '',
       ['id', 'time', 'hold', 'easeIn', 'easeOut', 'position', 'gait'],
-      ['via', 'arriveHeading', 'joints'],
+      ['via', 'arriveHeading', 'joints', 'keepFacing', 'hit', 'fallen'],
     );
     const idMatch = typeof mark.id === 'string' ? LAYOUT_ACTOR_MARK_ID_PATTERN.exec(mark.id) : null;
     if (!idMatch || idMatch[1] !== entity.id) {
@@ -374,6 +502,9 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
     const position = point(issues, mark.position, markPath, '.position', LIMITS.entityYMinM);
     issues.oneOf(mark.gait, markPath, '.gait', LAYOUT_GAIT_IDS);
     if (mark.arriveHeading !== undefined) angle(issues, mark.arriveHeading, markPath, '.arriveHeading');
+    if (mark.keepFacing !== undefined && mark.keepFacing !== true) issues.add(`${markPath}.keepFacing`, 'is true or left out');
+    if (mark.fallen !== undefined) issues.oneOf(mark.fallen, markPath, '.fallen', ['rises', 'lies']);
+    if (mark.hit !== undefined) checkHit(issues, mark.hit, markPath, entity.id, entities);
 
     const via: { x: number; y: number; z: number }[] = [];
     if (mark.via !== undefined) {
@@ -420,6 +551,30 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
   return entity.id;
 }
 
+function checkCues(issues: Issues, value: unknown, path: string, duration: number, entities: ReadonlyMap<string, CheckedEntity>): void {
+  const cues = issues.listOf(value, path, '', LAYOUT_CUES.perShot, 1);
+  const seen = new Set<string>();
+  for (let i = 0; cues && i < cues.length && !issues.full; i++) {
+    const at = `${path}[${i}]`;
+    const cue = issues.dict(cues[i], at);
+    if (!cue || !issues.keys(cue, at, '', ['id', 'kind', 'at', 'text'], ['length', 'by', 'delivery'])) continue;
+    if (issues.id(cue.id, at, '.id')) {
+      if (seen.has(cue.id)) issues.add(`${at}.id`, `two cues have the id "${cue.id}"`);
+      seen.add(cue.id);
+    }
+    issues.oneOf(cue.kind, at, '.kind', LAYOUT_CUE_KINDS);
+    // At the very end of a shot nothing can be heard, and no operation puts a cue there.
+    if (issues.number(cue.at, at, '.at', 0, duration) && cue.at === duration) issues.add(`${at}.at`, 'must be before the shot ends');
+    issues.promptText(cue.text, at, '.text', LAYOUT_CUES.textLength);
+    if (cue.length !== undefined) issues.number(cue.length, at, '.length', LAYOUT_CUES.shortestS, LIMITS.shotDurationMaxS);
+    if (cue.delivery !== undefined) issues.promptText(cue.delivery, at, '.delivery', LAYOUT_CUES.deliveryLength);
+    if (cue.kind !== 'line' && (cue.by !== undefined || cue.delivery !== undefined)) issues.add(at, 'only a line has a speaker and a delivery');
+    if (cue.by === undefined) continue;
+    const by = typeof cue.by === 'string' ? entities.get(cue.by) : undefined;
+    if (!by || by.isKit) issues.add(`${at}.by`, 'names an entity that is not in the scene');
+  }
+}
+
 function checkShot(
   issues: Issues,
   value: unknown,
@@ -430,7 +585,7 @@ function checkShot(
   const shot = issues.dict(value, path, '');
   if (!shot) return null;
   if (
-    !issues.keys(shot, path, '', ['id', 'name', 'duration', 'fps', 'aspect', 'blockingTakeId', 'camera'], ['notes'])
+    !issues.keys(shot, path, '', ['id', 'name', 'duration', 'fps', 'aspect', 'blockingTakeId', 'camera'], ['notes', 'cues'])
   ) {
     return null;
   }
@@ -443,6 +598,7 @@ function checkShot(
     issues.add(`${path}.blockingTakeId`, "must be its scene's take");
   }
   if (shot.notes !== undefined) issues.text(shot.notes, path, '.notes', LIMITS.notesLength);
+  if (shot.cues !== undefined) checkCues(issues, shot.cues, `${path}.cues`, typeof shot.duration === 'number' ? shot.duration : 0, entities);
 
   const cameraPath = `${path}.camera`;
   const camera = issues.dict(shot.camera, cameraPath, '');
@@ -552,11 +708,38 @@ function lastMarkTime(tracks: unknown): number {
   return latest;
 }
 
+function colour(issues: Issues, value: unknown, at: string, field: string): void {
+  if (typeof value !== 'string' || !LAYOUT_COLOR_PATTERN.test(value)) issues.add(at + field, 'must be a colour like "#3b82f6"');
+}
+
+function checkLamps(issues: Issues, value: unknown, path: string, entities: ReadonlyMap<string, CheckedEntity>): void {
+  const lamps = issues.listOf(value, path, '', LAYOUT_LAMPS_PER_SCENE, 1);
+  const seen = new Set<string>();
+  for (let i = 0; lamps && i < lamps.length && !issues.full; i++) {
+    const at = `${path}[${i}]`;
+    const lamp = issues.dict(lamps[i], at);
+    if (!lamp || !issues.keys(lamp, at, '', ['id', 'x', 'y', 'z', 'color', 'level'], ['on'])) continue;
+    if (issues.id(lamp.id, at, '.id')) {
+      if (seen.has(lamp.id)) issues.add(`${at}.id`, `two lamps have the id "${lamp.id}"`);
+      seen.add(lamp.id);
+    }
+    const reach = lamp.on === undefined ? LIMITS.coordM : LAYOUT_LAMP_REACH_M;
+    issues.number(lamp.x, at, '.x', -reach, reach);
+    issues.number(lamp.y, at, '.y', 0, LAYOUT_LAMP_REACH_M);
+    issues.number(lamp.z, at, '.z', -reach, reach);
+    colour(issues, lamp.color, at, '.color');
+    issues.number(lamp.level, at, '.level', 0, 1);
+    if (lamp.on === undefined) continue;
+    const on = typeof lamp.on === 'string' ? entities.get(lamp.on) : undefined;
+    if (!on || on.isKit) issues.add(`${at}.on`, 'names an entity that is not in the scene');
+  }
+}
+
 function checkScene(issues: Issues, value: unknown, path: string, taken: Set<string>): void {
   const scene = issues.dict(value, path, '');
   if (!scene) return;
   if (
-    !issues.keys(scene, path, '', ['id', 'name', 'number', 'environment', 'entities', 'blocking', 'shots'], ['scans'])
+    !issues.keys(scene, path, '', ['id', 'name', 'number', 'environment', 'entities', 'blocking', 'shots'], ['scans', 'look', 'effects'])
   ) {
     return;
   }
@@ -573,16 +756,18 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
   if (scene.scans !== undefined && !(Array.isArray(scene.scans) && scene.scans.length === 0)) {
     issues.add(`${path}.scans`, 'a layout holds no location scans');
   }
+  if (scene.look !== undefined) checkLook(issues, scene.look, `${path}.look`);
 
   const environment = issues.dict(scene.environment, path, '.environment');
   if (
     environment &&
-    issues.keys(environment, path, '.environment', ['lighting', 'sunAzimuth', 'sunElevation', 'fog'])
+    issues.keys(environment, path, '.environment', ['lighting', 'sunAzimuth', 'sunElevation', 'fog'], ['sunColor', 'lamps'])
   ) {
     issues.oneOf(environment.lighting, path, '.environment.lighting', LAYOUT_LIGHTING_IDS);
     angle(issues, environment.sunAzimuth, path, '.environment.sunAzimuth');
     angle(issues, environment.sunElevation, path, '.environment.sunElevation');
     issues.number(environment.fog, path, '.environment.fog', 0, 1);
+    if (environment.sunColor !== undefined) colour(issues, environment.sunColor, path, '.environment.sunColor');
   }
 
   // One more than the cap, for the kit.
@@ -597,6 +782,7 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
     if (entity.isKit) kits++;
   }
   if (kits > 1) issues.add(`${path}.entities`, 'a scene has at most one environment kit');
+  if (environment?.lamps !== undefined) checkLamps(issues, environment.lamps, `${path}.environment.lamps`, entities);
   if (entities.size - kits > LIMITS.entitiesPerScene) {
     issues.add(`${path}.entities`, `a scene holds at most ${LIMITS.entitiesPerScene} entities, not counting the kit`);
   }
@@ -618,6 +804,12 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
       }
       cursor = parent.attachedTo;
     }
+  }
+
+  const effects = scene.effects === undefined ? null : issues.listOf(scene.effects, path, '.effects', LIMITS.effectsPerScene, 1);
+  for (let i = 0; effects && i < effects.length && !issues.full; i++) {
+    const effectId = checkEffect(issues, effects[i], `${path}.effects[${i}]`, entities);
+    if (effectId !== null) claim(effectId, `${path}.effects[${i}].id`);
   }
 
   const blocking = issues.listOf(scene.blocking, path, '.blocking', 1, 1);
@@ -674,6 +866,8 @@ export function validateLayoutDoc(input: unknown): LayoutDocIssue[] {
   for (let i = 0; scenes && i < scenes.length && !issues.full; i++) {
     checkScene(issues, scenes[i], `scenes[${i}]`, taken);
   }
+  const faces = issues.list.length === 0 ? layoutFaceBeats(input as LayoutDoc) : 0;
+  if (faces > LIMITS.faceBeatsPerDoc) issues.add('scenes', `hold ${faces} expressions; a layout holds at most ${LIMITS.faceBeatsPerDoc}`);
   return issues.list;
 }
 

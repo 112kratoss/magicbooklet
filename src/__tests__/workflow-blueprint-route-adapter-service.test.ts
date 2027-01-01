@@ -6,6 +6,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
 import { postWorkflowBlueprintRouteResponse } from '@/lib/workflow-blueprint-route-adapter-service';
 
+// The handler's own admission, answered as for a registered account: what it refuses is held by
+// `workflow-assistant-registered-admission.test.ts`.
+const admitted = (async () => ({ userId: 'user-1', supabase: {} })) as never;
+
 describe('workflow blueprint route adapter service', () => {
   it('delegates blueprint planning with provider trace context and private headers', async () => {
     const userSupabase = { auth: 'user' } as unknown as SupabaseClient;
@@ -37,6 +41,7 @@ describe('workflow blueprint route adapter service', () => {
     const response = await postWorkflowBlueprintRouteResponse({
       request,
       dependencies: {
+        authenticateRequest: admitted,
         createServiceClient,
         createUserClient,
         kieApiKey: 'test-kie-key',
@@ -81,6 +86,7 @@ describe('workflow blueprint route adapter service', () => {
         body: JSON.stringify({ productName: 'Creator Kit' }),
       }),
       dependencies: {
+        authenticateRequest: admitted,
         createServiceClient: vi.fn(() => ({ service: 'admin' }) as unknown as SupabaseClient),
         createUserClient: vi.fn(() => ({ auth: 'user' }) as unknown as SupabaseClient),
         kieApiKey: 'test-kie-key',
@@ -115,6 +121,7 @@ describe('workflow blueprint route adapter service', () => {
         body: JSON.stringify({}),
       }),
       dependencies: {
+        authenticateRequest: admitted,
         createServiceClient: vi.fn(() => ({ service: 'admin' }) as unknown as SupabaseClient),
         createUserClient: vi.fn(() => ({ auth: 'user' }) as unknown as SupabaseClient),
         kieApiKey: 'test-kie-key',

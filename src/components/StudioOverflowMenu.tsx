@@ -45,6 +45,11 @@ interface StudioOverflowMenuProps {
   trigger?: 'outlined' | 'quiet';
   /** Replaces the three dots, e.g. a sort glyph. */
   triggerIcon?: ReactNode;
+  /**
+   * Words beside the glyph, in a bar where the glyph alone would not say what
+   * is behind it: the trigger is then the design system's ghost button.
+   */
+  triggerText?: string;
 }
 
 const MENU_WIDTH_PX = 240;
@@ -72,6 +77,7 @@ export default function StudioOverflowMenu({
   disabled = false,
   trigger = 'outlined',
   triggerIcon,
+  triggerText,
 }: StudioOverflowMenuProps) {
   const { isOpen, position, open, close, rootRef, triggerRef, menuRef } = useAnchoredMenu({
     align,
@@ -161,11 +167,12 @@ export default function StudioOverflowMenu({
             open();
           }
         }}
-        className={trigger === 'quiet'
+        className={triggerText ? 'ui-button ui-button-ghost ui-focus-ring' : trigger === 'quiet'
           ? 'ui-focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-60'
           : 'ui-focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-100 transition hover:border-white/20 hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60'}
       >
         {triggerIcon ?? <MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
+        {triggerText}
       </button>
 
       {isOpen && position ? createPortal(

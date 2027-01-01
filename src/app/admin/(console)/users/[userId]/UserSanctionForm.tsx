@@ -9,6 +9,8 @@ import { Surface, Text } from '@/components/DesignSystem';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 
+import { useAdminNotice } from '../../../AdminNotice';
+
 /**
  * Mirrors ADMIN_SANCTION_DURATIONS on the server. Fixed choices rather than a
  * free-text field: an operator typing hours is one keystroke away from a
@@ -35,6 +37,7 @@ export function UserSanctionForm({
   bannedUntil: string | null;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const fieldId = useId();
   const [duration, setDuration] = useState(DURATIONS[0].value);
   const [reason, setReason] = useState('');
@@ -63,6 +66,7 @@ export function UserSanctionForm({
 
     setPending(true);
     setError(null);
+    say(null);
     setResult(null);
 
     const selected = DURATIONS.find((option) => option.value === duration);

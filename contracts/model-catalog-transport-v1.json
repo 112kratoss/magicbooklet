@@ -25,7 +25,8 @@
         "description": "Contract fixture for schema-v1 clients.",
         "badge": "New",
         "recommended": true,
-        "sortOrder": 0
+        "sortOrder": 0,
+        "about": "Future Labs pictures and edits from text or up to four references"
       }
     ],
     "nextCursor": null
@@ -37,6 +38,7 @@
     "models": [
       {
         "id": "future-image-model",
+        "maker": "Future Labs",
         "kind": "image",
         "displayName": "Future Image Model",
         "description": "Contract fixture for schema-v1 clients.",

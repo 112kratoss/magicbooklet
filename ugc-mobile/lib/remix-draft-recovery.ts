@@ -99,18 +99,19 @@ function hasExpiredLink(draft: CreationDraft, { now, storageBaseUrl }: Reference
  * the source too: reading it again is the only way to a fresh link for media
  * someone else owns.
  *
- * So does a video draft holding a clip without a handle of its own while its
- * words mention one that nothing it holds answers to: until 2026-10-30 a restore
- * gave every clip none, though a Kling 3.0 run keeps the handle its prompt
- * mentions each clip by, and such a session was resumed as saved, held for good.
- * The catalog names such a clip as the draft lands on Kling 3.0, before its
- * source is read, so a clip under a stand-in (`handleStandIn`) still counts.
+ * So does a video draft holding a clip or a track without a handle of its own
+ * while its words mention one that nothing it holds answers to: a restore gave
+ * every clip none until 2026-10-30, and every track none until models took tracks
+ * by name, though a run keeps the handle its prompt mentions each by, and such a
+ * session was resumed as saved, held for good. The catalog names such a clip as the draft lands on a
+ * model that takes it by one, before its source is read, so a clip or a track
+ * under a stand-in (`handleStandIn`) still counts.
  */
 export function needsRemixReferenceRecovery(draft: CreationDraft, clock?: ReferenceLinkClock): boolean {
   // The source could not read what it keeps back (2026-11-03 re-review): read again, whatever the words say.
   if (draft.inputSlotsUnread === true) return true;
   if (clock && hasExpiredLink(draft, clock)) return true;
-  if (draft.tool === 'video' && missesClipHandles(draft)) return true;
+  if (draft.tool === 'video' && missesMediaHandles(draft)) return true;
   return missesReferences(draft);
 }
 
@@ -122,21 +123,25 @@ function slotHandles(draft: CreationDraft): Set<string> {
 /**
  * A saved restore whose rail came back empty while its prompt still mentions what was on it. A
  * mention of an empty slot is not one: the source never gives that input, and its box asks for the
- * remixer's own, so reading the source again on every visit would bring nothing back.
+ * remixer's own, so reading the source again on every visit would bring nothing back. Nor is a
+ * mention of a track the draft holds.
  */
 function missesReferences(draft: CreationDraft): boolean {
   if (draft.tool === 'motion' || draft.references.length > 0) return false;
   if (draft.tool === 'video' && (draft.startFrame || draft.endFrame || draft.referenceVideos.length > 0 || videoSubjects(draft).length > 0)) return false;
-  const waiting = slotHandles(draft);
-  return extractPromptHandles(draft.prompt).some((handle) => !waiting.has(handle));
+  const answered = new Set<string | undefined>([
+    ...slotHandles(draft),
+    ...(draft.tool === 'video' ? draft.referenceAudios.map((track) => track.handle) : []),
+  ]);
+  return extractPromptHandles(draft.prompt).some((handle) => !answered.has(handle));
 }
 
 /**
- * A clip without a handle of its own (none, or a stand-in the app made up for it), beside words (the
- * prompt or a shot) that mention one nothing in the draft answers to, an empty slot included.
+ * A clip or a track without a handle of its own (none, or a stand-in the app made up for it), beside
+ * words (the prompt or a shot) that mention one nothing in the draft answers to, an empty slot included.
  */
-function missesClipHandles(draft: VideoCreationDraft): boolean {
-  if (!draft.referenceVideos.some((clip) => !clip.handle || clip.handleStandIn)) return false;
+function missesMediaHandles(draft: VideoCreationDraft): boolean {
+  if (![...draft.referenceVideos, ...draft.referenceAudios].some((media) => !media.handle || media.handleStandIn)) return false;
   const held = new Set([...videoDraftHandles(draft), ...slotHandles(draft)]);
   return [...videoDraftMentionedHandles(draft)].some((handle) => !held.has(handle));
 }
@@ -198,13 +203,13 @@ function withReadInputs(draft: CreationDraft, restored: CreationDraft): Creation
  * settings stay, and so does every edit made since, removals included.
  *
  * Media still in the draft take the source's fresh link and nothing else, but
- * for a clip without a handle of its own: it takes back the handle its source
- * kept (never one the restore made up for it), unless something in the draft
- * answers to it by now. A clip under a stand-in (`handleStandIn`: named by the
- * catalog as the draft landed on Kling 3.0, before the source was read) takes it
+ * for a clip or a track without a handle of its own: it takes back the handle its
+ * source kept (never one the restore made up for it), unless something in the
+ * draft answers to it by now. One under a stand-in (`handleStandIn`: named by the
+ * catalog as the draft landed on its model, before the source was read) takes it
  * back over the stand-in only where the words mention it and not the stand-in.
  * Either way the recovery settles a stand-in the source answered for: one it
- * leaves is the clip's own from then on. A clip the source left out (it could
+ * leaves is its own from then on. A clip the source left out (it could
  * not sign it this time) keeps its mark, so a later visit can still give it its
  * handle. A handle the creator gave stays. Missing images come back only while
  * the prompt still mentions them. A session saved before remixes had empty
@@ -217,7 +222,7 @@ export function recoverRemixReferences(current: CreationDraft, restored: Creatio
   const renewed = mapDraftMedia(withSourceSlots(withReadInputs(current, restored), restored), (media) => {
     const match = sourceMedia.find((candidate) => isSameMedia(media, candidate));
     const url = match?.url && match.url !== media.url ? match.url : media.url;
-    const sourceHandle = media.kind === 'video' && match?.handle && !match.handleStandIn ? match.handle : null;
+    const sourceHandle = media.kind !== 'image' && match?.handle && !match.handleStandIn ? match.handle : null;
     const replaces = !media.handle
       || (Boolean(media.handleStandIn) && !mentioned.has(media.handle) && Boolean(sourceHandle && mentioned.has(sourceHandle)));
     const keptHandle = sourceHandle && replaces && !taken.has(sourceHandle) ? sourceHandle : null;

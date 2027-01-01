@@ -195,6 +195,21 @@ describe('remix input slots', () => {
     expect(remixInputSlotsByPlace([dance], null, { clipsTakeHandles: false })).toEqual({ placed: [], unplaced: [dance] });
   });
 
+  it('has no place for a track the prompt names on a model whose tracks take no handle', () => {
+    const song: RemixInputSlot = { id: 'slot-6', kind: 'audio', role: 'reference_audio', handle: '@song', name: 'Reference audio 1' };
+    const plainTrack: RemixInputSlot = { ...song, id: 'slot-7', handle: null, name: 'Reference audio 2' };
+    const roles = new Set<RemixInputSlot['role']>(['reference_video', 'reference_audio']);
+
+    expect(remixInputSlotsByPlace([dance, song, plainTrack], roles, { clipsTakeHandles: true, tracksTakeHandles: false }))
+      .toEqual({ placed: [dance, plainTrack], unplaced: [song] });
+    expect(remixInputSlotsByPlace([dance, song, plainTrack], roles, { clipsTakeHandles: true, tracksTakeHandles: true }))
+      .toEqual({ placed: [dance, song, plainTrack], unplaced: [] });
+    // Each kind by its own flag: tracks that take none say nothing of the clips.
+    expect(remixInputSlotsByPlace([dance, song], roles, { clipsTakeHandles: false, tracksTakeHandles: true }))
+      .toEqual({ placed: [song], unplaced: [dance] });
+    expect(remixInputSlotsByPlace([song], null)).toEqual({ placed: [song], unplaced: [] });
+  });
+
   // One rule for both creators (2026-11-03): the web kept a box its reference already answered, and
   // named a fill "Reference image 1" where the app named it "product".
   it('opens only the boxes nothing the remix holds answers', () => {
@@ -273,6 +288,22 @@ describe('remix input slots', () => {
       { handle: '@product', displayName: 'product' },
       { handle: '@dance', displayName: 'dance' },
     ]);
+    // What a client says of a reference it sends (a clip's kind) stays with it.
+    expect(withRemixSlotEnhancerReferences([{ handle: '@walk', displayName: 'Walk', kind: 'video' }], [], prompt))
+      .toEqual([{ handle: '@walk', displayName: 'Walk', kind: 'video' }]);
+    // A box says it is a clip or a track, as a client says it of one it sends, only where the chosen model
+    // reads that kind by its number: a dropped "@dance" came back as an order to preserve the whole clip
+    // (2026-12-28 review). Kling 3.0's clips are named elements, as pictures are.
+    const voice: RemixInputSlot = { id: 'slot-5', kind: 'audio', role: 'reference_audio', handle: '@voice', name: 'Reference audio 1' };
+    const told = (byNumber: { clips?: boolean; tracks?: boolean }) => (
+      withRemixSlotEnhancerReferences([], [product, dance, voice], '@product, @dance and @voice', byNumber)
+    );
+    expect(told({ clips: true, tracks: true })).toEqual([
+      { handle: '@product', displayName: 'product' },
+      { handle: '@dance', displayName: 'dance', kind: 'video' },
+      { handle: '@voice', displayName: 'voice', kind: 'audio' },
+    ]);
+    expect(told({ clips: false, tracks: true }).map((reference) => ('kind' in reference ? reference.kind : null))).toEqual([null, null, 'audio']);
     // A box the words do not mention has nothing to keep, and is no reference of the run.
     expect(withRemixSlotEnhancerReferences(sent, [product, dance], 'A bottle on @bottle_stand')).toEqual(sent);
     expect(withRemixSlotEnhancerReferences([], [backdrop], '@reference_image_2')).toEqual([]);

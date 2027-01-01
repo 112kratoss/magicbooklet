@@ -39,7 +39,8 @@ import PostRelativeTime from './PostRelativeTime';
 import PostResourceBundlePanel from './PostResourceBundlePanel';
 import { ownerFirstPaintRules } from './owner-first-paint';
 import { showRecipeJump } from './recipe-jump';
-import { buildRecipePanelProps, getRecipeRemixOffer } from './recipe-panel-props';
+import { buildRecipePanelProps, getPlatformRemixLabels,
+  getPlatformRemixOffer, getRecipeRemixOffer } from './recipe-panel-props';
 import ReportPostButton from './ReportPostButton';
 import ShowcaseDetailActions from './ShowcaseDetailActions';
 import ShowcaseDetailBackLink from './ShowcaseDetailBackLink';
@@ -263,6 +264,7 @@ export default function ShowcaseDetailBody({
   const viewedCreation = isMultiCreation ? creationItems[mediaIndex]?.creation ?? null : null;
   const firstCreationId = (project ? projectShots : creationItems)
     .find((item) => item.creation)?.creation?.generationId ?? null;
+  const hasCreation = Boolean(detail.generationId) || isMultiCreation || firstCreationId !== null;
   const viewer = useShowcasePostViewer({
     postId: detail.id,
     creatorId: detail.creator.id,
@@ -271,7 +273,7 @@ export default function ShowcaseDetailBody({
     pageBundle: detail.resourceBundle,
     pageRemix,
     pageRemixCredit: detail.remixCredit ?? null,
-    hasCreation: Boolean(detail.generationId) || isMultiCreation || firstCreationId !== null,
+    hasCreation,
   });
   // For the owner, the visibility they just saved here: the cached page may not have caught up.
   const { bundle, lockedViewer, ownership, deliveryId, returnContext, visibility } = viewer;
@@ -470,9 +472,45 @@ export default function ShowcaseDetailBody({
       />
     </div>
   ) : null;
+  // A post made elsewhere (owner, 2026-12-24): it has no creation for a Remix of ours to start from,
+  // and where its recipe holds a remix link, that link is its Remix, on the platform that made it.
+  // The link is the recipe's, so it is offered as a creation's Remix is where the recipe holds it
+  // back: open for whoever has the recipe, locked with the recipe's price for everyone else.
+  // Only the post the server reads as media made elsewhere whose creator allows remixes
+  // (`unsupported`): a creation post whose creation was deleted has no creation on its row either,
+  // and reads `none`, as one whose creator switched remixes off does (review of #1180). A mature
+  // post made elsewhere reads `none` as well, so it has no such Remix, covered or revealed.
+  const madeElsewhere = !hasCreation && !project && pageRemix.remixCapability === 'unsupported';
+  const platformOffer = getPlatformRemixOffer({
+    madeElsewhere,
+    bundle,
+    // The picture in view: a remix link can be for chosen pictures, as the recipe's panel shows it.
+    mediaKey: creationItems[mediaIndex]?.mediaKey ?? null,
+  });
+  const platformRemix = platformOffer.remix;
+  // Everything that Remix can say on this post, so the row holds one width for it.
+  const platformRemixLabels = getPlatformRemixLabels({
+    madeElsewhere,
+    bundle,
+    mediaKeys: creationItems.flatMap((item) => (item.mediaKey ? [item.mediaKey] : [])),
+    madeWith: detail.sourceTool,
+  });
+  // The creator's own, while the page still holds the recipe everyone else reads: theirs, never
+  // offered to them, and its link comes only with their own read of it. Held, inert, until then,
+  // and let go when that read fails: the recipe's panel then says so and offers Try again, and a
+  // Remix that took no press, at full colour, stood beside it for good (review of #1180). A session
+  // check that has outlasted its deadline has failed nothing: the Remix goes on waiting for its
+  // answer as their Owner tools and a creation's Remix do (`creatorCheckOverdue`), where it went
+  // and came back, moving the row each time (second review of #1180).
+  const platformRemixHeldForCreator = viewerIsCreator
+    && creatorHold !== null
+    && !viewer.bundleReadFailed
+    && (platformRemix?.kind === 'free-recipe' || platformRemix?.kind === 'paid-recipe');
+  // Remix as it comes with a recipe this viewer has not got: a creation's, or a post made elsewhere's.
+  const recipeRemixOffer = remixOffer.recipeRemix ?? (viewerIsCreator ? null : platformOffer.recipeRemix);
   // A Remix the recipe locks, while a signed-in reader's own read of the recipe is out: the open one,
   // inert, neither priced nor taking the recipe on the way, until that read says which.
-  const remixWaitsForRead = recipeChecking && remixOffer.recipeRemix !== null;
+  const remixWaitsForRead = recipeChecking && recipeRemixOffer !== null;
   const engagementRow = (
     <ShowcaseDetailEngagementRow
       postId={detail.id}
@@ -480,7 +518,9 @@ export default function ShowcaseDetailBody({
       creatorId={detail.creator.id}
       title={displayTitle}
       shareDescription={shareDescription}
-      canRemix={!project && (viewer.remix.canRemix || remixWaitsForRead) && (!isMultiCreation || viewedCreation !== null)}
+      canRemix={!project
+        && (viewer.remix.canRemix || remixWaitsForRead || platformRemixHeldForCreator)
+        && (!isMultiCreation || viewedCreation !== null)}
       remixGenerationId={viewedCreation?.generationId ?? null}
       remixLabel={viewedCreation ? remixWithModelLabel(viewedCreation.modelLabel) : undefined}
       remixLabelChoices={isMultiCreation
@@ -493,10 +533,18 @@ export default function ShowcaseDetailBody({
       shareVisitCount={detail.shareVisitCount}
       showComments={commentsAreOpen}
       savesOpen={visibility !== 'unlisted'}
-      recipeRemix={project || remixWaitsForRead ? null : remixOffer.recipeRemix}
+      recipeRemix={project || remixWaitsForRead ? null : recipeRemixOffer}
       creatorRemixMark={recipeMark}
-      creatorCanRemix={!project && viewer.creatorRemix.canRemix}
-      remixHeld={ownership === 'owner-checking' || remixWaitsForRead}
+      // A post made elsewhere's Remix is the creator's too, once their own read of the recipe
+      // brings its link: drawn for them in the server's HTML as a creation's is, open and inert.
+      creatorCanRemix={!project && (viewer.creatorRemix.canRemix || platformRemix !== null)}
+      remixHeld={ownership === 'owner-checking' || remixWaitsForRead || platformRemixHeldForCreator}
+      platformRemix={platformRemix}
+      platformRemixLabels={platformRemixLabels}
+      onRecipeTaken={(taken) => {
+        viewer.applyBundleAccess(taken);
+        setRecipesTaken((count) => count + 1);
+      }}
     />
   );
 

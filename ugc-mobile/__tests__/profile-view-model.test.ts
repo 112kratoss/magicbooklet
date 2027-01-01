@@ -429,6 +429,19 @@ describe('profile view model media cards', () => {
       mediaUrl: 'https://cdn.example.com/post.mp4',
       mediaKind: 'video',
     }).isGridReady).toBe(false);
+    // A project's final cut is a fresh upload, so its poster is still being made when its publish
+    // lands on this grid: the page said "Active (2)" over one tile (simulator, 2026-12-23).
+    const cut = {
+      id: 'cut', url: 'https://cdn.example.com/cut.mp4', mediaKind: 'video' as const, contentType: 'video/mp4', originalName: 'cut.mp4', width: 1920, height: 1080,
+      durationSeconds: 177, sortOrder: 0, project: { shotCount: 3, hasFinalCut: true },
+    };
+    const project = { ...base, id: 'project', mediaUrl: cut.url, mediaKind: 'video' as const };
+    expect(ownerPostToProfileMediaCard({ ...project, mediaItems: [{ ...cut, previewStatus: 'pending' as const }] }))
+      .toMatchObject({ isGridReady: true, previewState: 'videoFallback', previewStatusLabel: 'Preparing…', isCoverOnItsWay: true });
+    expect(ownerPostToProfileMediaCard({ ...project, mediaItems: [{ ...cut, previewStatus: 'failed' as const }] }))
+      .toMatchObject({ isGridReady: true, previewStatusLabel: 'Preview unavailable', isCoverOnItsWay: false });
+    expect(ownerPostToProfileMediaCard({ ...project, mediaItems: [{ ...cut, previewStatus: 'ready' as const, previewUrl: 'https://cdn.example.com/cut.webp' }] }))
+      .toMatchObject({ isGridReady: true, previewState: 'videoPoster', isCoverOnItsWay: false });
     // Decision 10 (2026-10-17): a text post is labelled "Text", beside Image,
     // Video and Motion; "Prompt" names a real prompt only.
     expect(ownerPostToProfileMediaCard({

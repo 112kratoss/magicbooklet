@@ -2,9 +2,13 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { adminAlertWords } from '@/lib/admin-alert-words';
 import {
+  getBackendAlertDeliveryUrl,
+  getBackendAlertPushUserId,
   hasConfiguredBackendAlertDelivery,
   postBackendAlertEvent,
+  pushBackendAlert,
   shouldNotifyBackendAlertOk,
   type BackendAlertEventBody,
   type BackendAlertEventSeverity,
@@ -33,11 +37,13 @@ import {
  *    degraded `KIE_BALANCE_LOW` / `KIE_BALANCE_EXHAUSTED` alert and answers
  *    503, so the hourly backend-alert-watchdog workflow fails and GitHub mails
  *    the owner until the account is topped up (backend-alerts.ts);
- *  - pushed, when `BACKEND_ALERT_DELIVERY_URL` is set: one `backend_alerts`
- *    envelope per change of episode (opened, escalated to exhausted, and
- *    closed, the last only with `BACKEND_ALERT_DELIVERY_NOTIFY_OK=true`), all
- *    under one dedupe key per episode. The half-hourly summary push leaves the
- *    balance out, so it is never re-sent on every run.
+ *  - pushed, to the phones of `BACKEND_ALERT_PUSH_USER_ID` and to
+ *    `BACKEND_ALERT_DELIVERY_URL`, whichever is set: once per change of episode
+ *    (opened, escalated to exhausted, and closed, the last only with
+ *    `BACKEND_ALERT_DELIVERY_NOTIFY_OK=true`), the webhook's envelopes under one
+ *    dedupe key per episode. The half-hourly summary push leaves the episode
+ *    out, so it is never re-sent on every run, and carries a check that keeps
+ *    failing, which nothing here pushes.
  *
  * The state is the job's own run summary in `backend_job_runs`. A check reads
  * the newest one under the job lock and writes its own onto its run row before
@@ -100,6 +106,8 @@ export type KieBalanceAlertDelivery = {
   reason?: 'not_configured' | 'notify_ok_disabled' | 'failed';
   destinationHost?: string;
   responseStatus?: number;
+  /** The phones that took it. */
+  devices?: number;
   error?: string;
 };
 
@@ -392,7 +400,20 @@ function buildAlertEvent({
   };
 }
 
+/** The alert on a phone: what is wrong in the console's words, then the balance and what clears it. */
+function phoneContent(event: BackendAlertEventBody): { title: string; body: string } {
+  const alert = event.alerts[0];
+  return alert
+    ? { title: adminAlertWords(alert).title, body: alert.message }
+    : { title: event.delivery.title, body: event.delivery.summary };
+}
+
+/**
+ * Tells every destination that is set. Told once is told: when one takes it and
+ * another does not, a second try would tell the first again.
+ */
 async function deliverAlertEvent(
+  client: SupabaseClient,
   event: BackendAlertEventBody,
   options: { environment: NodeJS.ProcessEnv; fetcher?: typeof fetch },
 ): Promise<KieBalanceAlertDelivery> {
@@ -405,24 +426,20 @@ async function deliverAlertEvent(
     return { ...base, configured: true, delivered: false, reason: 'notify_ok_disabled' };
   }
 
-  try {
-    const receipt = await postBackendAlertEvent(event, options);
-    return {
-      ...base,
-      configured: true,
-      delivered: true,
-      destinationHost: receipt.destinationHost,
-      responseStatus: receipt.responseStatus,
-    };
-  } catch (error) {
-    return {
-      ...base,
-      configured: true,
-      delivered: false,
-      reason: 'failed',
-      error: errorMessage(error).slice(0, MAX_DELIVERY_ERROR_LENGTH),
-    };
-  }
+  const answers = await Promise.allSettled([
+    ...(getBackendAlertDeliveryUrl(options.environment) ? [postBackendAlertEvent(event, options)] : []),
+    ...(getBackendAlertPushUserId(options.environment) ? [pushBackendAlert(client, phoneContent(event), options)] : []),
+  ]);
+  const receipts = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
+  const failure = answers.find((answer) => answer.status === 'rejected');
+  return {
+    ...base,
+    configured: true,
+    delivered: receipts.length > 0,
+    ...Object.assign({}, ...receipts),
+    ...(receipts.length > 0 ? {} : { reason: 'failed' as const }),
+    ...(failure ? { error: errorMessage(failure.reason).slice(0, MAX_DELIVERY_ERROR_LENGTH) } : {}),
+  };
 }
 
 /**
@@ -560,7 +577,7 @@ export async function checkKieAccountBalance(
   let delivery: KieBalanceAlertDelivery | null = null;
 
   if (transition !== 'none') {
-    delivery = await deliverAlertEvent(buildAlertEvent({
+    delivery = await deliverAlertEvent(client, buildAlertEvent({
       checkedAt,
       dedupeKey: `${KIE_ACCOUNT_BALANCE_JOB_NAME}:${episodeStartedAt ?? checkedAt}`,
       episodeLevel,

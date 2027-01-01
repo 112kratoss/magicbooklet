@@ -152,7 +152,8 @@ import { newPostsProbeCategory, newestFeedPostIn, useNewPostsProbe } from '@/lib
 import { homeLaneSwapRestoreOffset, homeLaneSwapScrollOffset } from '@/lib/home-lane-swap-scroll';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { useAppShell } from '@/lib/use-content-frame';
-import { useWelcomePromise } from '@/lib/welcome-promise';
+import { useWelcomeOfferCredits } from '@/lib/welcome-offer';
+import { welcomeFreeCreditsLabel, welcomeSignInLabel } from '@/lib/welcome-popup-policy/welcome-offer';
 
 const LOAD_MORE_COOLDOWN_MS = 800;
 // Only the cards that can be on screen when a lane first lands rise into
@@ -181,8 +182,8 @@ export function HomeDashboard() {
   // The session the cards' pictures load `/api/media` with (`useMediaSource`),
   // so asking why one failed gets the answer the picture got.
   const mediaAccessToken = useAuthSession()?.access_token ?? null;
-  // Whether a signed-out visitor here may still be promised the welcome credits.
-  const welcomePromise = useWelcomePromise();
+  // The credits a signed-out visitor here may still be promised for signing up, or null.
+  const welcomeCredits = useWelcomeOfferCredits();
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
@@ -1420,6 +1421,8 @@ export function HomeDashboard() {
         onCommentControlRef={commentsPanel ? (node) => registerCommentControl(card.item.id, node) : undefined}
         onRemix={(generationId) => void remixItem(card.item, generationId ? { generationId } : {})}
         remixLoading={remixingItemId === card.item.id}
+        // A project's shots lead its Details.
+        onOpenShots={() => openCard(card, { initialPage: 'details' })}
         onShare={() => void shareItem(card.item)}
         onAssetPress={() => {
           recordResourceOpen(card.item);
@@ -1521,7 +1524,7 @@ export function HomeDashboard() {
                 credits={credits}
                 askToSignUp={signUpNeededToCreate({ credits, hasUser: Boolean(user) })}
                 signUpInRail={railShown}
-                promiseWelcomeCredits={welcomePromise}
+                welcomeCredits={welcomeCredits}
                 menuInHeader={shell.navigation === 'dock'}
                 onMenuPress={sideMenu.open}
                 onSearchPress={(from) => openSearchScreenFrom(from, 'button')}
@@ -1542,7 +1545,7 @@ export function HomeDashboard() {
               <HomeShelf
                 items={shelfItems}
                 isLoading={shelfQuery.isPending}
-                offerFreeToTry={!user && welcomePromise}
+                offerFreeToTry={!user && welcomeCredits !== null}
                 signsInFirst={!user}
                 horizontalPadding={horizontalPadding}
                 contentWidth={contentWidth}
@@ -1743,7 +1746,7 @@ function HomeTopBar({
   credits,
   askToSignUp,
   signUpInRail,
-  promiseWelcomeCredits,
+  welcomeCredits,
   menuInHeader,
   onMenuPress,
   onSearchPress,
@@ -1756,8 +1759,8 @@ function HomeTopBar({
    * bar does not make it twice, and has no balance to show in its place.
    */
   signUpInRail: boolean;
-  /** Whether that way in may still promise the welcome credits on this phone (`lib/welcome-promise.ts`). */
-  promiseWelcomeCredits: boolean;
+  /** The credits that way in promises on this phone, or null for no promise (`lib/welcome-offer.ts`). */
+  welcomeCredits: number | null;
   /**
    * The ☰ leads the row on the dock. Beside the rail or the sidebar the menu
    * is the navigation's, at its foot (`MagicSideRail`), and the header does
@@ -1813,7 +1816,7 @@ function HomeTopBar({
           // "Sign in" once an account has signed in on this phone (owner,
           // 2026-11-09: "Any sign-in ends it"; `lib/welcome-promise.ts`).
           <TopBarControl
-            accessibilityLabel={promiseWelcomeCredits ? 'Sign in for 25 free credits' : 'Sign in'}
+            accessibilityLabel={welcomeSignInLabel(welcomeCredits)}
             onPress={() => {
               haptic.light();
               openSignUpSheet(router, '/(tabs)');
@@ -1823,9 +1826,9 @@ function HomeTopBar({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Crown size={appTheme.icon.sm} color={theme.colors.commerce} fill={`${theme.colors.commerce}33`} />
               <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: '700' }}>
-                {promiseWelcomeCredits ? (
-                  <>Sign in · <Text style={{ color: theme.colors.primary, fontWeight: '800' }}>25 free credits</Text></>
-                ) : 'Sign in'}
+                {welcomeCredits === null ? 'Sign in' : (
+                  <>Sign in · <Text style={{ color: theme.colors.primary, fontWeight: '800' }}>{welcomeFreeCreditsLabel(welcomeCredits)}</Text></>
+                )}
               </Text>
             </View>
           </TopBarControl>

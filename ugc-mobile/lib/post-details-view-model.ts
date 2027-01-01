@@ -1,6 +1,7 @@
 import { isAppSourceToolLabel } from './app-source-tool';
 import { homeModelLabel } from './home-feed-view-model';
 import { formatCompactCount, formatRelativeTime } from './home-view-model';
+import { EDITED_FILM_MODEL } from './multi-creation-post-policy/multi-creation-post-policy';
 import { formatCreditAmount, formatUnlockCreditPrice } from './pricing';
 import type { ImmersivePostUnlockDetails, ImmersivePreviewItem } from './immersive-preview-view-model';
 import type { MarketplaceResourceDetail, PostResourceBundleResources } from './types';
@@ -160,7 +161,8 @@ export function buildGenerationStats(
   const stats: PostDetailsStat[] = [];
 
   const model = info.model?.trim();
-  if (model) stats.push({ label: 'Model', value: model });
+  // A film cut in the web's Edit was made by none, and its id is no name.
+  if (model && model !== EDITED_FILM_MODEL) stats.push({ label: 'Model', value: model });
 
   const duration = info.duration ?? 0;
   if (duration > 0) stats.push({ label: 'Duration', value: `${duration}s` });
@@ -270,6 +272,22 @@ export function retainedRecipeUnlock(
     resourceKinds: bundle.resourceKinds ?? [],
     allowRemix: Boolean(bundle.allowRemix),
   };
+}
+
+/**
+ * The listed recipe, once it has been read: whether it is free, and what it costs, as it is now. A
+ * creator can have changed it since the list was read, and the page sold one that had become free,
+ * and claimed as free one that had a price (review of #1209).
+ */
+export function unlockAsRead(
+  unlock: ImmersivePostUnlockDetails,
+  bundle: Pick<MarketplaceResourceDetail, 'accessMode' | 'priceUsdCents'> | null | undefined,
+): ImmersivePostUnlockDetails {
+  if (bundle?.accessMode === 'free' && unlock.accessMode === 'paid') return { ...unlock, accessMode: 'free', priceLabel: 'Free' };
+  if (bundle?.accessMode === 'paid' && unlock.accessMode === 'free') {
+    return { ...unlock, accessMode: 'paid', priceLabel: formatUnlockCreditPrice(bundle.priceUsdCents ?? 0) };
+  }
+  return unlock;
 }
 
 export type ResourceSectionState = 'none' | 'loading' | 'error' | 'locked' | 'unlocked';

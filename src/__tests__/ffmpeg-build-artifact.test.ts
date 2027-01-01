@@ -11,6 +11,7 @@ import {
   findInlinedRootPaths,
   findMissingRequiredFfmpegRoutes,
   traceContainsFfmpeg,
+  verifyCanvasBuildArtifact,
 } from '../../scripts/build/check-ffmpeg-build-artifact.mjs';
 
 describe('FFmpeg build artifact verification', () => {
@@ -114,5 +115,30 @@ describe('FFmpeg build artifact verification', () => {
         await rm(root, { recursive: true, force: true });
       }
     });
+  });
+});
+
+describe('the canvas films are drawn on', () => {
+  const MODULE = '../../../../node_modules/@napi-rs/canvas/js-binding.js';
+  const ENGINE = '../../../../node_modules/@napi-rs/canvas-linux-x64-gnu/skia.linux-x64-gnu.node';
+  const checked = async (routes: Record<string, string[]>) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'magicbooklet-canvas-traces-'));
+    try {
+      for (const [route, files] of Object.entries(routes)) {
+        await mkdir(path.join(root, route), { recursive: true });
+        await writeFile(path.join(root, route, 'route.js.nft.json'), JSON.stringify({ version: 1, files }));
+      }
+      return await verifyCanvasBuildArtifact(root).then(() => 'fine', (error: Error) => error.message);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  it('goes to their route with its engine, and to no other', async () => {
+    const film = 'api/cron/video-edit-film';
+    expect(await checked({ [film]: [MODULE, ENGINE], 'api/mcp': ['../../lib/x.js'] })).toBe('fine');
+    expect(await checked({ [film]: [MODULE], 'api/mcp': [] })).toMatch(/video-edit-film.*without its engine/u);
+    expect(await checked({ [film]: [] })).toMatch(/video-edit-film.*does not ship the canvas/u);
+    expect(await checked({ [film]: [MODULE, ENGINE], 'api/mcp': [MODULE, ENGINE] })).toMatch(/api\/mcp.*should not/u);
   });
 });

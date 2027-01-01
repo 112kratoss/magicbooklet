@@ -32,6 +32,16 @@ const flat = readPresetSummary(endpoints.getPreset.response.preset) as PresetSum
 const byLength = readPresetSummary(endpoints.getPreset.responseVariants.priceFollowsLength.preset) as PresetSummary;
 const [photoBox, clipBox] = flat.boxes;
 
+// The page asks a person about this company by name and names it on the run; without it every start
+// of such a template is refused.
+it('keeps the maker the server asks the app to name, and only a name a question can carry', () => {
+  const { preset } = endpoints.getPreset.responseVariants.makerAskedAbout;
+  expect(readPresetSummary(preset)?.aiMaker).toBe('Future Labs');
+  expect(readPresetList({ presets: [preset] })[0].aiMaker).toBe('Future Labs');
+  expect(readPresetSummary({ ...preset, aiMaker: 'Two\nlines' })).not.toHaveProperty('aiMaker');
+  expect(flat).not.toHaveProperty('aiMaker');
+});
+
 const photo: PresetPickedFile = { uri: 'file:///me.jpg', kind: 'image', mimeType: 'image/jpeg', fileName: 'me.jpg', sizeBytes: 1000, durationSeconds: null };
 const clip = (durationSeconds: number | null): PresetPickedFile => ({
   uri: 'file:///clip.mp4', kind: 'video', mimeType: 'video/mp4', fileName: 'clip.mp4', sizeBytes: 5000, durationSeconds,

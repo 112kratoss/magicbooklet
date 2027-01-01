@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
-import { ImageIcon, Play } from 'lucide-react';
+import { ImageIcon, Music2, Play } from 'lucide-react';
 
 import { StudioElementHandle } from '@/components/CreatorStudio';
 import { extractPromptHandles } from '@/lib/image-elements';
@@ -12,8 +12,8 @@ export type CreatorMentionSuggestion = {
   id: string;
   displayName: string;
   handle: string;
-  kind?: 'image' | 'video';
-  /** The picture, or the clip whose first moment is shown. */
+  kind?: 'image' | 'video' | 'audio';
+  /** The picture, or the clip whose first moment is shown. A track has none. */
   previewUrl?: string | null;
 };
 
@@ -322,11 +322,12 @@ export function CreatorMentionMenu<T extends CreatorMentionSuggestion>({
   );
 }
 
-/** A row's picture, or its clip's first moment, small and still. */
-function MentionPreview({ kind = 'image', src }: { kind?: 'image' | 'video'; src?: string | null }) {
+/** A row's picture, or its clip's first moment, small and still. A track, which has nothing to see, is a note. */
+function MentionPreview({ kind = 'image', src }: { kind?: 'image' | 'video' | 'audio'; src?: string | null }) {
+  const Empty = kind === 'audio' ? Music2 : ImageIcon;
   return (
     <span aria-hidden className="relative block h-10 w-10 shrink-0 overflow-hidden rounded-ui-sm border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-inset)]">
-      {src ? (
+      {src && kind !== 'audio' ? (
         kind === 'video' ? (
           <video src={`${src}#t=0.1`} preload="metadata" muted playsInline className="h-full w-full object-cover" />
         ) : (
@@ -335,7 +336,7 @@ function MentionPreview({ kind = 'image', src }: { kind?: 'image' | 'video'; src
           <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
         )
       ) : (
-        <ImageIcon className="absolute inset-0 m-auto h-4 w-4 text-[var(--ui-text-faint)]" />
+        <Empty className="absolute inset-0 m-auto h-4 w-4 text-[var(--ui-text-faint)]" />
       )}
       {kind === 'video' ? <Play className="absolute bottom-0.5 right-0.5 h-3 w-3 text-white/90" /> : null}
     </span>

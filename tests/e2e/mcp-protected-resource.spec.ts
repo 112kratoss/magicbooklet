@@ -16,7 +16,7 @@ test('the MCP server publishes its protected-resource metadata and challenges an
     authorization_servers: [BASE],
     bearer_methods_supported: ['header'],
     resource_name: 'Magic Booklet MCP server',
-    resource_documentation: `${BASE}/developers/mcp`,
+    resource_documentation: `${BASE}/mcp`,
   };
 
   // No timeout of their own: the first request for each route waits for its compile

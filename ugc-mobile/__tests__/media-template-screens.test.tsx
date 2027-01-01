@@ -14,6 +14,7 @@ const routerState = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 const authState = vi.hoisted(() => ({
   api: {
     listMediaTemplates: vi.fn(),
+    listPresets: vi.fn(),
     getTemplateRun: vi.fn(),
     getMediaTemplate: vi.fn(),
     startTemplateRun: vi.fn(),
@@ -174,6 +175,7 @@ vi.mock('@/lib/template-run-resume', () => resumeState);
 // A tablet's window: 120pt of margin on each side of the readable column.
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 120 }) }));
 
+import { forgetShownStudioTemplatesForTests } from '../lib/shown-studio-templates';
 import { MediaTemplateCatalogScreen, MediaTemplateDetailScreen, MediaTemplateRunScreen } from '../components/media-template-screens';
 import animeStudioPoster from '../assets/images/anime-studio-poster.jpg';
 import inTheHoodPoster from '../assets/images/in-the-hood-poster.jpg';
@@ -826,6 +828,40 @@ describe('the catalog (01-5)', () => {
     const card = tree.root.findAll(({ props }) => typeof props.onPress === 'function' && /^In the Hood\. .+ Make a clip$/.test(String(props.accessibilityLabel)))[0];
     await renderer.act(async () => { (card.props.onPress as () => void)(); });
     expect(routerState.push).toHaveBeenLastCalledWith('/templates/in-the-hood');
+  });
+
+  describe('what an operator switched off (owner, 2026-12-31)', () => {
+    const cards = (tree: renderer.ReactTestRenderer) => hosts(tree, 'bundled-clip-loop').map(({ props }) => props.clip);
+    const says = (tree: renderer.ReactTestRenderer, title: string) => tree.root.findAll((node) => node.props.title === title).length > 0;
+    beforeEach(() => {
+      forgetShownStudioTemplatesForTests();
+      authState.api.listMediaTemplates.mockResolvedValue(page('first', []));
+    });
+
+    it('draws only the studio cards the server says are on', async () => {
+      authState.api.listPresets.mockResolvedValue({ presets: [], studioTemplates: ['in-the-hood', 'manga-to-anime', 'made-by-a-later-build'] });
+      const tree = await mountCatalog();
+      expect(cards(tree)).toEqual([inTheHoodLoop]);
+      expect(says(tree, 'No templates right now')).toBe(false);
+    });
+
+    it('says so when every one is off', async () => {
+      authState.api.listPresets.mockResolvedValue({ presets: [], studioTemplates: [] });
+      const tree = await mountCatalog();
+      expect(cards(tree)).toEqual([]);
+      expect(says(tree, 'No templates right now')).toBe(true);
+    });
+
+    it('draws none until the first answer, so none has to be taken away again', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      authState.api.listPresets.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const tree = await mountCatalog();
+      expect(cards(tree)).toEqual([]);
+      expect(says(tree, 'No templates right now')).toBe(false);
+      await renderer.act(async () => { answer({ presets: [], studioTemplates: ['anime-studio'] }); });
+      await flush();
+      expect(cards(tree)).toEqual([animeStudioLoop]);
+    });
   });
 
   it('keeps to the readable column on a wide window, where the preview is a shape and not a height', async () => {

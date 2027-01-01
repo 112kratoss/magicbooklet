@@ -2136,6 +2136,39 @@ describe('ProfileDashboard media tiles routing', () => {
 
   });
 
+  // A project's final cut has only just gone up when its publish lands on this grid (owner, 2026-12-23).
+  it('draws a project whose cover is still being made on a quiet plate, under its count and no shade', () => {
+    const project = (over: object) => ({
+      ...queryState.ownerPosts[0],
+      id: 'fresh-project',
+      title: 'The film',
+      mediaUrl: 'cut.mp4',
+      mediaKind: 'video',
+      mediaItems: [{ id: 'cut', url: 'cut.mp4', mediaKind: 'video', project: { shotCount: 24, hasFinalCut: true }, ...over }],
+    });
+    const draw = (post: object) => {
+      queryState.ownerPosts = [post as never];
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => { tree = renderer.create(<ProfileDashboard initialTab="Posts" />); });
+      return tree!;
+    };
+
+    const waiting = draw(project({}));
+    const [plate] = findViewByTestId(waiting.root, 'profile-cover-on-its-way');
+    expect(plate.findAll((node) => String(node.type) === 'text').map((node) => node.props.children)).toEqual(['Preparing…']);
+    expect(findViewByTestId(waiting.root, 'profile-video-preview-fallback')).toHaveLength(0);
+    const shades = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'linear-gradient' && node.props.colors?.length === 3).length;
+    const shadesWhileWaiting = shades(waiting);
+
+    const ready = draw(project({ previewUrl: 'cut.webp' }));
+    expect(findViewByTestId(ready.root, 'profile-cover-on-its-way')).toHaveLength(0);
+    expect(shades(ready)).toBe(shadesWhileWaiting + 1);
+    // One that could not be made says so, and is not waited for.
+    const failed = draw(project({ previewStatus: 'failed' }));
+    expect(findViewByTestId(failed.root, 'profile-cover-on-its-way')).toHaveLength(0);
+    expect(findViewByTestId(failed.root, 'profile-video-preview-fallback')).toHaveLength(1);
+  });
+
   it('draws a play plate for a creation video with no poster, without streaming the clip', () => {
     queryState.generations = [
       {

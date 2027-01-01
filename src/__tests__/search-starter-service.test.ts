@@ -252,6 +252,12 @@ describe('search starter service', () => {
     expect(answer.entities.map((entity) => entity.query)).toEqual(['tool 2']);
   });
 
+  it('leaves out the films cut in Edit, whose id stands where a model’s would be', async () => {
+    const entities = [entityRow(1, { kind: 'model', key: 'magicbooklet-edit', label: 'magicbooklet-edit', query: 'magicbooklet-edit' }), entityRow(2)];
+    const { createServiceClient } = clientAnswering({ data: { entities, creators: [], searches: [], periods: ALL_TIME }, error: null });
+    expect((await getSearchStarter({ viewerUserId: null }, { createServiceClient })).entities.map(({ key }) => key)).toEqual(['tool-2']);
+  });
+
   it('keeps an entity whose query the route searches as it is', async () => {
     const { createServiceClient } = clientAnswering({
       data: {

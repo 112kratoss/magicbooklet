@@ -34,6 +34,10 @@ describe('descriptor-driven affordances', () => {
     expect(fromDescriptor.elements.maxNamed, `${modelId} elements.maxNamed`).toBe(fromFallback.elements.maxNamed);
     expect(fromDescriptor.referenceVideos.max, `${modelId} referenceVideos`).toBe(fromFallback.referenceVideos.max);
     expect(fromDescriptor.referenceAudios.max, `${modelId} referenceAudios`).toBe(fromFallback.referenceAudios.max);
+    expect(fromDescriptor.referenceVideos.takesNames, `${modelId} referenceVideos.takesNames`)
+      .toBe(fromFallback.referenceVideos.takesNames);
+    expect(fromDescriptor.referenceAudios.takesNames, `${modelId} referenceAudios.takesNames`)
+      .toBe(fromFallback.referenceAudios.takesNames);
     expect(fromDescriptor.frames.end, `${modelId} frames.end`).toBe(fromFallback.frames.end);
     expect(fromDescriptor.frames.startRequired, `${modelId} startRequired`).toBe(fromFallback.frames.startRequired);
     expect(fromDescriptor.namedVideoElements.enabled, `${modelId} namedVideoElements`).toBe(fromFallback.namedVideoElements.enabled);
@@ -42,6 +46,25 @@ describe('descriptor-driven affordances', () => {
       .toBe(fromFallback.referenceVideos.maxDurationSeconds);
     expect(fromDescriptor.inputChoice.referencesBudget, `${modelId} referencesBudget`)
       .toEqual(fromFallback.inputChoice.referencesBudget);
+  });
+
+  it.each(videoModelIds)('%s: a clip and a track take a name wherever the model takes them', (modelId) => {
+    // Owner, 2026-12-28: "Build for all". Kling 3.0's clips are named elements, a slot of their own.
+    const affordances = getVideoInputAffordances(descriptorFor(modelId), modelId, { referenceMode: 'elements' });
+    expect(affordances.referenceVideos.takesNames).toBe(affordances.referenceVideos.max > 0);
+    expect(affordances.referenceAudios.takesNames).toBe(affordances.referenceAudios.max > 0);
+  });
+
+  it('takes no name for a clip or a track while the published release says none', () => {
+    // The code ships before the release that names them, and a rollback takes the names away again.
+    const published = structuredClone(descriptorFor('happywan')!);
+    for (const slot of published.inputModes!.flatMap((mode) => mode.slots)) {
+      if (slot.kind !== 'image') delete slot.supportsNaming;
+    }
+    const affordances = getVideoInputAffordances(published, 'happywan', { referenceMode: 'elements' });
+    // It takes as many of each as it does with names.
+    expect(affordances.referenceVideos).toMatchObject({ max: published.inputs.videoReferences!.max, takesNames: false });
+    expect(affordances.referenceAudios).toMatchObject({ max: published.inputs.audioReferences!.max, takesNames: false });
   });
 
   it.each(videoModelIds)('%s: reference capacity is reachable from the default state', (modelId) => {
@@ -164,7 +187,7 @@ describe('descriptor-driven affordances', () => {
       };
 
       expect(videoModelIds.filter((modelId) => takes(modelId) === '- - -').sort())
-        .toEqual(['hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'kling-4.5-preview', 'ltx-2.5-fast', 'ltx-2.5-pro', 'pixverse-v6-max']);
+        .toEqual(['hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'ltx-2.5-fast', 'ltx-2.5-pro', 'pixverse-v6-max']);
       expect(videoModelIds.filter((modelId) => takes(modelId) === 'images - -')).toEqual(expect.arrayContaining(['seedance-1.5-pro', 'kling-o3', 'veo-3.1']));
       expect(videoModelIds.filter((modelId) => takes(modelId) === 'images clips -')).toEqual(['gemini-omni-video', 'gemini-omni-1.1-flash']);
       expect(videoModelIds.filter((modelId) => takes(modelId) === 'images clips tracks')).toEqual(expect.arrayContaining(['seedance-2', 'wan-2.7', 'minimax-h3']));

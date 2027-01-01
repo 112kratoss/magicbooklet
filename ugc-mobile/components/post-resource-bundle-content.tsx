@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -13,7 +14,7 @@ import {
   TextQuote,
   Workflow,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { ResourceAction } from '@/components/resource-action';
@@ -21,6 +22,7 @@ import { ResourcePrompt } from '@/components/resource-prompt';
 import { FeedMediaFrame } from '@/components/feed-media-frame';
 import { PagerRowScrollView } from '@/components/pager-row-scroll-view';
 import { PostResourceReferences } from '@/components/post-resource-references';
+import { SecondaryButton } from '@/components/ui';
 import { creatorAuthoredDescription } from '@/lib/post-resource-bundle-view-model';
 import {
   describeRecipeCardPreview,
@@ -56,8 +58,21 @@ type ResourceFileInput = {
   title: string;
 };
 
+/**
+ * A remix link the page leads to: its row, handed back so the page can scroll to it. The row then
+ * says the whole address, which is one the page's own button would not name, and which a screen
+ * reader is taken to (`addressRef`).
+ */
+export type RecipeLinkRow = { url: string; ref: RefObject<View | null>; addressRef: RefObject<Text | null> };
+
 type PostResourceBundleContentProps = {
   fileLoadingPath?: string | null;
+  /**
+   * A project's recipe (owner, 2026-12-23): its prompts carry the names of the shots they made, up
+   * to fifty of them. They are lines to open, and none says which output it applies to.
+   */
+  itemsNameOutputs?: boolean;
+  linkRow?: RecipeLinkRow | null;
   lockedPreview?: PostResourceBundleLockedPreview | null;
   mediaItems?: ShowcaseMediaItem[];
   onCopy?: (text: string) => Promise<void> | void;
@@ -85,8 +100,13 @@ type ResourceCard = RecipeReadingGroup<PostResourceItem, PostResourceSection> & 
 
 const ALL_SCOPE: PostResourceItemScope = { kind: 'all' };
 
+/** The prompts of a project drawn before "Show all", as on the web. */
+const PROMPTS_SHOWN_FIRST = 6;
+
 export function PostResourceBundleContent({
   fileLoadingPath = null,
+  itemsNameOutputs = false,
+  linkRow,
   lockedPreview,
   mediaItems = [],
   onCopy,
@@ -123,7 +143,7 @@ export function PostResourceBundleContent({
       setSelectedMediaKey(null);
     }
   }, [activeSelectedMediaKey, selectedMediaKey]);
-  const showMediaSelector = hasScopedContent && selectableMedia.length > 1;
+  const showMediaSelector = hasScopedContent && selectableMedia.length > 1 && !itemsNameOutputs;
 
   const selector = showMediaSelector ? (
     <ResourceMediaSelector
@@ -142,6 +162,7 @@ export function PostResourceBundleContent({
             {visibleCardPreviews.map((card) => (
               <LockedResourceCard
                 card={card}
+                itemsNameOutputs={itemsNameOutputs}
                 key={card.sectionId}
                 mediaItems={selectableMedia}
               />
@@ -209,7 +230,9 @@ export function PostResourceBundleContent({
         <UnlockedResourceGroup
           card={card}
           fileLoadingPath={fileLoadingPath}
+          itemsNameOutputs={itemsNameOutputs}
           key={card.id}
+          linkRow={linkRow}
           mediaItems={selectableMedia}
           onCopy={onCopy}
           onError={onError}
@@ -356,9 +379,11 @@ function ResourceMediaSelector({
 
 function LockedResourceCard({
   card,
+  itemsNameOutputs,
   mediaItems,
 }: {
   card: PostResourceCardPreview;
+  itemsNameOutputs: boolean;
   mediaItems: ShowcaseMediaItem[];
 }) {
   const theme = useAppTheme();
@@ -385,7 +410,7 @@ function LockedResourceCard({
           </View>
         ) : null}
       </View>
-      <ScopeSummary mediaItems={mediaItems} scope={card.scope} />
+      {itemsNameOutputs ? null : <ScopeSummary mediaItems={mediaItems} scope={card.scope} />}
     </View>
   );
 }
@@ -393,6 +418,8 @@ function LockedResourceCard({
 function UnlockedResourceGroup({
   card,
   fileLoadingPath,
+  itemsNameOutputs,
+  linkRow,
   mediaItems,
   onCopy,
   onError,
@@ -403,6 +430,8 @@ function UnlockedResourceGroup({
 }: {
   card: ResourceCard;
   fileLoadingPath: string | null;
+  itemsNameOutputs: boolean;
+  linkRow?: RecipeLinkRow | null;
   mediaItems: ShowcaseMediaItem[];
   onCopy?: (text: string) => Promise<void> | void;
   onError?: (message: string) => void;
@@ -418,6 +447,9 @@ function UnlockedResourceGroup({
   const itemCount = card.items.length + card.media.length;
   const subtitle = describeRecipeGroup(card);
   const description = creatorAuthoredDescription(card.kind === 'prompt' ? 'prompt' : undefined, card.section?.description);
+  const [showsAll, setShowsAll] = useState(false);
+  const asLines = itemsNameOutputs && card.items.length > 1;
+  const items = asLines && !showsAll ? card.items.slice(0, PROMPTS_SHOWN_FIRST) : card.items;
 
   return (
     <View style={{ borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderSubtle, backgroundColor: theme.colors.surface, padding: appTheme.spacing.card, gap: 12 }}>
@@ -439,19 +471,25 @@ function UnlockedResourceGroup({
           ) : null}
         </View>
       </View>
-      <ScopeSummary mediaItems={mediaItems} scope={card.scope} />
-      {card.items.map((item, index) => (
+      {itemsNameOutputs ? null : <ScopeSummary mediaItems={mediaItems} scope={card.scope} />}
+      {items.map((item, index) => asLines && item.type === 'prompt' && item.textContent?.trim() ? (
+        <PromptLine divided={index > 0} key={resourceItemKey(item)} name={item.title} onCopy={onCopy} text={item.textContent.trim()} />
+      ) : (
         <ResourceItemRow
           divided={index > 0}
           fileLoadingPath={fileLoadingPath}
           item={item}
           key={resourceItemKey(item)}
+          linkRow={linkRow}
           onCopy={onCopy}
           onOpenFile={onOpenFile}
           onOpenUrl={onOpenUrl}
           showTitle={shouldShowRecipeItemTitle({ title: card.title, itemCount }, item)}
         />
       ))}
+      {items.length < card.items.length ? (
+        <SecondaryButton label={`Show all ${card.items.length} prompts`} onPress={() => setShowsAll(true)} />
+      ) : null}
       {card.media.length > 0 && resolveFileUrl && onOpenUrl ? (
         <PostResourceReferences
           items={card.media}
@@ -470,6 +508,54 @@ function UnlockedResourceGroup({
   );
 }
 
+/** One shot's exact prompt under the shot's name, which opens it. */
+function PromptLine({ divided, name, onCopy, text }: {
+  divided: boolean;
+  name: string;
+  onCopy?: (text: string) => Promise<void> | void;
+  text: string;
+}) {
+  const theme = useAppTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ marginTop: divided ? 0 : -8, borderTopWidth: divided ? 1 : 0, borderTopColor: theme.colors.borderSubtle }}>
+      <Pressable
+        accessibilityLabel={name}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((value) => !value)}
+        style={({ pressed }) => ({
+          minHeight: appTheme.touch.default,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          opacity: pressed ? appTheme.opacity.pressed : 1,
+        })}
+      >
+        <Text numberOfLines={open ? undefined : 1} style={{ flex: 1, color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '800' }}>{name}</Text>
+        <View style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }}>
+          <ChevronDown size={appTheme.icon.sm} color={theme.colors.muted} />
+        </View>
+      </Pressable>
+      {open ? (
+        <View style={{ gap: 8, paddingBottom: 12 }}>
+          <Text selectable style={{ color: theme.colors.textSecondary, ...appTheme.type.bodySm }}>{text}</Text>
+          {onCopy ? (
+            <View style={{ flexDirection: 'row' }}>
+              <ResourceAction
+                confirmLabel="Copied"
+                icon={<Copy size={appTheme.icon.xs} color={theme.colors.success} />}
+                label="Copy prompt"
+                onPress={() => onCopy(text)}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /**
  * One resource, laid out flat inside its group: what it is, then what it
  * says, then what can be done with it. No box of its own — the group is the
@@ -479,6 +565,7 @@ function ResourceItemRow({
   divided,
   fileLoadingPath,
   item,
+  linkRow,
   onCopy,
   onOpenFile,
   onOpenUrl,
@@ -487,6 +574,7 @@ function ResourceItemRow({
   divided: boolean;
   fileLoadingPath: string | null;
   item: PostResourceItem;
+  linkRow?: RecipeLinkRow | null;
   onCopy?: (text: string) => Promise<void> | void;
   onOpenFile?: (file: ResourceFileInput) => Promise<void> | void;
   onOpenUrl?: (url: string) => Promise<void> | void;
@@ -502,8 +590,11 @@ function ResourceItemRow({
   const hasHeading = showTitle || Boolean(item.description) || Boolean(meta);
   const hasActions = Boolean((textContent && onCopy) || (externalUrl && onOpenUrl) || (storagePath && onOpenFile));
 
+  const ledTo = linkRow && item.type === 'remix_link' && externalUrl === linkRow.url ? linkRow : null;
+
   return (
     <View
+      ref={ledTo?.ref}
       style={{
         gap: 9,
         paddingTop: divided ? 12 : 0,
@@ -532,6 +623,9 @@ function ResourceItemRow({
         <Text selectable style={{ color: theme.colors.textSecondary, ...appTheme.type.bodySm }}>
           {textContent}
         </Text>
+      ) : null}
+      {ledTo ? (
+        <Text ref={ledTo.addressRef} selectable style={{ color: theme.colors.text, ...appTheme.type.bodySm }}>{ledTo.url}</Text>
       ) : null}
       {/* A workflow snapshot on its own draws nothing, as on web: neither
           client can open one (web shows a workflow only by its share link),

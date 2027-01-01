@@ -1,3 +1,4 @@
+import { BackendAlertDeliveryError } from '@/lib/backend-alert-delivery-error';
 import { MobilePushMaintenanceError } from '@/lib/mobile-push-maintenance-error';
 import { ReferralRewardReconciliationError } from '@/lib/referral-reward-reconciliation';
 import { hasPendingUploadedMediaMaintenance, processUploadedMediaMaintenance } from '@/lib/uploaded-media-maintenance';
@@ -411,7 +412,9 @@ async function runManagedBackendJob<TSummary>({
     };
     } catch (error) {
       const finishedAtMs = Date.now();
-      const partialSummary = error instanceof MobilePushMaintenanceError || error instanceof ReferralRewardReconciliationError ? error.summary : undefined;
+      const partialSummary = error instanceof MobilePushMaintenanceError
+        || error instanceof ReferralRewardReconciliationError
+        || error instanceof BackendAlertDeliveryError ? error.summary : undefined;
       if (currentServiceClient) {
         await finishBackendJobRun(currentServiceClient, jobRun, {
           status: 'failed',

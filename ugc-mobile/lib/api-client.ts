@@ -86,6 +86,7 @@ import type {
   SearchSuggestResponse,
   PublicSearchSort,
   PublicSearchType,
+  SaveProjectResponse,
   ShareChannel,
   UndoFeedFeedbackRequest,
   UndoFeedFeedbackResponse,
@@ -107,6 +108,7 @@ import {
   type CatalogGenerationRequest,
   type GenerationModelCatalog,
   type GenerationModelQuote,
+  type GenerationModelQuoteBatch,
   type GenerationModelQuoteRequest,
 } from './generation-model-catalog';
 import {
@@ -116,6 +118,7 @@ import {
   type TemplateReportReason,
 } from './media-templates';
 import type { CreatorPayoutMethod } from './creator-payout-policy/creator-payout-policy';
+import type { ProjectEditBody } from './post-project-policy/post-project-policy';
 import type { PostCreationDraftResponse } from './post-together-composer';
 import type {
   SupportConversationResponse,
@@ -155,6 +158,7 @@ import type {
   presetStartBody,
 } from './preset-policy/preset-policy';
 import { ANIME_STUDIO_TEMPLATE_ID, studioPath, type AnimeStudioSettings } from './anime-studio-policy/anime-studio-policy';
+import { WELCOME_OFFER_PATH, type WelcomeOffer } from './welcome-popup-policy/welcome-offer';
 
 export class ApiError extends Error {
   constructor(
@@ -875,11 +879,17 @@ function createMobileRequestId(): string {
   return createGenerationIdempotencyKey('mobile');
 }
 
-function generationStartInit(body: unknown, prefix: string, idempotencyKey?: string): RequestInit {
+/**
+ * `aiMaker` is who makes the run's model, sent once the person has allowed sharing with it
+ * (`ai-data-consent.ts`): the server starts no run on a maker that joined late without it
+ * (`src/lib/app-model-maker-consent.ts`).
+ */
+function generationStartInit(body: unknown, prefix: string, idempotencyKey?: string, aiMaker?: string | null): RequestInit {
   return {
     method: 'POST',
     headers: {
       'Idempotency-Key': idempotencyKey ?? createGenerationIdempotencyKey(prefix),
+      ...(aiMaker ? { 'x-magicbooklet-ai-maker': encodeURIComponent(aiMaker) } : {}),
     },
     body: JSON.stringify(body),
   };
@@ -1437,6 +1447,9 @@ export function createApiClient({
     updateOnboardingState: (body: { status?: OnboardingStatus; goal?: OnboardingGoal | null }) =>
       request<OnboardingStateResponse>('/api/onboarding/state', { method: 'PATCH', body: JSON.stringify(body) }),
     getWelcomeCredits: () => request<WelcomeCreditResponse>('/api/credits/welcome'),
+    // What signing up gives, the same for everyone: sent without the session
+    // token, so the edge may answer it.
+    getWelcomeOffer: () => request<WelcomeOffer>(WELCOME_OFFER_PATH, {}, { auth: false }),
     claimWelcomeCredits: () => request<WelcomeCreditResponse>('/api/credits/welcome/claim', {
       method: 'POST',
       body: JSON.stringify({ sourceSurface: 'mobile' }),
@@ -1677,8 +1690,7 @@ export function createApiClient({
       request(`/api/generations/${generationId}/archive`, { method: 'POST' }),
     restoreGeneration: (generationId: string) =>
       request(`/api/generations/${generationId}/restore`, { method: 'POST' }),
-    // A Seedance 2.5 preview's finish (`lib/seedance-preview/`): the 1080p and 4K renders on
-    // offer with their prices, then the one the person chose, priced at most as shown.
+    // A preview's finish (`lib/seedance-preview/`): the renders on offer with their prices, then the one the person chose, priced at most as shown.
     getSeedancePreviewFinish: async (generationId: string): Promise<SeedancePreviewFinishOffer> => {
       const body = await request<unknown>(`/api/generations/${encodeURIComponent(generationId)}/finish`);
       const offer = parseSeedancePreviewFinishOffer(body);
@@ -2064,9 +2076,13 @@ export function createApiClient({
       }),
     publishGeneration: (body: Record<string, unknown>) =>
       request<CreatePostResponse>('/api/showcase/publish', { method: 'POST', body: JSON.stringify(body) }),
-    // The composer's read of the creations chosen for one post, through the publish's own checks.
-    getPostCreationDraft: (generationIds: readonly string[]) =>
-      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({ generationIds: generationIds.join(',') })}`),
+    // The composer's read of the creations chosen for one post, through the publish's own checks. A
+    // project's editor asks as one: up to 50, and those it cannot hold are named (`leftOut`).
+    getPostCreationDraft: (generationIds: readonly string[], options: { project?: boolean } = {}) =>
+      request<PostCreationDraftResponse>(`/api/posts/creation-draft${buildQuery({
+        project: options.project ? '1' : undefined,
+        generationIds: generationIds.join(','),
+      })}`),
     /**
      * `idempotencyKey` is the composed post's key (`lib/post-create-key.ts`): the server makes the
      * post under it and answers a retry with that post, so a lost answer pressed again makes one.
@@ -2154,6 +2170,14 @@ export function createApiClient({
         body: JSON.stringify(body),
         signal,
       }, { auth: false }),
+    // Many runs in one request, for a list of prices: at most `GENERATION_MODEL_QUOTE_BATCH_MAX`,
+    // each answered in its place, and without the token as the single quote is.
+    quoteGenerationModels: (quotes: GenerationModelQuoteRequest[], signal?: AbortSignal) =>
+      request<GenerationModelQuoteBatch>('/api/generation-models/quotes', {
+        method: 'POST',
+        body: JSON.stringify({ quotes }),
+        signal,
+      }, { auth: false }),
     // One-tap templates (`preset-policy/`, docs/plans/one-tap-templates-plan-2026-11-30.md): the
     // templates live in the app, one template (a staged `version` for its testers, who send their
     // token), the price of the person's own clip, and the run, sent as the creators' starts are.
@@ -2170,10 +2194,10 @@ export function createApiClient({
         body: JSON.stringify(body),
         signal,
       }),
-    startPresetRun: (slug: string, body: ReturnType<typeof presetStartBody>, idempotencyKey?: string) =>
+    startPresetRun: (slug: string, body: ReturnType<typeof presetStartBody>, idempotencyKey?: string, aiMaker?: string | null) =>
       request<PresetStartResponse>(
         `/api/presets/${encodeURIComponent(slug)}/runs`,
-        generationStartInit(body, 'preset', idempotencyKey),
+        generationStartInit(body, 'preset', idempotencyKey, aiMaker),
         GENERATION_START_REQUEST_OPTIONS,
       ),
     // Anime Studio (`anime-studio-policy/`, docs/plans/anime-studio-plan-2026-12-21.md): the price of
@@ -2200,10 +2224,10 @@ export function createApiClient({
       request<{ run?: unknown }>(studioPath(`/api/anime-studio/runs/${encodeURIComponent(runId)}/resume`, template), { method: 'POST' }),
     ...(catalogSchemaVersion >= 2
       ? {
-          startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string) =>
+          startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string, aiMaker?: string | null) =>
             request<GenerationStartResponse>(
               '/api/generations',
-              generationStartInit(body, body.kind, idempotencyKey),
+              generationStartInit(body, body.kind, idempotencyKey, aiMaker),
               GENERATION_START_REQUEST_OPTIONS,
             ),
         }
@@ -2366,6 +2390,13 @@ export function createApiClient({
         /** Saved inputs asked for that are not in the recipe. */
         referencesNotCopied?: number;
       }>(`/api/posts/${postId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    // A project saved whole, in one request. The server copies the files of the shots added, so it
+    // may take the create's whole budget.
+    saveProject: (postId: string, body: ProjectEditBody) =>
+      request<SaveProjectResponse>(`/api/posts/${encodeURIComponent(postId)}/project`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }, POST_CREATE_REQUEST_OPTIONS),
     archivePost: (postId: string) =>
       request<{ success: boolean; archived: boolean }>(`/api/posts/${postId}/archive`, { method: 'POST' }),
     restorePost: (postId: string) =>

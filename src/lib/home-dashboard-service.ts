@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { logBackendError } from '@/lib/backend-logger';
+import { getCreationModelName } from '@/lib/creation-model-name';
 import {
   toHomeWorkspaceGenerationView,
   selectWhatsNewModels,
@@ -42,7 +43,8 @@ export async function loadHomeWorkspaceGenerations({
 
     return payload.generations
       .map((row) => toHomeWorkspaceGenerationView(row))
-      .filter((view): view is HomeWorkspaceGenerationView => view !== null);
+      .filter((view): view is HomeWorkspaceGenerationView => view !== null)
+      .map((view) => ({ ...view, modelName: getCreationModelName(view.model) }));
   } catch (error) {
     logBackendError('home_dashboard_workspace_load_failed', { error });
     return [];

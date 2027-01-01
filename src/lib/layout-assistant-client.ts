@@ -82,6 +82,14 @@ function readAnswer(body: Body): LayoutAssistantAnswer | null {
 }
 
 /**
+ * How long the studio waits for a message's answer. The route itself ends at 120 s
+ * (`maxDuration`), so past this nothing is coming: a connection that died without an error would
+ * otherwise hold the studio, which refuses every edit while a message is out, until the page is
+ * left. Given up, it reads as unreachable, which keeps the message's key for the retry.
+ */
+export const LAYOUT_ASSISTANT_CLIENT_TIMEOUT_MS = 130_000;
+
+/**
  * The call, by the way of asking it is given. The studio gives it its api object's own
  * (`createLayoutStudioApi`, which is where it is made): it is never made beside that with a
  * `fetch` of its own, or it would not carry what the studio's other requests do.
@@ -95,6 +103,7 @@ export function createLayoutAssistantClient(fetchImpl: Fetch) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify(request),
+        signal: AbortSignal.timeout(LAYOUT_ASSISTANT_CLIENT_TIMEOUT_MS),
       });
     } catch {
       return { ok: false, reason: 'unreachable' };

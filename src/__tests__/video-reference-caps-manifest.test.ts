@@ -12,6 +12,7 @@ import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runti
 
 import { descriptorBeforeKieCheckup } from './fixtures/kie-checkup-2026-10-20';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-09-03-video-reference-caps: seedance-2-5 and minimax-h3 refreshed against
@@ -41,7 +42,7 @@ const manifest = JSON.parse(fs.readFileSync(path.resolve(
   entries: Array<{ modelId: string; publicDescriptor: ManifestDescriptor }>;
 };
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
+const catalog = catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
 
 function entry(modelId: string) {
   const found = manifest.entries.find((item) => item.modelId === modelId);
@@ -202,7 +203,7 @@ describe('video reference caps track Kie', () => {
       buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
     );
     // Models offered nowhere too: a retired model keeps its caps for a release that brings it back.
-    const everyModel = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true });
+    const everyModel = catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true }));
     for (const model of everyModel.models.filter((entry) => entry.kind === 'video')) {
       const published = model.inputs.imageReferences?.max ?? 0;
       const rules = (operations.get(model.id)?.validationConfig.rules ?? []) as Array<{

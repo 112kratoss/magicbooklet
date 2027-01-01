@@ -34,8 +34,8 @@ type ChosenPage = MangaPageChoice<Readonly<{ file: File; preview: string }>>;
 let pagesPicked = 0;
 const nextPageId = () => `page-${(pagesPicked += 1)}`;
 
-export default function MangaToAnimeClient() {
-  return <MangaToAnimePage key={useStudioPageKey()} />;
+export default function MangaToAnimeClient({ off = false }: { off?: boolean }) {
+  return <MangaToAnimePage key={useStudioPageKey()} off={off} />;
 }
 
 /**
@@ -85,13 +85,14 @@ function useMangaPages() {
   return { pages, leftOut, add, remove, move, clear };
 }
 
-function MangaToAnimePage() {
+function MangaToAnimePage({ off }: { off: boolean }) {
   const [note, setNote] = useState('');
   const { pages, leftOut, add, remove, move, clear } = useMangaPages();
   const studio = useStudioRun({
     template: MANGA_TO_ANIME_TEMPLATE_ID,
     returnUrl: '/templates/manga-to-anime',
     quote: { pictureCount: pages.length },
+    words: note,
     ready: pages.length > 0,
     pictures: pages.map(({ page }) => page.file),
     given: (pictures) => ({ idea: note, pictures }),
@@ -103,7 +104,7 @@ function MangaToAnimePage() {
   const leftOutNote = mangaPagesLeftOutNote(leftOut);
 
   return (
-    <StudioTemplatePage name={MANGA_TO_ANIME_NAME} tagline={MANGA_TO_ANIME_TAGLINE} studio={studio}>
+    <StudioTemplatePage name={MANGA_TO_ANIME_NAME} tagline={MANGA_TO_ANIME_TAGLINE} studio={studio} off={off}>
       <div>
         <Text variant="bodySm" className="font-bold text-white">Pages</Text>
         <Text variant="bodySm" className="mt-1">{MANGA_PAGES_HINT}</Text>

@@ -142,7 +142,7 @@ export function StudioMediaPreviewModal({
 
         <h2 id={titleId} className="pr-10 text-lg font-bold tracking-tight text-white sm:pr-12 sm:text-xl">{title}</h2>
 
-        <div className="preview-modal-media flex min-h-[220px] shrink-0 items-center justify-center overflow-hidden rounded-ui-xl border border-white/5 bg-black/50 sm:min-h-[320px] sm:flex-1">
+        <div className="preview-modal-media flex min-h-[220px] shrink-0 items-center justify-center overflow-hidden rounded-ui-xl border border-white/5 bg-black/50 sm:min-h-[320px]">
           <StudioPreviewMedia key={src} mediaType={mediaType} src={src} alt={alt} renewSrc={renewSrc} />
         </div>
 

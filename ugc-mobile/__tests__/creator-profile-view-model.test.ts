@@ -9,6 +9,8 @@ import {
   creatorProfileLoadErrorCopy,
   creatorProfileSocialLinks,
   creatorProfileTabItems,
+  creatorProfileTabs,
+  creatorProjectsToCome,
   flattenCreatorProfilePages,
   getNextCreatorProfileOffset,
   normalizeCreatorProfileTab,
@@ -66,11 +68,34 @@ function profile(overrides: Partial<CreatorProfileResponse['profile']> = {}): Cr
 
 describe('creator profile view model', () => {
   it('normalizes tabs and exposes expected v1 tabs', () => {
-    expect(CREATOR_PROFILE_TABS.map((tab) => tab.id)).toEqual(['creations', 'unlocks', 'tools']);
+    expect(CREATOR_PROFILE_TABS.map((tab) => tab.id)).toEqual(['creations', 'projects', 'unlocks', 'tools']);
     expect(normalizeCreatorProfileTab('unlocks')).toBe('unlocks');
     expect(normalizeCreatorProfileTab(['tools'])).toBe('tools');
     expect(normalizeCreatorProfileTab('posts')).toBe('creations');
     expect(normalizeCreatorProfileTab('unknown')).toBe('creations');
+  });
+
+  // Owner, 2026-12-23: a project is a post too, so a creator's projects are among their posts.
+  it('has a Projects tab for a creator with a project, or while it is open', () => {
+    const stats = (projects?: number) => ({ projects }) as CreatorProfileResponse['stats'];
+    const ids = (given: CreatorProfileResponse['stats'] | undefined, open: 'creations' | 'projects' = 'creations') => creatorProfileTabs(given, open).map((tab) => tab.id);
+    expect(ids(stats(2))).toEqual(['creations', 'projects', 'unlocks', 'tools']);
+    // None, a server that does not count them, and a page not read yet.
+    for (const given of [stats(0), stats(undefined), undefined]) expect(ids(given)).toEqual(['creations', 'unlocks', 'tools']);
+    // A link to it, or the last one just made private: the tab under the finger does not go.
+    expect(ids(stats(0), 'projects')).toContain('projects');
+    expect(normalizeCreatorProfileTab('projects')).toBe('projects');
+  });
+
+  it('lists only projects there, and knows how many are still on later pages', () => {
+    const film = { ...item('film'), mediaItems: [{ id: 'cut', url: 'u', mediaKind: 'video' as const, project: { shotCount: 24, hasFinalCut: true } }] } as ShowcaseFeedItem;
+    expect(creatorProfileTabItems([item('post-1'), film], 'projects').map((post) => post.id)).toEqual(['film']);
+    const stats = { projects: 3 } as CreatorProfileResponse['stats'];
+    expect(creatorProjectsToCome(stats, 1, true)).toBe(2);
+    expect(creatorProjectsToCome(stats, 3, true)).toBe(0);
+    // Every page is read: what is missing by the count has gone since.
+    expect(creatorProjectsToCome(stats, 1, false)).toBe(0);
+    expect(creatorProjectsToCome(undefined, 0, true)).toBe(0);
   });
 
   it('filters unlock tab items without changing post tab order', () => {

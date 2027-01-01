@@ -4,7 +4,9 @@ export type StudioRow = Record<string, unknown>;
 
 /** The PostgREST calls the studio's engine makes, over its runs and the generations they start, in memory. */
 export function fakeStudioDatabase() {
-  const tables: Record<'anime_studio_runs' | 'generations', StudioRow[]> = { anime_studio_runs: [], generations: [] };
+  const tables: Record<'anime_studio_runs' | 'generations' | 'studio_template_switches', StudioRow[]> = {
+    anime_studio_runs: [], generations: [], studio_template_switches: [],
+  };
 
   class Query {
     private filters: Array<(row: StudioRow) => boolean> = [];
@@ -21,6 +23,9 @@ export function fakeStudioDatabase() {
     eq(column: string, value: unknown) { return this.where((row) => row[column] === value); }
     in(column: string, values: unknown[]) { return this.where((row) => values.includes(row[column])); }
     lte(column: string, value: string) { return this.where((row) => String(row[column]) <= value); }
+    gte(column: string, value: string) { return this.where((row) => String(row[column]) >= value); }
+    /** The one `not` the engine writes: a column that holds something. */
+    not(column: string) { return this.where((row) => row[column] !== null && row[column] !== undefined); }
     /** The one `or` the engine writes: a run nobody holds, or whose lease is stale. */
     or(expression: string) {
       const staleBefore = /locked_at\.lt\.(.+)$/.exec(expression)?.[1] ?? '';

@@ -61,7 +61,7 @@ describe('admin user detail — unresolvable id', () => {
     getAdminUserDetailMock.mockResolvedValue(null);
 
     const html = await renderPageToHtml(
-      await AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }) }),
+      await AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }), searchParams: Promise.resolve({}) }),
     );
 
     expect(html).toContain('No user with that id');
@@ -73,7 +73,7 @@ describe('admin user detail — unresolvable id', () => {
     getAdminUserDetailMock.mockResolvedValue(null);
 
     const html = await renderPageToHtml(
-      await AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }) }),
+      await AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }), searchParams: Promise.resolve({}) }),
     );
 
     // Nothing actionable should be offered against an account that is not there.
@@ -84,14 +84,14 @@ describe('admin user detail — unresolvable id', () => {
   it('lets a lookup failure reach the recoverable console error boundary', async () => {
     getAdminUserDetailMock.mockRejectedValue(new Error('PostgREST exploded'));
 
-    await expect(AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }) }))
+    await expect(AdminUserDetailPage({ params: Promise.resolve({ userId: MISSING_ID }), searchParams: Promise.resolve({}) }))
       .rejects.toThrow('PostgREST exploded');
   });
 
   it('keeps a malformed id in the missing-record panel without a lookup', async () => {
     getAdminUserDetailMock.mockClear();
     const html = await renderPageToHtml(
-      await AdminUserDetailPage({ params: Promise.resolve({ userId: 'invalid-id' }) }),
+      await AdminUserDetailPage({ params: Promise.resolve({ userId: 'invalid-id' }), searchParams: Promise.resolve({}) }),
     );
     expect(html).toContain('No user with that id');
     expect(getAdminUserDetailMock).not.toHaveBeenCalled();

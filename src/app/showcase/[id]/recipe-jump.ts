@@ -11,6 +11,9 @@
  * under reduced motion too.
  */
 export const RECIPE_SECTION_ID = 'recipe';
+/** The recipe's control that shows the items of every picture, and the one that shows the version a buyer took: the post's Remix names them when the link it leads to is not drawn. */
+export const RECIPE_ALL_ITEMS_LABEL = 'All items';
+export const RECIPE_TAKEN_VERSION_LABEL = 'The version you unlocked';
 export const RECIPE_JUMP_ANIMATION_ID = 'recipe-jump';
 
 const RING = (alpha: number) => ({

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import SeedancePreviewFinishPanel from '@/components/SeedancePreviewFinishPanel';
 import { SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
-/** Studio's Make final on a Seedance 2.5 preview (owner, 2026-12-16; lib/seedance-preview). */
+/** Studio's Make final on a preview (owner, 2026-12-16 and 2026-12-26; lib/seedance-preview). */
 
 const OFFER = {
   generationId: 'preview-1',
@@ -21,12 +21,13 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function renderPanel(onStarted = vi.fn()) {
+function renderPanel(onStarted = vi.fn(), model = 'seedance-2-5', daysAgo = 1) {
   render(
     <SeedancePreviewFinishPanel
       generationId="preview-1"
+      model={model}
       status="succeeded"
-      createdAt={new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()}
+      createdAt={new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString()}
       accessToken="token-1"
       onStarted={onStarted}
     />,
@@ -51,6 +52,20 @@ describe('Make final in Studio', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/generations/preview-1/finish', {
       headers: { Authorization: 'Bearer token-1' },
     });
+  });
+
+  it('offers a Kling 4.5 preview its one finish, past the days a Seedance preview has, in its own words', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({
+      ...OFFER,
+      options: [{ resolution: '1080p', label: '1080p', costCredits: 221 }],
+    })));
+    renderPanel(vi.fn(), 'kling-4.5-preview', 9);
+
+    expect(await screen.findByRole('button', { name: '1080p · 221 credits' })).toBeTruthy();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText(
+      'Render this preview again in full quality. It keeps the prompt, the pictures, the length and the shape.',
+    )).toBeTruthy();
   });
 
   it('starts the chosen finish at the price shown, under a key it keeps until the server answers for certain', async () => {
@@ -152,6 +167,7 @@ describe('Make final in Studio', () => {
     const { container, rerender } = render(
       <SeedancePreviewFinishPanel
         generationId="preview-1"
+        model="seedance-2-5"
         status="processing"
         createdAt={new Date().toISOString()}
         accessToken="token-1"
@@ -163,6 +179,7 @@ describe('Make final in Studio', () => {
     rerender(
       <SeedancePreviewFinishPanel
         generationId="preview-2"
+        model="seedance-2-5"
         status="succeeded"
         createdAt={new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()}
         accessToken="token-1"

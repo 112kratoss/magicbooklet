@@ -318,11 +318,15 @@ export async function createTemporaryMediaUploadIntent({
     };
   }
 
-  const issued = await markUploadBytesIssued(resolvedClient, {
+  const issue = () => markUploadBytesIssued(resolvedClient, {
     uploadId: byteReservation.uploadId,
     userId,
     tokenTtlSeconds: SIGNED_UPLOAD_EXPIRES_IN_SECONDS,
   });
+  let issued = await issue();
+  // Its answer may be all that was lost, and an upload that is issued already says yes again. Left at
+  // that, its place could be given back by nobody and used by nobody until the sweep.
+  if (!issued.ok && issued.kind === 'unavailable') issued = await issue();
   if (!issued.ok) {
     return {
       ok: false,

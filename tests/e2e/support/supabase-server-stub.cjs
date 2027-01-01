@@ -23,7 +23,8 @@
 // And one post editor's: an image post of
 // the E2E user's with one picture and no recipe (fixtures/post-composer-saved-twice.json). And
 // Pricing's referral terms: no active program, which Pricing drew from the failed read too. And
-// the one-tap templates /templates lists: none. And a one-tap
+// the one-tap templates /templates lists: none. And the switches of the studio's templates: none touched,
+// so every one is on. And a one-tap
 // template's page, /templates/e2e-one-tap (fixtures/one-tap-template.json). And
 // /api/search/suggest's two calls (its rate limit, by its scope, and its read, for one query:
 // fixtures/search-suggestions.json), a route and not a page. And /api/search/starter's two
@@ -116,6 +117,12 @@ const uploadRecipePost = require('../fixtures/upload-post-recipe-without-remix.j
 // recipe and their creator. Its creator's reads are the one above's.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const uploadRecipeSwitchOnPost = require('../fixtures/upload-post-recipe-remix-switch-on.json');
+// A third picture of that creator's made elsewhere, whose free recipe holds a remix link: the
+// address on the platform that made it, which is the post's Remix (owner, 2026-12-24).
+// post-page-platform-remix.spec.ts draws it for a visitor, a reader who has the recipe and its
+// creator. Its creator's reads are the first one's.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const uploadRecipeRemixLinkPost = require('../fixtures/upload-post-recipe-remix-link.json');
 // The E2E user's two free recipes, each on a text post of theirs: the older one unlocked five times,
 // the newer one never. Recipe sales, /marketplace/sell, reads them in
 // getSellerPostResourceBundleDashboard (src/lib/post-resource-bundles-server.ts).
@@ -1018,6 +1025,52 @@ const READS = [
     filters: { id: `in.(${uploadRecipeSwitchOnPost.post.id})` },
     answer: () => json([uploadRecipeSwitchOnPost.post], { 'content-range': '0-0/1' }),
   },
+  {
+    // fetchPublicPostRow: the third picture made elsewhere, whose free recipe holds a remix link.
+    // Its creator is the same one, whose two profile reads answer for it too.
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `eq.${uploadRecipeRemixLinkPost.post.id}` },
+    answer: ({ wantsObject }) => json(
+      wantsObject ? uploadRecipeRemixLinkPost.post : [uploadRecipeRemixLinkPost.post],
+      { 'content-range': '0-0/1' },
+    ),
+  },
+  {
+    // loadPostMediaItemsMap: its one picture, in the public bucket.
+    methods: ['GET'],
+    path: '/rest/v1/post_media',
+    filters: { post_id: `in.(${uploadRecipeRemixLinkPost.post.id})` },
+    answer: () => json(
+      uploadRecipeRemixLinkPost.media,
+      { 'content-range': `0-${uploadRecipeRemixLinkPost.media.length - 1}/${uploadRecipeRemixLinkPost.media.length}` },
+    ),
+  },
+  {
+    // getPostResourceBundleDetailByPostId: its free recipe, one remix link.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `eq.${uploadRecipeRemixLinkPost.post.id}` },
+    answer: ({ wantsObject }) => json(
+      wantsObject ? uploadRecipeRemixLinkPost.bundle : [uploadRecipeRemixLinkPost.bundle],
+      { 'content-range': '0-0/1' },
+    ),
+  },
+  {
+    // ...with no revision since it went up, as the first's.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundle_revisions',
+    filters: { bundle_id: `in.(${uploadRecipeRemixLinkPost.bundle.id})` },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // ...and the post it belongs to (loadLinkedPostMap; loadNsfwPostIds when the recipe is read
+    // through its route).
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `in.(${uploadRecipeRemixLinkPost.post.id})` },
+    answer: () => json([uploadRecipeRemixLinkPost.post], { 'content-range': '0-0/1' }),
+  },
   // The editors of the E2E user's own posts: the picture post's, and the project's.
   ...[ownPost, ownProject].flatMap(({ post, media }) => [
     {
@@ -1081,6 +1134,15 @@ const READS = [
     methods: ['GET'],
     path: '/rest/v1/generation_presets',
     filters: { status: 'eq.live', available_web: 'eq.true', live_version_id: 'not.is.null', limit: '50' },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // listStudioTemplateSwitches (src/lib/studio-template-switches.ts): which of the studio's templates
+    // an operator has switched off, for /templates, their own pages and the sitemap. No row, so all on,
+    // as the failed read has them, without its retries.
+    methods: ['GET'],
+    path: '/rest/v1/studio_template_switches',
+    filters: { select: 'template,is_on,changed_at' },
     answer: () => json([], { 'content-range': '*/0' }),
   },
   {

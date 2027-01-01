@@ -190,6 +190,8 @@ const SUPPORT_ROADMAP = 'the operator\'s roadmap: short titles and lines typed i
 const SUPPORT_UPDATE_BROADCASTS = 'an announced update\'s alert words and how far its alerts have gone: never a stored path';
 const QUEUED_PROVIDER_REQUEST = 'a queued start: signed links to inputs that are recorded elsewhere, kept only while the start waits';
 const LAYOUT_DOCUMENT = 'a 3D layout document held to a validator with no path or link field (layout-doc-validator.ts), megabytes each: too large to read whole';
+const VIDEO_EDIT_DOCUMENT = 'a video edit held to a check with no path or link field (video-edit-doc.ts): it names creations by id, whose files generations names';
+const VIDEO_EDIT_FILM_REQUEST = 'a film an agent asked for: the edit, which names creations by id, and the pieces it is made of, stored only while it is made; what a run that died left of them is an orphan';
 const LAYOUT_EXPORT_REQUEST = 'a clip an agent asked for: ids, a shot and scene id and a reason word; the clip itself is named by layout_exports, which is read';
 const UPLOAD_BOOKKEEPING = 'upload bookkeeping: read for the exclusions, never a reference';
 const RECIPE_SWEEP = "the recipe-copy sweep's own bookkeeping: its folders are excluded";
@@ -198,6 +200,8 @@ const RECIPE_COPY_SOURCES = 'where passed-on recipe copies came from: it names o
 /** Every other table, and why it is not read for references. */
 export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   account_deletion_wallet_records: NO_TEXT,
+  admin_media_views: 'ids and which kind of thing was opened',
+  admin_own_accounts: NO_TEXT,
   // The app's own authorization server for MCP: requests, grants and token hashes hold ids,
   // hashes and times; a client holds its name, site and redirect URIs.
   agent_oauth_authorizations: OAUTH_SERVER,
@@ -292,6 +296,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   showcase_feed_read_ahead_counters: TELEMETRY,
   showcase_media_revocations: UPLOAD_BOOKKEEPING,
   showcase_saves: NO_TEXT,
+  studio_template_switches: 'a template id of ours, on or off, and who switched it',
   // Help & Support's Updates and Roadmap: reactions, the operator's roadmap and an update's alert fan-out.
   support_roadmap_items: SUPPORT_ROADMAP,
   support_roadmap_reactions: SUPPORT_HUB_REACTIONS,
@@ -304,6 +309,10 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   user_blocks: NO_TEXT,
   user_interest_refresh_state: NO_TEXT,
   user_interest_weights: TELEMETRY,
+  // The video editor: an edit names creations by id. Its film is a creation once it is kept, which generations names.
+  video_edit_film_requests: VIDEO_EDIT_FILM_REQUEST,
+  video_edits: VIDEO_EDIT_DOCUMENT,
+  video_edit_versions: VIDEO_EDIT_DOCUMENT,
 };
 
 /**

@@ -103,8 +103,11 @@ function staticClosure(roots: string[]): { files: Set<string>; packages: Set<str
 const isThree = (specifier: string): boolean => specifier === 'three' || specifier.startsWith('three/');
 const HEAVY_PACKAGE = (specifier: string): boolean => isThree(specifier) || specifier === 'mediabunny';
 const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor/blockout/');
-/** The one file that imports the encoder and muxer. */
+/** The studio's one file that imports the encoder and muxer. The video editor has one of its own (video-edit-lazy-boundary.test.ts). */
 const EXPORTER = 'lib/layout-export.ts';
+const EDITOR_MEDIA = 'lib/video-edit-media.ts';
+/** And two of the server's, which read a film's files: as it is asked for, and where it is made. No page can hold them: they are `server-only`. */
+const EDITOR_FILM_READERS = ['lib/video-edit-film-files.ts', 'lib/video-edit-film-sources.ts'];
 
 const isStudioFile = (file: string): boolean =>
   relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
@@ -115,6 +118,8 @@ const isStudioFile = (file: string): boolean =>
  */
 function heavyInItself(file: string, read: ImportReader): string | null {
   const name = relative(file);
+  // The video editor's own doors to the encoder, which its own test holds.
+  if (name === EDITOR_MEDIA || EDITOR_FILM_READERS.includes(name)) return null;
   const imports = read(file);
   const heavyPackage = [...imports.runtime, ...imports.dynamic].find(HEAVY_PACKAGE);
   if (heavyPackage) return `${name} -> ${heavyPackage}`;
@@ -168,13 +173,36 @@ function boundaryOffenders(files: string[], read: ImportReader = importsOf): str
 
 // The files that may import three.js or the viewport at run time. Each is reachable only through
 // the studio's dynamic import, which the tests below hold.
+// Two are the server's: a layout's picture is drawn there from the same models (layout-pictures).
 const MAY_IMPORT_THREE = new Set([
   'app/create-layout/LayoutViewport.tsx',
+  'lib/layout-effects-picture.ts',
+  'lib/layout-effects-view.ts',
+  'lib/layout-light-view.ts',
+  'lib/layout-picture-raster.ts',
+  'lib/layout-picture-stage.ts',
+  'lib/layout-pictures.ts',
+  // The sculpted head of a stand-in with a face, which only the viewport's builders import.
+  'lib/layout-face-head.ts',
   'lib/layout-view-looks.ts',
   'lib/layout-view-stills.ts',
   'vendor/blockout/viewport/SceneManager.ts',
   'vendor/blockout/viewport/builders.ts',
 ]);
+
+/**
+ * The ways into the drawing code from outside the studio, all the server's own. The agents' MCP
+ * server loads it when a picture is asked for, and when it works out how long a clip takes to draw;
+ * and the route that draws a clip has it from the start. No page can hold any of them: a route
+ * handler is in no page's bundle, and what loads them is `server-only` or needs Node to load at all.
+ */
+const PICTURES = 'lib/layout-pictures.ts';
+const CLIP_MAKER = 'lib/layout-clip-make.ts';
+const SERVER_DOORS = [
+  `app/api/cron/layout-export-draw/route.ts -> lib/layout-export-draw-route-adapter-service.ts -> lib/layout-export-draw-service.ts -> ${CLIP_MAKER} -> lib/layout-clip-render.ts -> lib/layout-picture-stage.ts -> three`,
+  'lib/mcp-server-service.ts -> import() -> lib/layout-clip-render.ts -> lib/layout-picture-stage.ts -> three',
+  `lib/mcp-server-service.ts -> import() -> ${PICTURES} -> three`,
+];
 
 describe("the layout studio's lazy boundary", () => {
   const beforeTheBoundary = staticClosure([
@@ -235,11 +263,12 @@ describe("the layout studio's lazy boundary", () => {
   });
 
   it('keeps the encoder in a chunk of its own, fetched when a clip is made', () => {
-    // One file imports Mediabunny, and nothing imports that file but through `import()`.
+    // One file of the studio's imports Mediabunny, and nothing imports that file but through `import()`.
     const importers = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.includes('mediabunny'))
       .map(relative);
-    expect(importers).toEqual([EXPORTER]);
+    expect(importers).toEqual([EXPORTER, ...EDITOR_FILM_READERS, EDITOR_MEDIA]);
+    for (const file of EDITOR_FILM_READERS) expect(importsOf(path.join(SRC, file)).runtime, file).toContain('server-only');
     const staticImporters = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.some((specifier) => resolveLocal(specifier, file) !== null && relative(resolveLocal(specifier, file)!) === EXPORTER))
       .map(relative);
@@ -267,7 +296,28 @@ describe("the layout studio's lazy boundary", () => {
   });
 
   it('lets nothing outside the studio pull the viewport, three.js or the studio into its bundle', () => {
-    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual([]);
+    // But for the server's own doors.
+    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual(SERVER_DOORS);
+    for (const file of [PICTURES, CLIP_MAKER]) expect(importsOf(path.join(SRC, file)).runtime, file).toContain('server-only');
+    expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).toContain('node:crypto');
+    expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
+  });
+
+  it('has two files that load the drawing code, counting the studio\'s own: for a picture, and for who a report says is hidden', () => {
+    // The check above passes over the studio's files, and some of them the chat's route loads.
+    const doors = (read: ImportReader = importsOf): string[] =>
+      sourcesUnder(SRC)
+        .filter((file) => read(file).dynamic.some((specifier) => {
+          const target = resolveLocal(specifier, file);
+          return target !== null && /^lib\/layout-(picture|clip|hidden)/u.test(relative(target));
+        }))
+        .map(relative);
+    expect(doors()).toEqual(['lib/layout-agent-view.ts', 'lib/mcp-server-service.ts']);
+    const second = 'lib/layout-agent-service.ts';
+    expect(doors((asked) => {
+      const real = importsOf(asked);
+      return relative(asked) === second ? { ...real, dynamic: [...real.dynamic, '@/lib/layout-pictures'] } : real;
+    })).toContain(second);
   });
 
   it('would catch each way in: a direct import, one through other files, and a dynamic one', () => {
@@ -286,7 +336,7 @@ describe("the layout studio's lazy boundary", () => {
     const caught = (kind: 'runtime' | 'dynamic', specifier: string, chain: string): void => {
       const offenders = boundaryOffenders(all, withImport(page, kind, specifier));
       expect(offenders, specifier).toContain(chain);
-      expect(offenders.filter((offender) => !offender.endsWith(chain)), specifier).toEqual([]);
+      expect(offenders.filter((offender) => !offender.endsWith(chain) && !SERVER_DOORS.includes(offender)), specifier).toEqual([]);
     };
 
     // The studio's page component, for one function it exports.
@@ -310,7 +360,7 @@ describe("the layout studio's lazy boundary", () => {
     expect(through.length).toBeGreaterThan(20);
 
     // And a light file of the studio's is nobody's offence: the words, the store's types.
-    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual([]);
+    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual(SERVER_DOORS);
   });
 
   it('imports the viewport at run time only where the list says', () => {
@@ -322,6 +372,6 @@ describe("the layout studio's lazy boundary", () => {
           .some((target) => target !== null && relative(target).startsWith('vendor/blockout/viewport/')),
       )
       .map(relative);
-    expect(importers).toEqual(['app/create-layout/LayoutViewport.tsx']);
+    expect(importers).toEqual(['app/create-layout/LayoutViewport.tsx', 'lib/layout-picture-stage.ts']);
   });
 });

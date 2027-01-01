@@ -27,6 +27,7 @@ import {
   type RemixSlotPlacement,
   videoSubjects,
   withClipHandles,
+  withTrackHandles,
   type CatalogDraftInputAsset,
   type CatalogDraftInputSlots,
   type CreationDraft,
@@ -587,10 +588,17 @@ export function catalogRunEnhancementInputs(
     const [asset] = sent((slot) => slot.role === role);
     return asset ? { url: asset.url ?? null } : null;
   };
-  const elementReferences = new Map<string, string>();
-  for (const asset of sent(namesReferences)) {
-    if (asset.handle && !elementReferences.has(asset.handle)) {
-      elementReferences.set(asset.handle, asset.displayName ?? asset.handle.slice(1));
+  const elementReferences = new Map<string, Omit<VideoRunEnhancementInputs['elementReferences'][number], 'handle'>>();
+  for (const { slot, assets } of slots) {
+    if (!namesReferences(slot)) continue;
+    for (const asset of assets) {
+      if (!asset.handle || elementReferences.has(asset.handle)) continue;
+      elementReferences.set(asset.handle, {
+        displayName: asset.displayName ?? asset.handle.slice(1),
+        ...(slot.kind === 'image' && asset.url ? { imageUrl: asset.url } : {}),
+        // Not Kling 3.0's clips: they are elements, which it reads by their own @names as it does pictures.
+        ...((slot.kind === 'video' || slot.kind === 'audio') && slot.key !== CLIP_ELEMENTS_SLOT_KEY ? { kind: slot.kind } : {}),
+      });
     }
   }
   return {
@@ -598,7 +606,7 @@ export function catalogRunEnhancementInputs(
     endFrame: frame('endFrame'),
     referenceImageCount: sent((slot) => slot.role === 'reference' && slot.kind === 'image' && slot.key !== SUBJECT_IMAGES_SLOT_KEY).length,
     hasReferenceVideo: sent((slot) => slot.role === 'reference' && slot.kind === 'video').length > 0,
-    elementReferences: [...elementReferences].map(([handle, displayName]) => ({ handle, displayName })),
+    elementReferences: [...elementReferences].map(([handle, reference]) => ({ handle, ...reference })),
   };
 }
 
@@ -606,8 +614,8 @@ export function catalogRunEnhancementInputs(
  * What a video's Enhance request is built with on this model (`buildPromptEnhancementRequest`): what
  * its run sends (`catalogRunEnhancementInputs`), and whether the model's clips and tracks take a handle
  * (`catalogRemixSlotPlacement`), which decides the remix boxes Enhance is told to keep, as the web's is
- * told (2026-11-04 re-review). On Seedance 2 a clip held under a box's handle answers no mention, so
- * the box stays open and its handle is kept; read without the model, the clip closed it.
+ * told (2026-11-04 re-review). Where the model's clips take no handle, a clip held under a box's handle
+ * answers no mention, so the box stays open and its handle is kept; read without the model, the clip closed it.
  */
 export function catalogVideoEnhancementOptions(
   draft: VideoCreationDraft,
@@ -656,11 +664,7 @@ export function applyCatalogModelDefaults(
         : [],
       startFrame: model.inputs.startFrame ? draft.startFrame : null,
       endFrame: model.inputs.endFrame && !isMultiShot ? draft.endFrame : null,
-      // A clip goes with a Kling 3.0 run only under a handle: the server takes none without one
-      // (`videoElementInputs` in src/lib/unified-generation-start-service.ts), and Kling 3.0 reads no
-      // plain clip link. One uploaded on a model whose clips take none (Seedance 2 Mini, the video
-      // default) was quoted, shown and charged for, and left out of the run.
-      referenceVideos: takesNamedClips(model) ? withClipHandles(draft) : draft.referenceVideos,
+      ...namedClipsAndTracks(draft, model),
     } as VideoCreationDraft;
     const shaped = { ...normalized, referenceMode: catalogVideoRunReferenceMode(normalized, model) };
     return { ...shaped, catalogSettings: getCatalogDraftSettings(shaped, model) };
@@ -669,24 +673,16 @@ export function applyCatalogModelDefaults(
   return { ...normalized, catalogSettings: getCatalogDraftSettings(normalized, model) };
 }
 
-/**
- * A draft on this model at its published defaults, or at `startingValues` where given (a guided
- * starter's pins). A value the model does not take falls back to its default as the draft is
- * normalized.
- */
+/** A draft on this model at its published defaults. */
 export function applyCatalogModelInitialDefaults(
   draft: CreationDraft,
   model: GenerationModelDescriptor,
   catalogRevision: string,
-  startingValues: Readonly<Record<string, CatalogPrimitive>> = {},
 ): CreationDraft {
-  const descriptorDefaults = Object.fromEntries(model.controls.map((control) => {
-    const value = Object.hasOwn(startingValues, control.key) ? startingValues[control.key] : control.defaultValue;
-    return [
-      draftKey(draft, control.key),
-      control.key === 'duration' && control.type === 'choice' ? Number(value) : value,
-    ];
-  }));
+  const descriptorDefaults = Object.fromEntries(model.controls.map((control) => [
+    draftKey(draft, control.key),
+    control.key === 'duration' && control.type === 'choice' ? Number(control.defaultValue) : control.defaultValue,
+  ]));
   return applyCatalogModelDefaults({
     ...draft,
     ...descriptorDefaults,
@@ -749,14 +745,18 @@ export function getCatalogCreationSectionSummary(draft: CreationDraft, model: Ge
   };
 }
 
+/** Kling 3.0's clips: elements its prompt names as it names a picture, where another model reads "Video 1". */
+const CLIP_ELEMENTS_SLOT_KEY = 'videoElements';
+
 /**
  * Whether a reference slot's inputs answer to the handles a prompt mentions: pictures wherever
- * they go, clips only where the slot names them (Kling 3.0's video elements). The server takes no
- * other clip under a handle (`videoElementInputs` in src/lib/unified-generation-start-service.ts),
- * and a clip kept from a Kling 3.0 run holds one wherever the draft moves.
+ * they go, clips and tracks only where the catalog says their slot names them. The server turns a
+ * clip's or a track's handle into the words its model reads it by ("Video 1", src/lib/reference-media-names.ts)
+ * from the release that says so on, and refuses one before it, while a clip or a track named on one
+ * model holds its handle wherever the draft moves.
  */
 function namesReferences(slot: CatalogInputSlot): boolean {
-  return slot.role === 'reference' && (slot.kind !== 'video' || Boolean(slot.supportsNaming));
+  return slot.role === 'reference' && ((slot.kind !== 'video' && slot.kind !== 'audio') || Boolean(slot.supportsNaming));
 }
 
 /** Whether a model takes tracks under the handles a prompt mentions them by: a track slot of its names them. */
@@ -772,14 +772,34 @@ export function takesNamedClips(model: GenerationModelDescriptor): boolean {
 }
 
 /**
- * The draft with every clip under a handle where this model takes clips only under one
- * (`withClipHandles`), and the same draft elsewhere. A remix restore merged into the screen's draft as it
- * came is named with this, as the run request names anything that reaches it unnamed.
+ * A video draft's clips and tracks, each kind under handles where this model takes it by one
+ * (`withClipHandles`, `withTrackHandles`), the clips first, since a track gives way to one. A clip goes
+ * with a Kling 3.0 run only under a handle: the server takes none without one (`videoElementInputs` in
+ * src/lib/unified-generation-start-service.ts), and Kling 3.0 reads no plain clip link. One uploaded on a
+ * model whose clips took none was quoted, shown and charged for, and left out of the run.
  */
-export function withNamedClips<T extends CreationDraft>(draft: T, model: GenerationModelDescriptor): T {
-  if (draft.tool !== 'video' || !takesNamedClips(model)) return draft;
-  const referenceVideos = withClipHandles(draft);
-  return referenceVideos === draft.referenceVideos ? draft : { ...draft, referenceVideos };
+function namedClipsAndTracks(
+  draft: VideoCreationDraft,
+  model: GenerationModelDescriptor,
+): Pick<VideoCreationDraft, 'referenceVideos' | 'referenceAudios'> {
+  const referenceVideos = takesNamedClips(model) ? withClipHandles(draft) : draft.referenceVideos;
+  return {
+    referenceVideos,
+    referenceAudios: takesNamedTracks(model) ? withTrackHandles({ ...draft, referenceVideos }) : draft.referenceAudios,
+  };
+}
+
+/**
+ * The draft with every clip and track under a handle where this model takes it by one
+ * (`namedClipsAndTracks`), and the same draft elsewhere. A remix restore merged into the screen's draft as
+ * it came is named with this, as the run request names anything that reaches it unnamed.
+ */
+export function withNamedClipsAndTracks<T extends CreationDraft>(draft: T, model: GenerationModelDescriptor): T {
+  if (draft.tool !== 'video') return draft;
+  const { referenceVideos, referenceAudios } = namedClipsAndTracks(draft, model);
+  return referenceVideos === draft.referenceVideos && referenceAudios === draft.referenceAudios
+    ? draft
+    : { ...draft, referenceVideos, referenceAudios };
 }
 
 /**
@@ -1294,10 +1314,10 @@ export function buildUnifiedCatalogGenerationRequest(
   model: GenerationModelDescriptor,
   catalogRevision: string,
 ): CatalogGenerationRequest {
-  // A clip that reached the run without a handle, past the normalization that names every clip (an
-  // upload that landed through a catalog without the model's details, a restore merged as it came),
-  // goes under one made the same way: the server leaves out a Kling 3.0 clip that has none.
-  const runDraft = catalogRunDraft(withNamedClips(draft, model), model);
+  // A clip or a track that reached the run without a handle, past the normalization that names every
+  // one (an upload that landed through a catalog without the model's details, a restore merged as it
+  // came), goes under one made the same way: the server leaves out a Kling 3.0 clip that has none.
+  const runDraft = catalogRunDraft(withNamedClipsAndTracks(draft, model), model);
   // The settings of the draft, as its quote is asked with them (buildCatalogQuoteRequest prices
   // this request), never the quote's answer read back: the server quotes the run again from
   // these and makes it with its own normalized result, so it runs the settings it priced. A
@@ -1585,33 +1605,20 @@ export interface CatalogDraftNormalization {
 }
 
 /**
- * A model and settings an untouched draft starts on in place of the catalog default (see
- * `GUIDED_CREATION_STARTERS`). Settings are written as the catalog writes them: a duration
- * choice is a string.
- */
-export interface CreationStarter {
-  modelId: string;
-  settings: Readonly<Record<string, CatalogPrimitive>>;
-}
-
-/**
  * What the create screen does to a draft each time a catalog arrives, as one pure step.
  *
- * An untouched draft takes the catalog's default model and that model's published defaults,
- * or the starter's model and settings when one is given; any other draft is reconciled
- * against its own model. Untouched is a new draft with nothing put in, or one saved on a model
+ * An untouched draft takes the catalog's default model and that model's published defaults, on
+ * a guided first creation too (owner, 2026-12-25: which model that is stays the server's to
+ * change); any other draft is reconciled against its own model. Untouched is a new draft with nothing put in, or one saved on a model
  * other than the default and still at that model's published defaults (isUntouchedSettledDraft),
  * as long as the creator has not picked a model in this screen. A remix restore compares the
  * live draft with baselines passed through this same step, so the screen's own normalization,
  * which lands while the source is still loading, never reads as an edit the creator made. A
  * draft that has to wait for details comes back as the same object.
  *
- * `missingIds` are the models the catalog says it does not carry: a starter among them gives
- * way to the default. `seededModelIds` are the models the screen itself put in a new draft: the
- * app's opening (APP_CREATOR_OPENINGS) and every starter it may have named
- * (`guidedCreationStarters`), so words typed into a new draft on one keep no model, and a draft
- * seeded with a starter the catalog has since dropped still moves to the next. `seededPrompt` is
- * the prompt the screen's entry link put in the draft: those words are not the creator's, so they
+ * `missingIds` are the models the catalog says it does not carry. `seededModelIds` are the
+ * models the screen itself put in a new draft, the app's opening (APP_CREATOR_OPENINGS), so words
+ * typed into a new draft on one keep no model. `seededPrompt` is the prompt the screen's entry link put in the draft: those words are not the creator's, so they
  * keep no model. `revisionUnconfirmed` says the catalog is the one the phone stored, while the
  * network is asked for the current revision: a new draft waits for that answer, as the web
  * creators' first pick does, so a stored revision from before a default changed never settles it.
@@ -1621,7 +1628,6 @@ export function normalizeCreationDraftForCatalog(
   catalog: GenerationModelCatalog,
   options: {
     modelSelectionTouched: boolean;
-    starter?: CreationStarter | null;
     missingIds?: readonly string[];
     seededModelIds?: readonly string[];
     seededPrompt?: string | null;
@@ -1630,12 +1636,9 @@ export function normalizeCreationDraftForCatalog(
 ): CatalogDraftNormalization {
   const fresh = !draft.catalogRevision && !options.modelSelectionTouched;
   if (fresh && options.revisionUnconfirmed) return { draft, warning: null, missingModel: false };
-  const starter = options.starter ?? null;
-  // The screen names its opening, or a starter's model, in its first draft, so words typed before
-  // the catalog settles the draft do not make that model the creator's pick: the starter, or the
-  // default, still applies, and keeps them.
-  const seeded = fresh
-    && (draft.model === starter?.modelId || (options.seededModelIds?.includes(draft.model) ?? false));
+  // The screen names its opening in its first draft, so words typed before the catalog settles
+  // the draft do not make that model the creator's pick: the default still applies, and keeps them.
+  const seeded = fresh && (options.seededModelIds?.includes(draft.model) ?? false);
   const linkWords = options.seededPrompt?.trim();
   const started = hasStartedCreationDraft(linkWords && draft.prompt.trim() === linkWords ? { ...draft, prompt: '' } : draft);
   const defaultId = catalog.defaults[draft.tool];
@@ -1647,21 +1650,6 @@ export function normalizeCreationDraftForCatalog(
     && isUsableCatalogModel(ownModel, draft.tool, catalog)
     && isUntouchedSettledDraft(draft, ownModel, started);
   const untouched = seeded || (fresh && !started) || settledUntouched;
-  if (untouched && starter) {
-    const starterModel = getCatalogModel(catalog, starter.modelId);
-    const starterGone = options.missingIds?.includes(starter.modelId) ?? false;
-    // Its details are still loading. The default would stick (the draft gets a revision), so wait. A draft
-    // that settled before does not: the screen stops asking for a starter's details once its draft has a
-    // revision, so it takes the default.
-    if (!starterModel && !starterGone && !settledUntouched) return { draft, warning: null, missingModel: false };
-    if (isUsableCatalogModel(starterModel, draft.tool, catalog)) {
-      return {
-        draft: applyCatalogModelInitialDefaults(draft, starterModel, catalog.revision, starter.settings),
-        warning: null,
-        missingModel: false,
-      };
-    }
-  }
   const fallback = defaultId ? getCatalogModel(catalog, defaultId) : null;
   if (fallback?.kind === draft.tool && untouched) {
     return {

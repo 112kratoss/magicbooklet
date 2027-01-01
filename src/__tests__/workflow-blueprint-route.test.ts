@@ -226,6 +226,9 @@ vi.mock('@supabase/supabase-js', async (importOriginal) => {
 vi.mock('@/lib/server-helpers', () => ({
   createServiceClient: vi.fn(() => currentAdminClient),
   createUserClient: (request: Request) => createUserClientMock(request),
+  // The handler's own admission, answered as for a registered account: what it refuses is held
+  // by `workflow-assistant-registered-admission.test.ts`.
+  authenticateRequest: vi.fn(async () => ({ userId: 'user-1', supabase: currentAuthClient })),
 }));
 
 describe('/api/workflow-blueprint route', () => {

@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { Check, Heart, MessageCircleOff, MoreHorizontal, Pin, SendHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import { AccessibilityInfo, type AccessibilityState, ActivityIndicator, Animated, Easing, FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, type AccessibilityState, ActivityIndicator, Animated, Easing, FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NativeMenu } from '@/components/native-menu';
@@ -77,10 +77,12 @@ import { buildCommentMenu } from '@/lib/comment-menu';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { useReducedMotion } from '@/lib/motion';
 import { actionSheetFromMenu, hasNativeMenuItems, type NativeMenuModel } from '@/lib/native-menu';
+import { holdUpdatePrompt } from '@/lib/update-prompt-holds';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { Overlay } from '@/components/overlay-host';
+import { OverlayTextInput } from '@/components/overlay-text-input';
 import { SheetGrabber, useSheetDismissDrag, useSheetPanelFrame } from '@/components/sheet-chrome';
 import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dialog';
 import { haptic } from '@/lib/haptics';
@@ -206,6 +208,13 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
   const [sortChoice, setSortChoice] = useState<{ postId: string; sort: PostCommentSort } | null>(null);
   const sort = sortChoice?.postId === postId ? sortChoice.sort : DEFAULT_POST_COMMENT_SORT;
   const [draft, setDraft] = useState('');
+  // A thread docked beside Home's feed, with words in it a restart would lose:
+  // no app update asks over it. The sheet's own host holds that for the sheet.
+  const dockedDraft = visible && presentation !== 'sheet' && draft.trim() !== '';
+  useEffect(() => {
+    if (!dockedDraft) return;
+    return holdUpdatePrompt();
+  }, [dockedDraft]);
   const [replyTo, setReplyTo] = useState<PostComment | null>(null);
   // The handle a reply to a reply opened its draft with: a change of target
   // replaces it, and it alone is nothing to send.
@@ -1227,7 +1236,7 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: appTheme.spacing.compact }}>
-        <TextInput
+        <OverlayTextInput
           ref={composerRef}
           accessibilityLabel={editing
             ? 'Edit your comment'

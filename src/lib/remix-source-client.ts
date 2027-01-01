@@ -264,17 +264,17 @@ export function withoutRemixInputSlot(slots: readonly RemixInputSlot[], slotId: 
  * clip or track waits there (which, on a model that keeps its start image beside its references,
  * shows a start frame's box too), Frames where only a frame's box does, else null, for the
  * bundle's own side. Kling 3.0's clips are named video elements beside either side, so they
- * choose none (`clipsBesideSides`), and on any other model a clip the prompt names by its handle
- * has no place at all (`remixInputSlotPlaced`), so it chooses none either.
+ * choose none (`clipsBesideSides`), and a clip the prompt names by its handle has no place on a model
+ * whose clips take none (`clipsTakeHandles`, as `remixInputSlotPlaced` reads it), so it chooses none there.
  */
 export function remixSlotsInputSide(
   slots: readonly Pick<RemixInputSlot, 'role' | 'handle'>[],
-  { clipsBesideSides }: { clipsBesideSides: boolean },
+  { clipsBesideSides, clipsTakeHandles }: { clipsBesideSides: boolean; clipsTakeHandles: boolean },
 ): 'frames' | 'references' | null {
   const onReferences = slots.some((slot) => (
     slot.role === 'reference_image'
     || slot.role === 'reference_audio'
-    || (slot.role === 'reference_video' && !clipsBesideSides && !slot.handle)
+    || (slot.role === 'reference_video' && !clipsBesideSides && (clipsTakeHandles || !slot.handle))
   ));
   if (onReferences) return 'references';
   return slots.some((slot) => slot.role === 'start_frame' || slot.role === 'end_frame') ? 'frames' : null;

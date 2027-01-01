@@ -1,3 +1,4 @@
+import { EDITED_FILM_MODEL } from '@/lib/edited-film';
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 import { getPostModelDisplayName } from '@/lib/post-model-labels';
 
@@ -53,6 +54,9 @@ function spelledAsWords(id: string): string {
   const words = id.split(/[/_-]+/).filter(Boolean);
   return words.length === 0 ? id : words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
+
+/** Whether search may answer with it: a film cut in Edit names an id where a model's would be, and no model made it. */
+export const isSearchableEntity = (row: { key: string }): boolean => row.key !== EDITED_FILM_MODEL;
 
 export function searchEntityLabel(row: { kind: 'model' | 'tool'; key: string; label: string }): string {
   if (row.kind !== 'model') return row.label;

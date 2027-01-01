@@ -34,11 +34,17 @@ describe('listPublicModelsForPrerender', () => {
         vi.clearAllMocks();
     });
 
-    it('returns the published catalog when it loads', async () => {
-        const models = [{ id: 'veo-3.1', kind: 'video' }];
+    it('returns the published catalog when it loads, each model in its own sentence and not the list line', async () => {
+        const models = [
+            { id: 'pixverse-v6', kind: 'video', displayName: 'PixVerse V6', description: 'Newer version: PixVerse V7' },
+            { id: 'not-in-the-code', kind: 'video', displayName: 'Unknown', description: 'As it was published' },
+        ];
         catalogStore.loadPublishedGenerationModelCatalog.mockResolvedValue({ catalog: { models } });
 
-        await expect(listPublicModelsForPrerender()).resolves.toBe(models);
+        await expect(listPublicModelsForPrerender()).resolves.toEqual([
+            { ...models[0], description: 'PixVerse video from text, a start frame, a frame pair, or named references, with optional audio' },
+            models[1],
+        ]);
     });
 
     it('renders an empty index during the build when the catalog is unreachable', async () => {

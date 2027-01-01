@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -414,6 +414,65 @@ describe('who reads the pages', () => {
     expect(asks.map(({ by }) => by)).toEqual([MANGA_READER, MANGA_DIRECTOR, MANGA_REVIEWER]);
   });
 
+  it('is the strong reader asked once more when it hangs, and also when the first ask fails after that', async () => {
+    for (const first of [() => new Promise(() => undefined), () => new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('Kie API returned 503')), 90_000); })]) {
+      vi.useFakeTimers();
+      try {
+        let asked = 0;
+        const read = vi.fn(() => {
+          asked += 1;
+          return asked === 1 ? first() : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ title: 'Read again' }) }), 55_000); });
+        });
+        const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: (() => new Promise(() => undefined)) as never, read: read as never });
+        await vi.advanceTimersByTimeAsync(75_000);
+        expect(asked).toBe(1);
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect((await reading).title).toBe('Read again');
+        expect(asked).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('turns pages down when the strong reader does so only on the second ask, whatever the everyday writers made of them', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1 ? new Promise(() => undefined) : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 60_000); });
+      });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: (async () => ({ enhancedPrompt: weak })) as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns them down as well when its first ask had failed and the everyday writers are still reading', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1
+          ? new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('Kie API returned 503')), 60_000); })
+          : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 20_000); });
+      });
+      const call = () => new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: weak }), 60_000); });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: call as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is the everyday writers when the strong reader fails or answers nothing that can be read', async () => {
     for (const read of [async () => { throw new Error('Kie API returned 500'); }, async () => ({ enhancedPrompt: 'not json' })]) {
       const { asks, call } = writers(weak);
@@ -509,6 +568,46 @@ describe('what the reader understood of the story', () => {
     expect((await write()).scene.scene).toContain('Precise line art, cel shading');
   });
 
+  it('tells an action film nothing that slows it, which the reader wrote of these pages and not of the series', async () => {
+    // From the reading of a paid clip whose talk stood still for four seconds, and two more of its pages (2026-12-27).
+    const slow = [
+      'Cut rapidly through the office wreckage into a broad, high view of the blast, then slow for the two-shot in the dust and the exchange of dialogue.',
+      'Cut from the wide impact to still, deliberate character shots.',
+      'Let the two short exchanges play with restrained movement and sharp facial cuts.',
+      'Let debris and smoke keep moving as the scene settles.',
+    ];
+    const kept = 'Smears carry each blow across the frame. It never slows between hits, and no pause follows one.';
+    const { scene } = await write({}, answer({ isActionStory: true, tvMotion: `${slow.join(' ')} ${kept}` }));
+    expect(scene.reading.tvMotion).toBe(kept);
+    for (const text of [scene.scene, scene.brief]) expect(text).not.toMatch(/two-shot|deliberate|restrained|settles/);
+    expect((await write({}, answer({ isActionStory: true, tvMotion: slow[0] }))).scene.reading.tvMotion).toBe('');
+    // How a hit is shown is not slowness, and neither is a list of what never happens.
+    for (const fast of [
+      'Hits land on held impact frames, white on black, with the camera shaking.',
+      'Action is cut on every beat of the exchange, two or three strikes to a shot.',
+      'Nothing slows, settles or holds; every cut lands on a strike.',
+      'Fast cuts, hand-held whip pans and a flash frame while bodies are still moving.',
+    ]) expect((await write({}, answer({ isActionStory: true, tvMotion: fast }))).scene.reading.tvMotion).toBe(fast);
+    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.',
+      'The two are left standing still while they talk.', 'Both stand still in the dust.', 'Everybody remains still for the exchange.', 'Use still close-ups for the dialogue.',
+      'Hold the frame on the two speakers.', 'Without pause, slow pushes into the faces carry the talk.',
+    ]) {
+      expect((await write({}, answer({ isActionStory: true, tvMotion: stops }))).scene.reading.tvMotion).toBe('');
+    }
+    // A quiet scene is played as its reader says.
+    expect((await write({}, answer({ isActionStory: false, tvMotion: slow[2] }))).scene.reading.tvMotion).toBe(slow[2]);
+    expect(buildMangaReadingPrompt(1)).toMatch(/^tvMotion: .*in any of its fights.*nothing of these pages/m);
+  });
+
+  it('asks for dust in the colour of what broke, and for clothes as they are seen', () => {
+    // White concrete dust and white trousers were read as "warm tan dust" and "black trousers" (2026-12-27).
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toMatch(/^colours: .*Dust, smoke and rubble have the colour of what broke/m);
+    expect(prompt).toMatch(/^- look: .*look for each garment in every panel/m);
+    // Korean is timed by the syllable: a line of eight of its words has no room in a ten second fight.
+    expect(prompt).toContain('fifteen characters of Japanese, Chinese or Korean');
+  });
+
   it('refuses the same words in the story as anywhere else', () => {
     for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
       expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
@@ -560,6 +659,14 @@ describe('writing it again after a refusal', () => {
   const refusal = { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } as const;
   const again = async (previous: MangaScene, change: Record<string, unknown> = {}) => write({ rewrite: { ...refusal, ...change, previous } as MangaWriteInput['rewrite'] }, REWRITE);
 
+  it('gives up everyday writers who hang long before a call of its own is over', async () => {
+    const { scene: previous } = await write();
+    const call = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: REWRITE }));
+    const pages = { idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], rewrite: { ...refusal, previous } } as const;
+    await writeMangaToAnimeScene({ ...pages, answerBy: Date.now() + 565_000 } as never, { call, read: vi.fn() } as never);
+    expect(call.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
+  });
+
   it('changes the words and never reads the pages again', async () => {
     const { scene: previous } = await write();
     const { scene, asks } = await again(previous);
@@ -584,6 +691,8 @@ describe('writing it again after a refusal', () => {
       expect(scene.scene).not.toMatch(/bloody|bleeds/);
     }
     expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+    // Told how "this film" is timed, a writer who also reads its moments slows down for the talk in them.
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toMatch(/tvMotion: .*nothing of these moments.*Nothing that slows/);
   });
 
   it('films the same people exactly, whatever a rewrite says of them', async () => {
@@ -653,6 +762,51 @@ describe('writing it again after a refusal', () => {
   it('asks for nothing suggestive after the prompt check', async () => {
     const { scene: previous } = await write();
     expect(buildMangaRewritePrompt({ ...refusal, refusal: 'prompt_gate', previous })).toContain('remove anything sexual');
+  });
+});
+
+describe('a face that is never shown', () => {
+  const known = answer({
+    cast: [
+      { ...PAGE.cast[0], known: true, marks: 'straw hat; grey eyes', look: 'A tall woman in a straw hat. Grey eyes under the brim. An indigo coat.' },
+      { ...PAGE.cast[1], known: true },
+    ],
+    gist: 'THE RAIN SWORDSWOMAN smiles, then cuts the storm open.',
+    colours: 'Slate blue, a pale face, bright eyes and gold.',
+    tvLook: 'Hard cel shadows and thin lines. The eyes stay the brightest thing in frame.',
+  });
+  const rewrite = (previous: MangaScene, change: Record<string, unknown> = {}) => ({
+    rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmJudged: true, ...change, previous } as MangaWriteInput['rewrite'],
+  });
+  const RETOLD = JSON.stringify({
+    moments: [{ moment: 'THE RAIN SWORDSWOMAN glares from the bridge and draws.' }],
+    tvLook: 'Hard cel shadows and thin lines. The eyes stay the brightest thing in frame.',
+  });
+
+  it('is in none of what the film is told: its people, its story, its colours or its look', async () => {
+    const { scene: previous } = await write({}, known);
+    const { scene, asks } = await write(rewrite(previous), RETOLD);
+    expect(scene.reading.cast.map(({ faceAway }) => faceAway)).toEqual([true, undefined]);
+    expect(asks[0].system).not.toContain('never change, swap or leave out a face');
+    expect(asks.find(({ system }) => system.startsWith('You are the action director'))!.system).toContain('THE FACE THAT IS NEVER SEEN');
+    expect(scene.brief).toContain('Hard cel shadows and thin lines.');
+    expect(scene.brief).toContain('An indigo coat.');
+    // A shot that names nobody is seen from behind too.
+    expect(scene.brief).toContain('From below, from behind. She kicks off the rail and leaps.');
+    for (const told of [scene.scene, scene.brief]) expect(told).not.toMatch(/smiles|glares|grey eyes|pale face|bright eyes|eyes stay/i);
+  });
+
+  it('stays with the film that starts from a picture, or whose words alone were refused', async () => {
+    const { scene: drawn } = await write();
+    expect((await write(rewrite(drawn), RETOLD)).scene.reading.cast.some(({ faceAway }) => faceAway)).toBe(false);
+    const { scene: fromWords } = await write({}, known);
+    expect((await write(rewrite(fromWords, { filmJudged: undefined }), RETOLD)).scene.reading.cast.some(({ faceAway }) => faceAway)).toBe(false);
+  });
+
+  it('is everybody\'s at the last try', async () => {
+    const { scene: previous } = await write({}, known);
+    const { scene } = await write(rewrite(previous, { level: 2, filmWithoutFrame: true }), RETOLD);
+    expect(scene.reading.cast.every(({ faceAway }) => faceAway)).toBe(true);
   });
 });
 
@@ -727,7 +881,7 @@ describe('everybody a film shows', () => {
   it('says their own line, however the reader spelled who speaks', async () => {
     for (const speaker of ['the thin-waiter', 'Rich', 'Thin Waiter', 'THE THIN WAITER (off screen)', 'Yu', 'Yu-san']) {
       const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
-      expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
+      expect(scene.brief).toContain('THE THIN WAITER (already speaking as the shot opens, in English): "Mind the step."');
       expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
       for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|\bYu\b|\bYU\b|thin-waiter/);
     }
@@ -803,11 +957,305 @@ describe('the direction', () => {
     expect(hurried.asked).toHaveLength(1);
   });
 
+  it('is sent back with too few hits, and the one with more of them is filmed when both have too few', async () => {
+    const hitting = (each: number, act: string) => {
+      const direction = JSON.parse(DIRECTION);
+      return JSON.stringify({ ...direction, shots: direction.shots.map((shot: { act: string }, index: number) => ({ ...shot, act: index === 0 ? act : shot.act, aHits: Array.from({ length: each }, () => 'claw against rail') })) });
+    };
+    const { asked, film } = directed([hitting(0, 'She walks up the bridge.'), hitting(1, 'She vaults the bridge rail.')]);
+    expect((await film()).brief).toContain('She vaults the bridge rail.');
+    expect(asked[1]).toMatch(/Only 0 hits: this film needs at least \d+/);
+    expect((await directed([hitting(1, 'She vaults the bridge rail.'), hitting(0, 'She walks up the bridge.')]).film()).brief).toContain('She vaults the bridge rail.');
+  });
+
+  it('asks the reviewer once more when its repair would lose an exchange, and then puts the story right', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const fight = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw', 'kick', 'slash', 'slam'] })) });
+    const { reviewed, film } = directed([fight], [{ shot: 1, evidence: '', fault: 'the wrong one dives', hits: ['dive'], kind: 'wrong one', repairedAct: 'THE STORM DRAGON dives.' }]);
+    expect((await film()).brief).toContain('THE STORM DRAGON dives.');
+    expect(reviewed).toHaveLength(2);
+    expect(reviewed[0]).not.toContain('Still to put right');
+    expect(reviewed[1]).toMatch(/Still to put right, with every hit of the shot kept:\n- Shot 1: the wrong one dives/);
+  });
+
+  it('films the repair it had when the reviewer does not come back to it', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const fight = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw', 'kick', 'slash', 'slam'] })) });
+    const wrong = { shot: 1, evidence: '', fault: 'the wrong one dives', hits: ['dive'], kind: 'wrong one', repairedAct: 'THE STORM DRAGON dives.' };
+    // It fails, finds nothing, or speaks of another shot: the story is put right all the same.
+    for (const second of [new Error('timed out'), [], [{ ...wrong, shot: 2, hits: ['a', 'b', 'c', 'd'], repairedAct: 'THE STORM DRAGON wheels.' }]]) {
+      let looks = 0;
+      const read = async (_model: string, system: string) => {
+        if (system.startsWith('You read comic pages')) return { enhancedPrompt: answer() };
+        if (system !== MANGA_REVIEW_PROMPT) return { enhancedPrompt: fight };
+        looks += 1;
+        if (looks === 1) return { enhancedPrompt: JSON.stringify({ faults: [wrong] }) };
+        if (second instanceof Error) throw second;
+        return { enhancedPrompt: JSON.stringify({ faults: second }) };
+      };
+      const { brief } = await writeMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: (async () => { throw new Error('not asked'); }) as never, read: read as never });
+      // One that fails is asked once more before it is done without.
+      expect(looks).toBe(second instanceof Error ? 3 : 2);
+      expect(brief).toContain('THE STORM DRAGON dives.');
+    }
+  });
+
+  it('never films a plan that leaves a moment out for one that only has fewer hits', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const hitting = (each: number, shots: Array<{ act: string }>) => JSON.stringify({ ...direction, shots: shots.map((shot) => ({ ...shot, aHits: Array.from({ length: each }, () => 'claw against rail') })) });
+    const whole = hitting(1, direction.shots);
+    const without = hitting(6, direction.shots.map((shot: { atMoment: number; act: string }) => (shot.atMoment === 3 ? { ...shot, atMoment: 2, act: 'She waits on the rail for nobody.' } : shot)));
+    expect((await directed([whole, without]).film()).brief).not.toContain('waits on the rail for nobody');
+    expect((await directed([without, whole]).film()).brief).not.toContain('waits on the rail for nobody');
+  });
+
+  it('does not take a fight told as a quiet scene for a faster one', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const few = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw'] })) });
+    const quiet = JSON.stringify({ ...direction, actionFilm: false, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: [] })) });
+    expect((await directed([few, quiet]).film()).brief).toContain('PACE:');
+  });
+
+  it('asks again for the pace alone only while the review keeps its time', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const few = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw'] })) });
+    const early = directed([few, few]);
+    await early.film(100_000);
+    expect(early.asked).toHaveLength(2);
+    const late = directed([few, few]);
+    await late.film(80_000);
+    expect(late.asked).toHaveLength(1);
+    // A story with a hole in it is asked for again as long as there is time to write it.
+    const holed = directed([slow, DIRECTION]);
+    await holed.film(80_000);
+    expect(holed.asked).toHaveLength(2);
+  });
+
+  it('gives the reviewer as long as a full shot list takes to check, and never longer than the write has', async () => {
+    const given: number[] = [];
+    const read = async (_model: string, system: string, _user: string, options: { deadlineMs: number }) => {
+      if (system.startsWith('You read comic pages')) return { enhancedPrompt: answer() };
+      if (system !== MANGA_REVIEW_PROMPT) return { enhancedPrompt: DIRECTION };
+      given.push(options.deadlineMs);
+      return { enhancedPrompt: '{"faults":[]}' };
+    };
+    const call = async () => { throw new Error('not asked'); };
+    for (const left of [160_000, 25_000]) await writeMangaScene({ ...input, answerBy: Date.now() + left }, { call: call as never, read: read as never });
+    // 21 to 45 s for twenty hits and more (2026-12-24).
+    expect(given[0]).toBeGreaterThanOrEqual(45_000);
+    expect(given[1]).toBeLessThanOrEqual(25_000);
+  });
+
   it('is never filmed in words the prompt check refuses, and fails the write when nothing else came', async () => {
     const refused = JSON.stringify({ ...JSON.parse(DIRECTION), audio: NAKED });
     expect((await directed([refused, DIRECTION]).film()).brief).not.toContain('naked');
     await expect(directed([refused]).film()).rejects.toBeInstanceOf(AnimeStudioWriterError);
     await expect(directed(['not json']).film()).rejects.toBeInstanceOf(AnimeStudioWriterError);
+  });
+
+  describe('in parts, as a first write is made', () => {
+    const settled = async () => readMangaScene({ ...input, answerBy: Date.now() + 160_000 }, writers(answer()));
+    const part = (begun: MangaScene, deps: Record<string, unknown>) => writeMangaToAnimeScene({
+      idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: input.pageUrls.slice(), rewrite: null,
+      begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000,
+    }, deps as never);
+    /** A strong director who answers after so many seconds, or never, and a reviewer who finds nothing. */
+    const studio = (after: Array<number | null>, answers: string[] = [DIRECTION]) => {
+      let directed = 0;
+      const reviews = vi.fn();
+      const read = vi.fn((model: string, system: string) => {
+        if (system === MANGA_REVIEW_PROMPT) { reviews(); return Promise.resolve({ enhancedPrompt: '{"faults":[]}' }); }
+        expect(model).toBe(MANGA_DIRECTOR);
+        const seconds = after[Math.min(directed, after.length - 1)];
+        const text = answers[Math.min(directed, answers.length - 1)];
+        directed += 1;
+        return seconds === null ? new Promise(() => undefined) : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: text }), seconds * 1_000); });
+      });
+      return { read, reviews, directed: () => directed };
+    };
+
+    it('waits for a strong director who takes the whole part, and checks the film in the next', async () => {
+      vi.useFakeTimers();
+      try {
+        // Claude Opus 5.5 took 46 to 151 s (2026-12-26).
+        const { read, reviews, directed } = studio([151]);
+        const call = vi.fn(() => new Promise(() => undefined));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(152_000);
+        const waiting = await made;
+        expect(waiting).toMatchObject({ unfinished: true, direction: { tries: 1, toReview: true } });
+        expect(reviews).not.toHaveBeenCalled();
+        const done = await part(waiting, { read, call });
+        expect(done.brief).toContain('sprints over the bridge');
+        expect([done.unfinished, done.direction]).toEqual([undefined, undefined]);
+        expect([directed(), reviews.mock.calls.length]).toEqual([1, 1]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('checks the film at once when there is time', async () => {
+      const { read, reviews } = studio([0]);
+      const done = await part(await settled(), { read, call: vi.fn() });
+      expect(done.brief).toContain('sprints over the bridge');
+      expect(done.unfinished).toBeUndefined();
+      expect(reviews).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not film a stand-in\'s slow plan before the strong director had one more part to answer in', async () => {
+      vi.useFakeTimers();
+      try {
+        const { read, directed } = studio([null, 90]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(168_000);
+        const kept = await made;
+        expect(kept).toMatchObject({ unfinished: true, direction: { tries: 1 } });
+        expect(kept.direction!.toReview).toBeUndefined();
+        const again = part(kept, { read, call });
+        await vi.advanceTimersByTimeAsync(91_000);
+        expect((await again).brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('gives a wanting direction a part of its own to be bettered in, not what is left of this one', async () => {
+      vi.useFakeTimers();
+      try {
+        // Asked again with 110 s left, a director who takes up to 151 was answered for by the everyday writers.
+        const { read, directed } = studio([60, 140], [slow, DIRECTION]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(61_000);
+        const kept = await made;
+        expect(kept).toMatchObject({ unfinished: true, direction: { tries: 1 } });
+        expect(directed()).toBe(1);
+        const again = part(kept, { read, call });
+        await vi.advanceTimersByTimeAsync(141_000);
+        const checked = await part(await again, { read, call });
+        expect(checked.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    describe('with a server call of its own', () => {
+      const call10 = (begun: MangaScene, deps: Record<string, unknown>) => writeMangaToAnimeScene({
+        idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: input.pageUrls.slice(), rewrite: null,
+        begun, answerBy: Date.now() + 565_000,
+      }, deps as never);
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      it('waits for the director\'s own film, however long it takes, and never for a stand-in\'s', async () => {
+        const { read, reviews, directed } = studio([271]);
+        const everyday = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = call10(await settled(), { read, call: everyday });
+        await vi.advanceTimersByTimeAsync(272_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        expect(everyday).not.toHaveBeenCalled();
+        expect([directed(), reviews.mock.calls.length]).toEqual([1, 1]);
+      });
+
+      it('asks the director once more when the answer came back empty, and the everyday writers only after that', async () => {
+        for (const [failures, standIns] of [[1, 0], [2, 1]] as const) {
+          const { read } = studio([0]);
+          let asked = 0;
+          const flaky = vi.fn((model: string, system: string) => {
+            if (system !== MANGA_REVIEW_PROMPT && (asked += 1) <= failures) return Promise.reject(new Error('no answer from claude-opus-5.5'));
+            return read(model, system);
+          });
+          const everyday = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: DIRECTION }));
+          const made = call10(await settled(), { read: flaky, call: everyday });
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect((await made).brief).toContain('sprints over the bridge');
+          expect(everyday).toHaveBeenCalledTimes(standIns);
+          // They cannot be heard as they write either: two that hang ended the call nine minutes on, asked again only at its end.
+          if (standIns) expect(everyday.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
+        }
+      });
+
+      it('streams what it asks of Opus, given up only when nothing more comes', async () => {
+        const waits: Array<number | undefined> = [];
+        const { read } = studio([0]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { silentForMs?: number }) => { if (system !== MANGA_REVIEW_PROMPT) waits.push(asked.silentForMs); return read(model, system); });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await made;
+        // Twice the longest silence before a first piece, 81 s.
+        expect(waits).toEqual([150_000]);
+      });
+
+      it('films without a review that hangs twice, and does not wait the call out for it', async () => {
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => (system === MANGA_REVIEW_PROMPT
+          ? new Promise((_, reject) => { setTimeout(() => reject(new Error('timed out')), asked.deadlineMs); })
+          : read(model, system)));
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        let done: MangaScene | undefined;
+        void made.then((scene) => { done = scene; });
+        await vi.advanceTimersByTimeAsync(222_000);
+        expect(done?.brief).toContain('sprints over the bridge');
+      });
+
+      it('asks for a review that hangs again beside itself', async () => {
+        const given: number[] = [];
+        let reviewed = 0;
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => {
+          if (system !== MANGA_REVIEW_PROMPT) return read(model, system);
+          given.push(asked.deadlineMs);
+          reviewed += 1;
+          return reviewed === 1 ? new Promise(() => undefined) : read(model, system);
+        });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(170_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        // Reviews took up to 45 s.
+        expect(given).toEqual([120_000, 60_000]);
+      });
+    });
+
+    it('directs afresh when the direction it kept no longer reads, as after a deploy between two parts', async () => {
+      for (const text of ['{"shots":[]}', JSON.stringify({ ...JSON.parse(DIRECTION), worldRules: 'Use original designs.' })]) {
+        const { read, directed } = studio([0]);
+        const done = await part({ ...await settled(), direction: { text, tries: 1, toReview: true } }, { read, call: vi.fn() });
+        expect(done.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(1);
+      }
+    });
+
+    it('films the stand-in\'s when the strong director never answers', async () => {
+      vi.useFakeTimers();
+      try {
+        const { read } = studio([null]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        let scene = await settled();
+        for (let parts = 0; scene.unfinished; parts += 1) {
+          expect(parts).toBeLessThan(4);
+          const made = part(scene, { read, call });
+          await vi.advanceTimersByTimeAsync(170_000);
+          scene = await made;
+        }
+        expect(scene.brief).toContain('raises the sword');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('never films a direction that puts others in the place of the cast', async () => {
+      const others = JSON.stringify({ ...JSON.parse(DIRECTION), worldRules: 'Original character models with distinct silhouettes, consistent throughout.' });
+      const { read } = studio([0], [others]);
+      const call = vi.fn(async () => ({ enhancedPrompt: DIRECTION }));
+      const done = await part(await settled(), { read, call });
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(done.brief).toContain('sprints over the bridge');
+      expect(done.brief).not.toMatch(/original character/i);
+      await expect(part(await settled(), { read, call: async () => ({ enhancedPrompt: others }) })).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    });
   });
 
   it('is directed by the everyday writers too when the strong director is slow, and theirs is taken when it hangs', async () => {
@@ -819,12 +1267,13 @@ describe('the direction', () => {
         system === MANGA_REVIEW_PROMPT ? Promise.resolve({ enhancedPrompt: '{"faults":[]}' }) : new Promise(() => undefined)
       ));
       const film = writeMangaScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 }, { call: call as never, read: hangs as never });
-      await vi.advanceTimersByTimeAsync(30_000);
+      // A strong director took more than 75 s over a full shot list (2026-12-26).
+      await vi.advanceTimersByTimeAsync(78_000);
       expect(call).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(45_000);
       expect((await film).brief).toContain('sprints over the bridge');
       expect(call).toHaveBeenCalledTimes(1);
-      // The review still had its turn.
+      // Asked once, and the review still had its turn.
       expect(hangs).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();

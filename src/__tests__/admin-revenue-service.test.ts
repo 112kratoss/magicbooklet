@@ -1,10 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CREDIT_UNLOCK_ORDER_PREFIXES, collectAdminRevenueReport } from '@/lib/admin-revenue-service';
+const loadAdminOwnUserIdsMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/admin-own-account-service', () => ({ loadAdminOwnUserIds: loadAdminOwnUserIdsMock }));
+
+import {
+  CREDIT_UNLOCK_ORDER_PREFIXES,
+  collectAdminRevenueReport,
+  type AdminRevenueOrderView,
+} from '@/lib/admin-revenue-service';
 
 type TableRows = Record<string, Array<Record<string, unknown>>>;
 
@@ -62,6 +69,10 @@ function createClient(rows: TableRows, filterLog: Record<string, string[]> = {})
 
 const NOW = new Date('2026-07-28T00:00:00.000Z');
 
+beforeEach(() => {
+  loadAdminOwnUserIdsMock.mockReset().mockResolvedValue(new Set(['ours', 'our-guest']));
+});
+
 describe('admin revenue report', () => {
   it('does not double-count a mobile purchase that also wrote a transactions row', async () => {
     const filterLog: Record<string, string[]> = {};
@@ -96,6 +107,7 @@ describe('admin revenue report', () => {
     // are indistinguishable from real sales without this filter.
     expect(filterLog.transactions).toContain('eq:is_test=false');
     // App Review / TestFlight settlements grant credits but are not money.
+    expect(filterLog.mobile_store_transactions).toContain('eq:is_test=false');
     expect(filterLog.mobile_store_transactions).toContain('neq:provider=sandbox');
     expect(web?.totalsByCurrency).toEqual([]);
     expect(mobile?.totalsByCurrency).toEqual([
@@ -206,6 +218,76 @@ describe('admin revenue report', () => {
     expect(bundles?.failedCount).toBe(1);
   });
 
+  it('counts an app purchase at what the store charged, in the buyer\'s currency', async () => {
+    // Counted at our rupee list price, a dollar sale never matched RevenueCat's own figure.
+    const starter = { status: 'active', amount_subunits: 41500, currency: 'INR', credits: 500, product_id: 'magicbooklet.credits.starter' };
+    const client = createClient({
+      mobile_store_transactions: [
+        { ...starter, id: 'us', created_at: '2026-07-22T00:00:00.000Z', store_reported_price: 4.99, store_reported_currency: 'USD', store_country_code: 'US' },
+        // PostgREST sends a number, a direct SQL client a string.
+        { ...starter, id: 'us-too', created_at: '2026-07-21T00:00:00.000Z', store_reported_price: '4.9900', store_reported_currency: 'USD', store_country_code: null },
+        { ...starter, id: 'japan', created_at: '2026-07-20T00:00:00.000Z', store_reported_price: 800, store_reported_currency: 'JPY', store_country_code: 'JP' },
+        { ...starter, id: 'refunded', status: 'revoked', created_at: '2026-07-19T00:00:00.000Z', store_reported_price: 4.99, store_reported_currency: 'USD', store_country_code: 'US' },
+      ],
+    });
+
+    const report = await collectAdminRevenueReport(client, { now: NOW });
+    const app = report.rails.find((rail) => rail.key === 'mobile-iap');
+
+    expect(app).toMatchObject({ label: 'Bought in the app', succeededCount: 3, failedCount: 1, listPriceCount: 0, creditsIssued: 1500 });
+    expect(app?.totalsByCurrency).toEqual([
+      // By how many orders came in it: 800 yen is not more than 9.98 dollars.
+      { currency: 'USD', grossSubunits: 998, succeededCount: 2 },
+      { currency: 'JPY', grossSubunits: 80000, succeededCount: 1 },
+    ]);
+    expect(report.recentOrders.map(({ id, amountSubunits, currency, country, atListPrice }) => (
+      { id, amountSubunits, currency, country, atListPrice }
+    ))).toEqual([
+      { id: 'us', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false },
+      { id: 'us-too', amountSubunits: 499, currency: 'USD', country: null, atListPrice: false },
+      { id: 'japan', amountSubunits: 80000, currency: 'JPY', country: 'JP', atListPrice: false },
+      { id: 'refunded', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false },
+    ]);
+  });
+
+  it('falls back to the list price, and counts it, when the store price is not on file', async () => {
+    const paid = { status: 'active', amount_subunits: 166000, currency: 'INR', credits: 2000, created_at: '2026-07-20T00:00:00.000Z' };
+    const client = createClient({
+      mobile_store_transactions: [
+        { ...paid, id: 'known', store_reported_price: 19.99, store_reported_currency: 'USD' },
+        { ...paid, id: 'unknown', store_reported_price: null, store_reported_currency: null, store_country_code: 'US' },
+        // Not paid in the end, so it is not in the total the count explains.
+        { ...paid, id: 'unknown-refunded', status: 'revoked' },
+      ],
+    });
+
+    const report = await collectAdminRevenueReport(client, { now: NOW });
+    const app = report.rails.find((rail) => rail.key === 'mobile-iap');
+
+    expect(app?.listPriceCount).toBe(1);
+    expect(app?.totalsByCurrency).toEqual([
+      { currency: 'INR', grossSubunits: 166000, succeededCount: 1 },
+      { currency: 'USD', grossSubunits: 1999, succeededCount: 1 },
+    ]);
+    expect(report.recentOrders.find((order) => order.id === 'unknown')).toMatchObject({
+      amountSubunits: 166000, currency: 'INR', country: 'US', atListPrice: true,
+    });
+  });
+
+  it('keeps a purchase the store gave away out of the money, as a free unlock is', async () => {
+    const free = {
+      id: 'promo-code', status: 'active', amount_subunits: 41500, currency: 'INR', credits: 500,
+      store_reported_price: 0, store_reported_currency: 'USD', created_at: '2026-07-20T00:00:00.000Z',
+    };
+
+    const report = await collectAdminRevenueReport(createClient({ mobile_store_transactions: [free] }), { now: NOW });
+
+    expect(report.rails.find((rail) => rail.key === 'mobile-iap')).toMatchObject({
+      succeededCount: 0, freeCount: 1, listPriceCount: 0, totalsByCurrency: [],
+    });
+    expect(report.orderTotal).toBe(0);
+  });
+
   it('falls back to INR only when a row carries no currency', async () => {
     const client = createClient({
       transactions: [],
@@ -246,23 +328,6 @@ describe('admin revenue report', () => {
       { currency: 'USD', grossSubunits: 999, succeededCount: 1 },
     ]);
     expect(report.recentOrders.map((order) => order.currency).sort()).toEqual(['INR', 'USD']);
-  });
-
-  it('labels the mobile rail as nominal list price', async () => {
-    // Mobile amounts are the catalog's INR list price, not what the store
-    // charged; the label keeps the operator from reading them as settled cash.
-    const client = createClient({
-      transactions: [],
-      mobile_store_transactions: [],
-      marketplace_orders: [],
-      post_resource_bundle_orders: [],
-      creator_resource_wallets: [],
-    });
-
-    const report = await collectAdminRevenueReport(client, { now: NOW });
-
-    expect(report.rails.find((rail) => rail.key === 'mobile-iap')?.label)
-      .toBe('Mobile in-app purchases (nominal list price)');
   });
 
   it('leaves creditsIssued null on rails that do not issue credits', async () => {
@@ -340,7 +405,162 @@ describe('admin revenue report', () => {
     expect(marketplace?.succeededCount).toBe(0);
     expect(marketplace?.freeCount).toBe(1);
     expect(marketplace?.totalsByCurrency).toEqual([]);
-    // Still listed among the orders, so an operator can see one happened.
-    expect(report.orderTotal).toBe(4);
+  });
+
+  it('lists the money orders unless the unlocks are asked for', async () => {
+    // Some 150 free unlocks a month were listed as "$0.00 Paid" and buried the few real sales.
+    const client = () => createClient({
+      transactions: [
+        { id: 'web-paid', status: 'success', amount: 41500, credits: 500, created_at: '2026-07-20T00:00:00.000Z' },
+        { id: 'web-unpaid', status: 'created', amount: 41500, credits: 500, created_at: '2026-07-21T00:00:00.000Z' },
+      ],
+      mobile_store_transactions: [
+        { id: 'store', status: 'active', amount_subunits: 830000, currency: 'INR', credits: 5000, created_at: '2026-07-22T00:00:00.000Z' },
+      ],
+      marketplace_orders: [
+        { id: 'asset-credits', status: 'paid', amount_subunits: 300, currency: 'USD', created_at: '2026-07-23T00:00:00.000Z', razorpay_order_id: 'credits_asset_a_u' },
+      ],
+      post_resource_bundle_orders: [
+        { id: 'bundle-free', status: 'paid', amount_subunits: 0, currency: 'USD', created_at: '2026-07-24T00:00:00.000Z', razorpay_order_id: 'free_1' },
+        { id: 'bundle-paid', status: 'paid', amount_subunits: 499, currency: 'USD', created_at: '2026-07-25T00:00:00.000Z', razorpay_order_id: 'order_1' },
+        { id: 'bundle-failed', status: 'failed', amount_subunits: 499, currency: 'USD', created_at: '2026-07-26T00:00:00.000Z', razorpay_order_id: 'order_2' },
+      ],
+      creator_resource_wallets: [],
+    });
+    const listed = async (orderView?: AdminRevenueOrderView) => {
+      const report = await collectAdminRevenueReport(client(), { now: NOW, orderView });
+      const ids = report.recentOrders.map((order) => order.id);
+      expect(report.orderTotal).toBe(ids.length);
+      return ids;
+    };
+
+    expect(await listed()).toEqual(['bundle-failed', 'bundle-paid', 'store', 'web-unpaid', 'web-paid']);
+    expect(await listed('paid')).toEqual(['bundle-paid', 'store', 'web-paid']);
+    expect(await listed('unpaid')).toEqual(['web-unpaid']);
+    expect(await listed('failed')).toEqual(['bundle-failed']);
+    expect(await listed('unlocks')).toEqual(['bundle-free', 'asset-credits']);
+    expect(await listed('all')).toHaveLength(7);
+  });
+
+  it('counts the people behind the unpaid checkouts, each once, and lists those very orders', async () => {
+    const created = { status: 'created', created_at: '2026-07-21T00:00:00.000Z' };
+    const web = { ...created, amount: 41500, credits: 500 };
+    const bundle = { ...created, amount_subunits: 499, currency: 'USD', razorpay_order_id: 'order_1' };
+    const report = (orderView: AdminRevenueOrderView) => collectAdminRevenueReport(createClient({
+      transactions: [
+        { ...web, id: 'ann-1', user_id: 'ann' },
+        { ...web, id: 'ann-2', user_id: 'ann' },
+        { ...web, id: 'account-deleted', user_id: null },
+        { ...web, id: 'ben-refunded', user_id: 'ben', status: 'refunded' },
+        { ...web, id: 'cal-paid', user_id: 'cal', status: 'success' },
+      ],
+      mobile_store_transactions: [],
+      marketplace_orders: [],
+      post_resource_bundle_orders: [
+        { ...bundle, id: 'ann-bundle', buyer_user_id: 'ann' },
+        { ...bundle, id: 'dee-bundle', buyer_user_id: 'dee' },
+        { ...bundle, id: 'eve-failed', buyer_user_id: 'eve', status: 'failed' },
+        { ...bundle, id: 'fay-free', buyer_user_id: 'fay', status: 'paid', amount_subunits: 0 },
+      ],
+      creator_resource_wallets: [],
+    }), { now: NOW, orderView });
+
+    const unpaid = await report('unpaid');
+    expect(unpaid.unpaidPeople).toBe(2);
+    expect(unpaid.recentOrders.map((order) => order.id).sort())
+      .toEqual(['account-deleted', 'ann-1', 'ann-2', 'ann-bundle', 'dee-bundle']);
+    expect(unpaid.rails.reduce((total, rail) => total + rail.pendingCount, 0)).toBe(unpaid.orderTotal);
+    // It is a figure of the window, whichever orders are listed under it.
+    expect((await report('paid')).unpaidPeople).toBe(2);
+  });
+
+  // Insights counts every web checkout, paid or not, and every paid app purchase, and opens these for them.
+  it('lists the web’s checkouts whatever came of them, and the app’s purchases that stand', async () => {
+    const at = { created_at: '2026-07-21T00:00:00.000Z' };
+    const listed = async (orderView: AdminRevenueOrderView) => {
+      const report = await collectAdminRevenueReport(createClient({
+        transactions: [
+          { ...at, id: 'credits-paid', user_id: 'ann', status: 'success', amount: 41500, credits: 500 },
+          { ...at, id: 'credits-left', user_id: 'ben', status: 'created', amount: 41500, credits: 500 },
+          { ...at, id: 'credits-refunded', user_id: null, status: 'refunded', amount: 41500, credits: 500 },
+        ],
+        mobile_store_transactions: [
+          { ...at, id: 'app-paid', user_id: 'ann', status: 'active', amount_subunits: 830000 },
+          { ...at, id: 'app-refunded', user_id: 'ben', status: 'revoked', amount_subunits: 830000 },
+        ],
+        marketplace_orders: [{ ...at, id: 'asset', buyer_user_id: 'ann', status: 'paid', amount_subunits: 300 }],
+        post_resource_bundle_orders: [
+          { ...at, id: 'recipe', buyer_user_id: 'ben', status: 'created', amount_subunits: 300 },
+          // Made on the web or in the app: nothing records which.
+          { ...at, id: 'recipe-free', buyer_user_id: 'ben', status: 'paid', amount_subunits: 0 },
+          { ...at, id: 'recipe-for-credits', buyer_user_id: 'ben', status: 'paid', amount_subunits: 300, razorpay_order_id: 'credits_bundle_1' },
+        ],
+        creator_resource_wallets: [],
+      }), { now: NOW, orderView });
+      return report.recentOrders.map((order) => order.id).sort();
+    };
+
+    expect(await listed('web')).toEqual(['asset', 'credits-left', 'credits-paid', 'credits-refunded', 'recipe']);
+    expect(await listed('app')).toEqual(['app-paid']);
+  });
+
+  it('leaves out what our own accounts bought from every count and list, and only when asked', async () => {
+    const at = { created_at: '2026-07-21T00:00:00.000Z' };
+    const report = (withoutOwn?: boolean) => collectAdminRevenueReport(createClient({
+      transactions: [
+        { ...at, id: 'web-ours', user_id: 'ours', status: 'success', amount: 41500, credits: 500 },
+        { ...at, id: 'web', user_id: 'ann', status: 'created', amount: 41500, credits: 500 },
+        { ...at, id: 'web-ours-left', user_id: 'our-guest', status: 'created', amount: 41500, credits: 500 },
+        // Nobody can say whose a deleted account's order was, so it stays.
+        { ...at, id: 'web-deleted', user_id: null, status: 'created', amount: 41500, credits: 500 },
+      ],
+      mobile_store_transactions: [{ ...at, id: 'app-ours', user_id: 'ours', status: 'active', amount_subunits: 830000 }],
+      marketplace_orders: [{ ...at, id: 'asset-ours', buyer_user_id: 'ours', status: 'paid', amount_subunits: 300 }],
+      post_resource_bundle_orders: [{ ...at, id: 'recipe-ours', buyer_user_id: 'our-guest', status: 'paid', amount_subunits: 300 }],
+      creator_resource_wallets: [],
+    }), { now: NOW, orderView: 'all', withoutOwn });
+
+    const theirs = await report(true);
+    expect(theirs.recentOrders.map((order) => order.id).sort()).toEqual(['web', 'web-deleted']);
+    expect(theirs.rails.map((rail) => [rail.succeededCount, rail.pendingCount])).toEqual([[0, 2], [0, 0], [0, 0], [0, 0]]);
+    expect(theirs.unpaidPeople).toBe(1);
+
+    loadAdminOwnUserIdsMock.mockClear();
+    const everyones = await report();
+    expect(everyones.recentOrders).toHaveLength(7);
+    expect(everyones.unpaidPeople).toBe(2);
+    expect(loadAdminOwnUserIdsMock).not.toHaveBeenCalled();
+  });
+
+  // The stores write `revoked`. Read as neither paid nor failed, a refund stood among the checkouts still to be paid.
+  it('counts a purchase the store refunded as given back, not as unpaid', async () => {
+    const report = await collectAdminRevenueReport(createClient({
+      transactions: [],
+      mobile_store_transactions: [
+        { id: 'refund', user_id: 'ann', status: 'revoked', amount_subunits: 830000, currency: 'INR', credits: 5000, created_at: '2026-07-22T00:00:00.000Z' },
+      ],
+      marketplace_orders: [],
+      post_resource_bundle_orders: [],
+      creator_resource_wallets: [],
+    }), { now: NOW, orderView: 'failed' });
+
+    expect(report.rails.find((rail) => rail.key === 'mobile-iap')).toMatchObject({ failedCount: 1, pendingCount: 0, totalsByCurrency: [] });
+    expect(report.recentOrders.map((order) => order.id)).toEqual(['refund']);
+    expect(report.unpaidPeople).toBe(0);
+  });
+
+  it('shows the first page of a view the asked-for page is past the end of', async () => {
+    const report = await collectAdminRevenueReport(createClient({
+      transactions: [{ id: 'only', status: 'success', amount: 41500, credits: 500, created_at: '2026-07-20T00:00:00.000Z' }],
+      mobile_store_transactions: [],
+      marketplace_orders: [],
+      post_resource_bundle_orders: [
+        { id: 'free', status: 'paid', amount_subunits: 0, currency: 'USD', created_at: '2026-07-24T00:00:00.000Z' },
+      ],
+      creator_resource_wallets: [],
+    }), { now: NOW, orderOffset: 60, orderPageSize: 60 });
+
+    expect(report.orderOffset).toBe(0);
+    expect(report.recentOrders.map((order) => order.id)).toEqual(['only']);
   });
 });

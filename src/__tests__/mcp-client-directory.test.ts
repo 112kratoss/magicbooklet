@@ -11,7 +11,7 @@ import {
   MCP_CLIENT_REDIRECT_URIS,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
-  MCP_DEVELOPERS_PAGE_URL,
+  MCP_PAGE_URL,
   MCP_POSTING_ONLY_CLIENT_IDS,
   MCP_POSTS_PAGE_PATH,
   MCP_POSTS_PROTECTED_RESOURCE_METADATA_URL,
@@ -57,7 +57,7 @@ describe('the MCP client directory', () => {
     expect(MCP_SERVER_URL).toBe('https://magicbooklet.com/api/mcp');
     expect(MCP_SERVER_URL).toBe(mcpResourceUrl(MCP_SERVER_ORIGIN));
     expect(MCP_PROTECTED_RESOURCE_METADATA_URL).toBe(protectedResourceMetadataUrl(MCP_SERVER_ORIGIN));
-    expect(MCP_DEVELOPERS_PAGE_URL).toBe('https://magicbooklet.com/developers/mcp');
+    expect(MCP_PAGE_URL).toBe('https://magicbooklet.com/mcp');
   });
 
   it('names the posting-only server, its metadata and its page, and the client registered for its listing', () => {

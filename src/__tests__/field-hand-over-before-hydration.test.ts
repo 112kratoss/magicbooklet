@@ -29,14 +29,28 @@ const HAND_OVER = /\buse(FieldValue|Typed)BeforeHydration\(/g;
 // through: the eleven that drew fields in the server's HTML now hand them over
 // (the `*-before-script.spec.ts` specs in tests/e2e/; the admin console's, by a throwaway probe).
 const NO_HAND_OVER: Record<string, string> = {
-  'src/app/admin/(console)/content/PostModerationControls.tsx':
+  'src/app/admin/(console)/generations/GenerationModerationControls.tsx':
+    'Its reason box opens on a click of Remove or Restore.',
+  'src/app/admin/(console)/posts/PostModerationControls.tsx':
     'Its reason box opens on a click of Hide, Restore or Take down.',
   'src/app/admin/(console)/updates/AdminUpdatesConsole.tsx':
     'Draws no field until the client’s read of /api/admin/support-hub has come back; the server draws its loading line (admin-updates-console.test.tsx holds its HTML to no field).',
-  'src/app/admin/(console)/users/[userId]/GenerationModerationControls.tsx':
-    'Its reason box opens on a click of Remove or Restore.',
+  'src/app/admin/AdminSearch.tsx':
+    'Its box is in the search dialog, which opens on a press of Search or ⌘K.',
   'src/app/auth/reset-password/page.tsx':
     'The new-password fields draw once the client has read the recovery session; the server draws the check’s spinner.',
+  'src/app/create-edit/EditBar.tsx':
+    'The video editor loads with `ssr: false` (EditEntry): the server draws its placeholder, which has no field.',
+  'src/app/create-edit/EditFields.tsx':
+    'The video editor loads with `ssr: false` (EditEntry): the server draws its placeholder, which has no field.',
+  'src/app/create-edit/EditFilm.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the form opens on a press.',
+  'src/app/create-edit/EditMake.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the form is in a dialog that a press opens.',
+  'src/app/create-edit/EditPanel.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the words are drawn once a text is chosen.',
+  'src/app/create-edit/EditVersions.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the field is in a dialog that a press opens.',
   'src/app/create-layout/LayoutAssistantPanel.tsx':
     'Layout Studio loads with `ssr: false` (LayoutStudioEntry), and the panel opens on a press of the bar’s Assistant switch.',
   'src/app/create-layout/LayoutList.tsx':

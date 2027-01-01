@@ -46,13 +46,14 @@ export function createSeedanceAssetMetadata(
 
 export function isSeedance2VideoModelId(
   modelId: string,
-): modelId is 'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash' {
+): modelId is 'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash' | 'seedance-2-6-flash' {
   return modelId === 'seedance-2'
     || modelId === 'seedance-2-fast'
     || modelId === 'seedance-2-mini'
     || modelId === 'seedance-2-5'
     || modelId === 'seedance-2-6'
-    || modelId === 'seedance-2-5-flash';
+    || modelId === 'seedance-2-5-flash'
+    || modelId === 'seedance-2-6-flash';
 }
 
 export function getSeedanceAssetStatusLabel(status: SeedanceAssetStatus): string {

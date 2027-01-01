@@ -491,6 +491,13 @@ describe('share url', () => {
       .toBe('https://magicbooklet.com/creators/nova?s=creator-profile');
   });
 
+  // Found on the way to PR 1165's app half, 2026-12-23: a shot of a project is named in the query,
+  // and a second "?" made "2?s=showcase-reel" of its number, which opened no shot.
+  it('goes on from a query the path already has', () => {
+    const url = new URL(buildShareUrl('https://magicbooklet.com', '/showcase/post-1?shot=2', 'showcase-reel', '30b5f916c7aa'));
+    expect(Object.fromEntries(url.searchParams)).toEqual({ shot: '2', s: 'showcase-reel', r: '30b5f916c7aa' });
+  });
+
   it("carries the sharer's invite after the surface, and nothing that is not a code", () => {
     expect(buildShareUrl('https://magicbooklet.com', '/showcase/post-1', 'showcase-reel', '30b5f916c7aa'))
       .toBe('https://magicbooklet.com/showcase/post-1?s=showcase-reel&r=30b5f916c7aa');

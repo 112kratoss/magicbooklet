@@ -617,6 +617,27 @@ describe('listOwnerGenerationsForRoute', () => {
     expect(library.generations[0]).not.toHaveProperty('prompt');
   });
 
+  it('sends the whole prompt beside one that was saved cut, and leaves the saved one as it is', async () => {
+    const whole = `${'She turns and the camera follows. '.repeat(200)}The street is empty.`;
+    const saved = whole.slice(0, 5000);
+    const { generations } = await listStoredLibrary({
+      generations: [
+        libraryRow({ id: 'cut', prompt: saved, workflow_settings: { compiledPrompt: whole } }),
+        libraryRow({ id: 'cut-for-good', prompt: saved }),
+        libraryRow({ id: 'never-cut', prompt: 'private prompt', workflow_settings: { compiledPrompt: 'private prompt' } }),
+      ],
+      posts: [],
+      generation_input_media: [],
+    }, 'detail=summary');
+    const byId = new Map(generations.map((generation) => [generation.id, generation]));
+    // The composers match a recipe's exact-prompt item against `prompt`, so that stays the saved one.
+    expect(byId.get('cut')).toMatchObject({ prompt: saved, whole_prompt: whole });
+    expect(byId.get('cut-for-good')).toMatchObject({ prompt: saved });
+    expect(byId.get('cut-for-good')).not.toHaveProperty('whole_prompt');
+    expect(byId.get('never-cut')).not.toHaveProperty('whole_prompt');
+    expect(byId.get('cut')).not.toHaveProperty('workflow_settings');
+  });
+
   it('sends what a failed run gave back and why, and a removal by moderation', async () => {
     const { generations } = await listStoredLibrary({
       generations: [
@@ -670,6 +691,8 @@ describe('listOwnerGenerationsForRoute', () => {
           workflow_settings: { resolution: '4k', seedancePreviewGenerationId: 'preview' },
         }),
         libraryRow({ id: 'other-model', model: 'seedance-2', category: 'video', workflow_settings: { resolution: 'preview' } }),
+        libraryRow({ id: 'kling-preview', model: 'kling-4.5-preview', category: 'video', workflow_settings: { resolution: 'preview' } }),
+        libraryRow({ id: 'kling-480p', model: 'kling-4.5-preview', category: 'video', workflow_settings: { resolution: '480p' } }),
       ],
       posts: [],
     }, 'detail=summary');
@@ -678,6 +701,8 @@ describe('listOwnerGenerationsForRoute', () => {
       preview: true,
       final: null,
       'other-model': null,
+      'kling-preview': true,
+      'kling-480p': null,
     });
   });
 

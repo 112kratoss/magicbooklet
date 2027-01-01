@@ -9,6 +9,8 @@ import { Ban, Link2, Link2Off, Undo2 } from 'lucide-react';
 import { Text } from '@/components/DesignSystem';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../AdminNotice';
+
 type ReferralReviewAction = 'block' | 'unblock' | 'disable_link' | 'enable_link';
 
 const PENDING_LABELS: Record<ReferralReviewAction, string> = {
@@ -21,14 +23,18 @@ const PENDING_LABELS: Record<ReferralReviewAction, string> = {
 export function ReferralReviewActions({
   attributionId,
   rewardState,
+  blockedByGuard,
   inviterCode,
 }: {
   attributionId: string;
   rewardState: 'eligible' | 'blocked';
+  /** The block is the abuse guard's own, and no operator has said whether it stays. */
+  blockedByGuard: boolean;
   /** The inviter's link; absent once the inviter's account is gone. */
   inviterCode: { id: string; enabled: boolean } | null;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const [reason, setReason] = useState('');
   // The table is drawn on the server: a reason typed before the page's script
   // ran never reached this state, and the buttons stayed disabled over it.
@@ -37,7 +43,9 @@ export function ReferralReviewActions({
   const [pending, setPending] = useState<ReferralReviewAction | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const rewardAction: ReferralReviewAction = rewardState === 'blocked' ? 'unblock' : 'block';
+  const rewardActions: ReferralReviewAction[] = rewardState === 'eligible'
+    ? ['block']
+    : blockedByGuard ? ['block', 'unblock'] : ['unblock'];
   const linkAction: ReferralReviewAction | null = inviterCode
     ? inviterCode.enabled ? 'disable_link' : 'enable_link'
     : null;
@@ -46,6 +54,7 @@ export function ReferralReviewActions({
   const submit = async (action: ReferralReviewAction) => {
     setPending(action);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/referrals', {
@@ -93,19 +102,22 @@ export function ReferralReviewActions({
       />
 
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={pending !== null || !hasReason}
-          onClick={() => submit(rewardAction)}
-          className="ui-button ui-button-secondary ui-focus-ring"
-        >
-          {rewardAction === 'block'
-            ? <Ban className="h-3.5 w-3.5" aria-hidden />
-            : <Undo2 className="h-3.5 w-3.5" aria-hidden />}
-          {pending === rewardAction
-            ? PENDING_LABELS[rewardAction]
-            : rewardAction === 'block' ? 'Block rewards' : 'Unblock rewards'}
-        </button>
+        {rewardActions.map((rewardAction) => (
+          <button
+            key={rewardAction}
+            type="button"
+            disabled={pending !== null || !hasReason}
+            onClick={() => submit(rewardAction)}
+            className="ui-button ui-button-secondary ui-focus-ring"
+          >
+            {rewardAction === 'block'
+              ? <Ban className="h-3.5 w-3.5" aria-hidden />
+              : <Undo2 className="h-3.5 w-3.5" aria-hidden />}
+            {pending === rewardAction
+              ? PENDING_LABELS[rewardAction]
+              : rewardAction === 'unblock' ? 'Unblock rewards' : blockedByGuard ? 'Keep blocked' : 'Block rewards'}
+          </button>
+        ))}
 
         {linkAction ? (
           <button

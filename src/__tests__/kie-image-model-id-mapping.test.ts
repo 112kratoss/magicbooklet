@@ -109,6 +109,12 @@ const VERIFIED_PROVIDER_IDS: Partial<Record<ImageModelId, { text: string; refere
     text: 'ideogram/v4-6-dev-text-to-image',
     reference: 'ideogram/v4-6-dev-edit',
   },
+  // Verified 2026-12-26 against docs.kie.ai/market/muse/image-2-0.md's `model` enum, with a zero-cost
+  // probe (docs/model-api-references/muse-image-2-0.md): one id for text and pictures.
+  'muse-image-2.0': {
+    text: 'muse/image-2-0',
+    reference: 'muse/image-2-0',
+  },
   // UNVERIFIED. No published spec was found for z-image under any probed path
   // on docs.kie.ai, so this records current behaviour rather than a confirmed
   // provider id. It is listed so the completeness check below still forces a

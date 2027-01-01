@@ -95,6 +95,7 @@ import { appTheme, mediaColors, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { readPresetList } from '@/lib/preset-policy/preset-policy';
+import { isStudioTemplateShown, usePresetList, useShownStudioTemplates } from '@/lib/shown-studio-templates';
 import type {
   MediaTemplateDetail,
   MediaTemplateInputSlot,
@@ -257,11 +258,13 @@ export function MediaTemplateCatalogScreen() {
   const posters = useTemplatePosterRecovery(templates);
   // The one-tap templates live in the app (docs/plans/one-tap-templates-plan-2026-11-30.md), drawn
   // above the community formats; a read that fails leaves them out and the formats as they were.
-  const presetsQuery = useQuery({
-    queryKey: ['presets', 'mobile'],
-    queryFn: () => api.listPresets(),
-  });
+  const presetsQuery = usePresetList();
   const presets = readPresetList(presetsQuery.data);
+  // The studio's own cards ship with the app; the server says which are switched on.
+  const shownStudioTemplates = useShownStudioTemplates();
+  const studioCards = STUDIO_TEMPLATE_CARDS.filter(({ template }) => isStudioTemplateShown(shownStudioTemplates, template));
+  const nothingToOffer = shownStudioTemplates !== undefined && studioCards.length + presets.length + templates.length === 0
+    && templatesQuery.isSuccess;
   // One run per template, offered on that template's card (01-7), a guest's too.
   const resumeQuery = useQuery({
     queryKey: templateRunResumeQueryKey(identityUserId),
@@ -298,7 +301,7 @@ export function MediaTemplateCatalogScreen() {
     void templatesQuery.fetchNextPage();
   };
 
-  // Anime Studio always leads the one-tap section, so the section is drawn whether or not any
+  // The studio's templates lead the one-tap section, so the section is drawn whether or not any
   // other one-tap template is published (with none, it held the card back, 2026-12-21).
   const header = (
     <View style={{ gap: appTheme.spacing.section, paddingBottom: appTheme.spacing.section }}>
@@ -308,8 +311,9 @@ export function MediaTemplateCatalogScreen() {
         body="Pick a template, add your photo or clip, see the price, and get the result."
       />
       <View style={{ gap: 16 }}>
-        {STUDIO_TEMPLATE_CARDS.map(({ template, Card }) => <Card key={template} />)}
+        {studioCards.map(({ template, Card }) => <Card key={template} />)}
         {presets.map((preset) => <PresetCatalogCard key={preset.slug} preset={preset} />)}
+        {nothingToOffer ? <StatusBlock title="No templates right now" body="New ones will show here." /> : null}
       </View>
       {templates.length > 0 ? <SectionHeader eyebrow="Community formats" title="Workflow templates" /> : null}
       {posters.failedIds.length > 0 ? (
@@ -361,7 +365,7 @@ export function MediaTemplateCatalogScreen() {
         keyboardShouldPersistTaps="never"
         data={templates}
         keyExtractor={(template) => template.id}
-        extraData={[posters, resumableRuns, presets]}
+        extraData={[posters, resumableRuns, presets, shownStudioTemplates]}
         renderItem={({ item }) => (
           <TemplateCard
             template={item}

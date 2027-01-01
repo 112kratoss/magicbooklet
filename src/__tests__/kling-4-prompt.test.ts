@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
+import { kling45ReferencePrompt, kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
 
 /**
  * Kling 4.0 rejects a request whose prompt has an @ naming no material it declares
@@ -46,5 +46,23 @@ describe('the prompt Kling 4.0 is sent', () => {
     expect(kling4UndeclaredMentionRefusal(['@Chef'], 0)).toBe(
       'Kling 4.0 reads every @ as a mention of an attached reference picture, and this run has none. Take the @ out of @Chef.',
     );
+  });
+});
+
+// docs/model-api-references/kling-4-5-preview.md, "Reference pictures": a draft's prompt must name every
+// picture, "even if there is only one"; any other run may leave some out.
+describe('the prompt Kling 4.5 is sent with reference pictures', () => {
+  it('names pictures by place and leaves any other @ alone', () => {
+    expect(kling45ReferencePrompt('@hero meets @rival at gym@9.', ['@hero', '@rival'], { draft: false }))
+      .toBe('@image_1 meets @image_2 at gym@9.');
+  });
+
+  it('names what a draft leaves out in one line at its end, and only then', () => {
+    expect(kling45ReferencePrompt('@hero runs.', ['@hero', '@rival', null], { draft: true }))
+      .toBe('@image_1 runs.\n\nReference pictures: @image_2, @image_3.');
+    expect(kling45ReferencePrompt('A quiet street.', [null], { draft: true }))
+      .toBe('A quiet street.\n\nReference picture: @image_1.');
+    expect(kling45ReferencePrompt('@hero meets @rival.', ['@hero', '@rival'], { draft: true })).toBe('@image_1 meets @image_2.');
+    expect(kling45ReferencePrompt('@hero runs.', ['@hero', '@rival'], { draft: false })).toBe('@image_1 runs.');
   });
 });

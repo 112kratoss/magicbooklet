@@ -213,6 +213,82 @@ describe('generation input media persistence', () => {
       notKeptRoles: 'start_frame',
     }));
   });
+
+  // 2026-12-28: a start answers only when its inputs are kept, and HappyWan takes 70.
+  it('keeps a run’s inputs six at a time, each at its own place, and names those lost in their order', async () => {
+    const { GENERATION_INPUTS_AT_ONCE, persistGenerationInputMedia } = await import('@/lib/generation-input-media');
+    const { setBackendLogSink } = await import('@/lib/backend-logger');
+    const records: Array<Record<string, unknown>> = [];
+    const restoreSink = setBackendLogSink((record) => { records.push(record as never); });
+    let running = 0;
+    let most = 0;
+    const insert = vi.fn(async (_row: Record<string, unknown>) => ({ error: null }));
+    try {
+      await persistGenerationInputMedia({
+        supabase: {
+          storage: { from: () => ({ upload: async () => ({ error: null }) }) },
+          from: () => ({ insert }),
+        } as never,
+        generationId: 'gen-1',
+        userId: 'user-1',
+        candidates: Array.from({ length: 70 }, (_, index) => ({
+          mediaType: 'image' as const,
+          role: index === 2 ? 'start_frame' as const : index === 60 ? 'end_frame' as const : 'reference_image' as const,
+          sourceUrl: `https://provider.example.com/${index}.png`,
+        })),
+        downloadRemoteMedia: (async ({ url }: { url: string }) => {
+          running += 1;
+          most = Math.max(most, running);
+          // The one lost first is the last to say so.
+          await new Promise((resolve) => setTimeout(resolve, url.endsWith('/2.png') ? 40 : 1));
+          running -= 1;
+          if (/\/(2|60)\.png$/u.test(url)) throw new Error('expired');
+          return { blob: new Blob(['image'], { type: 'image/png' }), sourceName: 'reference.png' };
+        }) as never,
+      });
+    } finally {
+      restoreSink();
+    }
+
+    expect(most).toBe(GENERATION_INPUTS_AT_ONCE);
+    expect(insert.mock.calls.map(([row]) => row.sort_order).sort((a, b) => Number(a) - Number(b)))
+      .toEqual(Array.from({ length: 70 }, (_, index) => index).filter((index) => index !== 2 && index !== 60));
+    expect(records.find(({ msg }) => msg === 'generation_input_media_capture_incomplete'))
+      .toMatchObject({ expected: 70, kept: 68, notKeptRoles: 'start_frame,end_frame' });
+  });
+
+  it('keeps one file used twice one after the other: its lease is refused while it is held', async () => {
+    const { persistGenerationInputMedia } = await import('@/lib/generation-input-media');
+    const open = new Set<string>();
+    const overlaps: string[] = [];
+    const download = vi.fn(async (path: string) => {
+      if (open.has(path)) overlaps.push(path);
+      open.add(path);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return { data: new Blob([path], { type: 'image/png' }), error: null };
+    });
+    const insert = vi.fn(async (row: { metadata: { sourceStoragePath: string } }) => {
+      open.delete(row.metadata.sourceStoragePath.replace(/^generation_inputs\//u, ''));
+      return { error: null };
+    });
+    const file = (name: string) => `generation_inputs/user-1/gen-0/${name}.png`;
+    await persistGenerationInputMedia({
+      supabase: {
+        storage: { from: () => ({ download, upload: async () => ({ error: null }) }) },
+        from: () => ({
+          insert,
+          select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }),
+        }),
+      } as never,
+      generationId: 'gen-1',
+      userId: 'user-1',
+      candidates: ['a', 'b', 'a', 'a'].map((name) => ({
+        mediaType: 'image' as const, role: 'reference_image' as const, sourceStoragePath: file(name),
+      })),
+    });
+    expect(insert).toHaveBeenCalledTimes(4);
+    expect(overlaps).toEqual([]);
+  });
 });
 
 // Owner, 2026-11-03: a run that used a file of someone else's recipe through its creator's unlock
@@ -683,6 +759,40 @@ describe('generation input media loading', () => {
     expect(createSignedUrl).toHaveBeenCalledTimes(1);
   });
 
+  // The run's prompt mentions its clips and tracks by their @handles. Kept beside the inputs alone, they went
+  // with a copy that failed, and a remix read from the settings named the clip after its place: "@dance"
+  // then answered to nothing (2026-12-28 review).
+  it('declares each clip and track under the handle the prompt mentions it by', async () => {
+    const { buildLegacyGenerationInputMedia, toRemixAssetDescriptor } = await import('@/lib/generation-input-media');
+
+    const result = await buildLegacyGenerationInputMedia({
+      supabase: { storage: { from: vi.fn() }, from: vi.fn() } as never,
+      generationId: 'gen-1',
+      ownerUserId: 'user-1',
+      category: 'video',
+      workflowSettings: {
+        referenceVideoUrls: ['https://cdn.example.com/dance.mp4', 'asset-video-2', 'https://cdn.example.com/unnamed.mp4'],
+        referenceVideoHandles: ['@dance', '@walk', null],
+        referenceAudioUrls: ['https://cdn.example.com/beat.mp3'],
+        referenceAudioHandles: ['not a handle'],
+        seedanceAssets: {
+          videos: [
+            { assetId: null, assetType: 'Video', status: 'idle', sourceUrl: null },
+            { assetId: 'asset-video-2', assetType: 'Video', status: 'active', sourceUrl: 'https://cdn.example.com/walk.mp4' },
+          ],
+        },
+      },
+      urlMode: 'none',
+    });
+
+    expect(result.map((item) => [item.metadata?.sourceUrl, toRemixAssetDescriptor(item).handle])).toEqual([
+      ['https://cdn.example.com/walk.mp4', '@walk'],
+      ['https://cdn.example.com/dance.mp4', '@dance'],
+      ['https://cdn.example.com/unnamed.mp4', undefined],
+      ['https://cdn.example.com/beat.mp3', undefined],
+    ]);
+  });
+
   // The asset flow names one clip twice: the prepared asset carries its source,
   // and the reference list carries the same link or the provider's handle for it.
   it('declares a prepared clip once, and a provider handle not at all', async () => {
@@ -929,8 +1039,24 @@ describe('reference clips and tracks sent as plain URLs', () => {
     // Nothing a prompt could not mention passes for a handle.
     expect(toRemixAssetDescriptor({ ...clip, metadata: { handle: 'reference video' } })).not.toHaveProperty('handle');
     expect(toRemixAssetDescriptor({ ...clip, metadata: {} })).not.toHaveProperty('handle');
+    // A track goes by its handle too.
+    expect(toRemixAssetDescriptor({ ...clip, mediaType: 'audio', metadata: { handle: '@song' } })).toHaveProperty('handle', '@song');
     // A picture's handle goes with its element or its subject.
     expect(toRemixAssetDescriptor({ ...clip, mediaType: 'image', metadata: { handle: '@lead' } })).not.toHaveProperty('handle');
+  });
+
+  it('keeps the handle a clip or a track went by, and nothing no prompt could mention', async () => {
+    const { collectReferenceMediaCandidates } = await import('@/lib/generation-input-media');
+    const kept = (mediaType: 'video' | 'audio', handle: string) => collectReferenceMediaCandidates({
+      mediaType,
+      sources: ['uploads/user-1/file'],
+      resolvedUrls: ['https://signed.example.com/file'],
+      descriptors: [{ kind: mediaType, label: 'File', storagePath: 'uploads/user-1/file', sourceGenerationId: null, durationSeconds: 4, handle }],
+    })[0].metadata;
+
+    expect(kept('video', '@dance')).toEqual({ durationSeconds: 4, handle: '@dance' });
+    expect(kept('audio', '@song')).toEqual({ durationSeconds: 4, handle: '@song' });
+    expect(kept('video', 'Dance clip')).toEqual({ durationSeconds: 4 });
   });
 
   it('reads the staged file from the reference itself when the caller described nothing', async () => {
@@ -1262,12 +1388,15 @@ describe('the pictures of a Kling O3 named subject', () => {
     expect(findUncapturedInputMediaTypes(declared, [picture({}), picture({}), picture({})])).toEqual([]);
   });
 
-  it('takes the subjects out of the settings anyone but the owner is given', async () => {
+  it('takes the subjects and the files’ handles out of the settings anyone but the owner is given', async () => {
     const { sanitizeWorkflowSettingsForRemix } = await import('@/lib/generation-input-media');
     const settings = {
       model: 'kling-o3',
       duration: 5,
       klingSubjects: [{ handle: '@lead', displayName: 'Hero creator', images: [{ storagePath: 'uploads/user-1/hero-front.png' }] }],
+      // Made from the names of the creator's own files.
+      referenceVideoHandles: ['@anna_wedding'],
+      referenceAudioHandles: ['@voice_note'],
     };
 
     expect(sanitizeWorkflowSettingsForRemix(settings, 'without-inputs')).toEqual({ model: 'kling-o3', duration: 5 });

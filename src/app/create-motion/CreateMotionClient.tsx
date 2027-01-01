@@ -122,6 +122,7 @@ import { heldLengthNote, lengthReading, motionRunClipSlot, planMotionRunInputs }
 import type { CatalogPrimitive } from '@/lib/generation-model-catalog';
 // Kie's motion cap; the motion start refuses a longer prompt before anything is held.
 import { catalogInputTooShort, catalogRunQuoteInput, MOTION_CLIP_NAME, MOTION_PROMPT_MAX_LENGTH } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import { useTicker } from '@/lib/use-ticker';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 import { useUnmountSignal } from '@/lib/use-unmount-signal';
@@ -488,9 +489,7 @@ function MotionCreator({
     const normalizedModelSearchQuery = modelSearchQuery.trim().toLowerCase();
     const filteredMotionModelOptions = normalizedModelSearchQuery
         ? motionModelOptions.filter((motionModel) => [
-            motionModel.displayName,
-            motionModel.description,
-            motionModel.badge,
+            modelSearchText(motionModel),
             'motion transfer character animation video image 720p 1080p',
         ].join(' ').toLowerCase().includes(normalizedModelSearchQuery))
         : motionModelOptions;
@@ -1731,8 +1730,6 @@ function MotionCreator({
                             <div className="relative min-w-0 flex-1" ref={dropdownRef}>
                                 <CreatorModelChip
                                     name={model.displayName}
-                                    badge={model.badge}
-                                    badgeClassName={model.badgeColor}
                                     isOpen={isModelDropdownOpen}
                                     onToggle={() => {
                                         if (isModelDropdownOpen) setModelSearchQuery('');
@@ -1753,55 +1750,56 @@ function MotionCreator({
                                     }}
                                     searchLabel="Search motion models"
                                     searchPlaceholder="Search motion models..."
-                                    resultListLabel="Motion models"
                                     resultCount={filteredMotionModelOptions.length}
                                     accent="violet"
                                 >
-                                    {filteredMotionModelOptions.map((motionModel) => {
-                                        const isActive = selectedModel === motionModel.id;
+                                    <div role="listbox" aria-label="Motion models">
+                                        {filteredMotionModelOptions.map((motionModel) => {
+                                            const isActive = selectedModel === motionModel.id;
 
-                                        return (
-                                            <button
-                                                key={motionModel.id}
-                                                type="button"
-                                                role="option"
-                                                aria-selected={isActive}
-                                                onClick={() => {
-                                                    // A notice about the previous model no longer applies.
-                                                    if (motionModel.id !== selectedModel) setCatalogNotice(null);
-                                                    // The creator's pick is the first pick: the catalog's default no longer replaces it,
-                                                    // nor does a remix's original still loading.
-                                                    hasResolvedInitialCatalogModel.current = true;
-                                                    remixRead.noteEdit('model');
-                                                    setSelectedModel(motionModel.id as ModelId);
-                                                    setIsModelDropdownOpen(false);
-                                                    setModelSearchQuery('');
-                                                }}
-                                                className={`flex w-full items-center gap-3 px-5 py-4 text-left transition ${isActive ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
-                                            >
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className={`text-sm font-semibold ${isActive ? 'text-white' : 'text-zinc-300'}`}>
-                                                            {motionModel.displayName}
-                                                        </span>
-                                                        <span className={`rounded-full bg-gradient-to-r px-2 py-0.5 text-[10px] font-bold text-white ${motionModel.badgeColor}`}>
-                                                            {motionModel.badge}
-                                                        </span>
+                                            return (
+                                                <button
+                                                    key={motionModel.id}
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={isActive}
+                                                    onClick={() => {
+                                                        // A notice about the previous model no longer applies.
+                                                        if (motionModel.id !== selectedModel) setCatalogNotice(null);
+                                                        // The creator's pick is the first pick: the catalog's default no longer replaces it,
+                                                        // nor does a remix's original still loading.
+                                                        hasResolvedInitialCatalogModel.current = true;
+                                                        remixRead.noteEdit('model');
+                                                        setSelectedModel(motionModel.id as ModelId);
+                                                        setIsModelDropdownOpen(false);
+                                                        setModelSearchQuery('');
+                                                    }}
+                                                    className={`flex w-full items-center gap-3 px-5 py-4 text-left transition ${isActive ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
+                                                >
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className={`text-sm font-semibold ${isActive ? 'text-white' : 'text-zinc-300'}`}>
+                                                                {motionModel.displayName}
+                                                            </span>
+                                                            {motionModel.badge ? (
+                                                                <span className={`text-xs font-semibold ${motionAccent.mark}`}>{motionModel.badge}</span>
+                                                            ) : null}
+                                                        </div>
+                                                        <p className="mt-1 text-sm text-zinc-400">{motionModel.description}</p>
+                                                        <div className="mt-2 flex flex-wrap gap-1.5">
+                                                            <span className="rounded-full border border-white/5 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-500">
+                                                                Max {Number((motionModel as unknown as { maxVideoDuration?: number; maxDuration?: number }).maxVideoDuration ?? (motionModel as unknown as { maxDuration?: number }).maxDuration ?? 30)}s
+                                                            </span>
+                                                            <span className="rounded-full border border-white/5 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-500">
+                                                                {(motionModel.resolutions as readonly string[]).join(' / ')}
+                                                            </span>
+                                                        </div>
                                                     </div>
-                                                    <p className="mt-1 text-sm text-zinc-400">{motionModel.description}</p>
-                                                    <div className="mt-2 flex flex-wrap gap-1.5">
-                                                        <span className="rounded-full border border-white/5 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-500">
-                                                            Max {Number((motionModel as unknown as { maxVideoDuration?: number; maxDuration?: number }).maxVideoDuration ?? (motionModel as unknown as { maxDuration?: number }).maxDuration ?? 30)}s
-                                                        </span>
-                                                        <span className="rounded-full border border-white/5 bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-500">
-                                                            {(motionModel.resolutions as readonly string[]).join(' / ')}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                {isActive ? <Check className={`h-4 w-4 shrink-0 ${motionAccent.mark}`} /> : null}
-                                            </button>
-                                        );
-                                    })}
+                                                    {isActive ? <Check className={`h-4 w-4 shrink-0 ${motionAccent.mark}`} /> : null}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
                                 </StudioModelPicker>
                             </div>
                         </div>

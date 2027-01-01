@@ -6,6 +6,7 @@ import {
   CLIENT_RENDERED_INPUT_SLOT_KINDS,
   CLIENT_RENDERED_INPUT_SLOT_ROLES,
   catalogConditionsMatch as sharedCatalogConditionsMatch,
+  isAiMakerName,
   modeGatedSettingValues,
 } from './model-catalog/protocol';
 
@@ -107,6 +108,12 @@ export interface CatalogInputConstraint {
 
 export interface GenerationModelDescriptor {
   id: string;
+  /**
+   * The company that makes it, which receives a run's prompt and files. The server says it, so a
+   * model from a company this build has never heard of is asked about by name, with no app update
+   * (`ai-data-consent.ts`). Absent from an answer kept since before 2026-12-25.
+   */
+  maker?: string;
   kind: GenerationModelKind;
   displayName: string;
   description: string;
@@ -191,6 +198,15 @@ export interface GenerationModelQuote {
   catalogRevision: string;
   normalizedSettings: Record<string, CatalogPrimitive>;
   costCredits: number;
+}
+
+/** One run's answer among many priced at once, in the place its request had: its quote, or why it has none. */
+export type GenerationModelQuoteBatchEntry =
+  | { ok: true; quote: GenerationModelQuote }
+  | { ok: false; status?: number; code: string; error: string; fieldErrors?: Record<string, string> };
+
+export interface GenerationModelQuoteBatch {
+  quotes: GenerationModelQuoteBatchEntry[];
 }
 
 export interface CatalogGenerationInputAsset {
@@ -615,6 +631,7 @@ function parseModel(
       outputFormat: capabilities.outputFormat as boolean,
     },
     inputs: inputs ?? deriveLegacyInputsFromInputModes([]),
+    ...(isAiMakerName(value.maker) ? { maker: value.maker } : {}),
   };
 
   if (schemaVersion === 1) return descriptor;

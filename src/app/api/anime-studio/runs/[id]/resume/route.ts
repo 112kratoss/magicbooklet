@@ -1,7 +1,7 @@
 import { postGenerationRouteResponse } from '@/lib/generation-route-adapter-service';
 import { resumeAnimeStudioRunForRoute } from '@/lib/anime-studio-route-service';
 
-export const maxDuration = 300; // A resumed run is driven in after().
+export const maxDuration = 600; // A resumed run is driven in after().
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

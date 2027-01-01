@@ -4,7 +4,7 @@ const createUserClientMock = vi.fn();
 const rpcMock = vi.fn(async () => ({
   data: {
     allowed: true,
-    limit: 80,
+    limit: 420,
     remaining: 79,
     retryAfterSeconds: 0,
     resetAt: '2026-06-22T06:30:00.000Z',
@@ -58,7 +58,7 @@ describe('/api/uploads/workflow-asset/read-url route', () => {
     rpcMock.mockResolvedValue({
       data: {
         allowed: true,
-        limit: 80,
+        limit: 420,
         remaining: 79,
         retryAfterSeconds: 0,
         resetAt: '2026-06-22T06:30:00.000Z',
@@ -133,7 +133,7 @@ describe('/api/uploads/workflow-asset/read-url route', () => {
     expect(rpcMock).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'workflow-asset-upload:read-url',
       p_subject_key: 'user-1',
-      p_limit: 80,
+      p_limit: 420,
       p_window_seconds: 600,
     });
     expect(storageFromMock).toHaveBeenCalledWith('generated_images');

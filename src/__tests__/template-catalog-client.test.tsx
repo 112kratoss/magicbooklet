@@ -128,7 +128,7 @@ describe('TemplateCatalogClient initial data', () => {
 
   // With no community format it said "No templates are live yet" under Anime Studio (2026-12-22).
   it('leaves an empty list of community formats out, under Anime Studio, without refetching', async () => {
-    render(<TemplateCatalogClient initialTemplates={[]} />);
+    render(<TemplateCatalogClient initialTemplates={[]} studioTemplates={['anime-studio']} />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Make it yours in one tap' })).toBeInTheDocument();
     expect(screen.getByText('Anime Studio')).toBeInTheDocument();
@@ -140,7 +140,7 @@ describe('TemplateCatalogClient initial data', () => {
 
   it('says the community formats could not be read, under Anime Studio, and offers Try again', async () => {
     mocks.listTemplatePage.mockRejectedValue(new Error('Could not reach the catalog.'));
-    render(<TemplateCatalogClient />);
+    render(<TemplateCatalogClient studioTemplates={['anime-studio']} />);
 
     expect(await screen.findByText('Templates are unavailable')).toBeInTheDocument();
     expect(screen.getByText('Could not reach the catalog.')).toBeInTheDocument();
@@ -199,6 +199,17 @@ describe('TemplateCatalogClient initial data', () => {
     expect(await screen.findByText('Zebra Reveal')).toBeInTheDocument();
     expect(mocks.listTemplatePage).toHaveBeenLastCalledWith({ cursor: 'cursor-2', limit: 48 });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('draws the studio cards that are switched on, and says so when nothing is (owner, 2026-12-31)', () => {
+    const { rerender } = render(<TemplateCatalogClient initialTemplates={[]} studioTemplates={['anime-studio', 'made-by-a-later-build']} />);
+    expect(screen.getByText('Anime Studio')).toBeInTheDocument();
+    expect(screen.queryByText('No templates right now')).not.toBeInTheDocument();
+
+    rerender(<TemplateCatalogClient initialTemplates={[]} studioTemplates={['in-the-hood']} />);
+    expect(screen.queryByText('Anime Studio')).not.toBeInTheDocument();
+    expect(screen.queryByText('One-tap templates')).not.toBeInTheDocument();
+    expect(screen.getByText('No templates right now')).toBeInTheDocument();
   });
 
   it('offers the owner the public catalog and a new template before they have one', async () => {

@@ -127,9 +127,30 @@ export const ADMIN_CONTENT_MODERATION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** The console's search box (which asks as the operator types) and opening a covered creation. */
+export const ADMIN_CONSOLE_READ_RATE_LIMIT = {
+  scope: 'admin-console-read',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const ADMIN_USER_SANCTION_RATE_LIMIT = {
   scope: 'admin-user-sanction',
   limit: 30,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Marking an account as one of ours: it changes what the console counts and nothing else. */
+export const ADMIN_OWN_ACCOUNT_RATE_LIMIT = {
+  scope: 'admin-own-account',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Switching one of the studio's templates on or off for everyone. */
+export const ADMIN_STUDIO_TEMPLATE_RATE_LIMIT = {
+  scope: 'admin-studio-template',
+  limit: 60,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -487,14 +508,40 @@ export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** An agent's reads and writes of the creator's video edits (`mcp-edit-tools.ts`), as many as of layouts. */
+export const AGENT_EDIT_READ_RATE_LIMIT = {
+  scope: 'agent:edit-read',
+  limit: 300,
+  windowSeconds: 10 * 60,
+} as const;
+
+export const AGENT_EDIT_WRITE_RATE_LIMIT = {
+  scope: 'agent:edit-write',
+  limit: 120,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
+ * Answers with a picture, of either kind of layout call above and beside its own count: a picture is drawn
+ * here and costs far more than the text it comes with (up to `LAYOUT_PICTURE_LIMITS.work`). Past
+ * it the text is answered and the picture refused, with when the next may be asked for.
+ */
+export const AGENT_LAYOUT_PICTURE_RATE_LIMIT = {
+  scope: 'agent:layout-picture',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
 /**
  * `upload_input` calls per account (the MCP server): checked before any byte is fetched, so a
  * loop of large or failing downloads is counted and stopped, where the sign step's own limit
  * (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`) would see only the downloads that reached it.
+ * `request_upload` counts here too, so a file on the agent's own machine is two calls: this is one
+ * run of the most files a model takes (70).
  */
 export const AGENT_UPLOAD_INPUT_RATE_LIMIT = {
   scope: 'agent:upload-input',
-  limit: 30,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -728,9 +775,13 @@ export const GENERATION_PRESET_QUOTE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+// A run may carry 70 files (HappyWan: 50 pictures, 10 clips, 10 tracks), so this counts two full
+// sets in ten minutes. The bytes an account may have staged are bounded apart, at 1 GB
+// (upload-byte-admission), which large files reach first: the largest picture staged by
+// 2026-12-28 was 5.3 MB, and fifty of those are a quarter of it.
 export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
   scope: 'temporary-media-upload:sign',
-  limit: 60,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -738,25 +789,27 @@ export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
 // idempotent client retries across every upload surface.
 export const UPLOAD_FINALIZE_RATE_LIMIT = {
   scope: 'upload:finalize',
-  limit: 120,
+  limit: 280,
   windowSeconds: 10 * 60,
 } as const;
 
+// One link for each upload, and one for each file already staged every time its run is sent again.
 export const TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT = {
   scope: 'temporary-media-upload:read-url',
-  limit: 120,
+  limit: 420,
   windowSeconds: 10 * 60,
 } as const;
 
+// A canvas step takes as many files as its model does, so these match the creator's own above.
 export const WORKFLOW_ASSET_UPLOAD_SIGN_RATE_LIMIT = {
   scope: 'workflow-asset-upload:sign',
-  limit: 40,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
 export const WORKFLOW_ASSET_UPLOAD_READ_URL_RATE_LIMIT = {
   scope: 'workflow-asset-upload:read-url',
-  limit: 80,
+  limit: 420,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -799,6 +852,27 @@ export const LAYOUT_PROJECT_MUTATION_RATE_LIMIT = {
   scope: 'layout:mutate',
   limit: 60,
   windowSeconds: 10 * 60,
+} as const;
+
+/** The video editor, per account: it autosaves as Layout Studio does, and the same count holds. */
+export const VIDEO_EDIT_SAVE_RATE_LIMIT = {
+  scope: 'video-edit:save',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Creating and deleting an edit, or a version of one. */
+export const VIDEO_EDIT_MUTATION_RATE_LIMIT = {
+  scope: 'video-edit:mutate',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** A film saved to Studio. Each keeps up to 250 MB for good, and a day's worth of cuts is well under this. */
+export const VIDEO_EDIT_FILM_RATE_LIMIT = {
+  scope: 'video-edit:film',
+  limit: 30,
+  windowSeconds: 24 * 60 * 60,
 } as const;
 
 /** Recording an exported clip: each is an upload the account has already paid its byte budget for. */

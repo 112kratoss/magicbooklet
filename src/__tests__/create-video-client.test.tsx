@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { renderToString } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import CreateVideoClient from '@/app/create-video/CreateVideoClient';
 import { CreatorTemplatesTile } from '@/components/CreatorColumn';
@@ -15,6 +15,7 @@ import { VIDEO_MODELS } from '@/lib/client-generation-models';
 import { buildGenerationModelCatalog, type GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import type { PersistedImageElementRecord, PersistedMediaRecord, PersistedSubjectRecord } from '@/lib/persisted-media';
 import { outsideAct } from './fixtures/outside-act';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 // For "references saved on another model": the registry the page reads, the server's
 // catalog and its quote function, and what hands the one to the other in the browser.
 import * as clientModels from '@/lib/client-generation-models';
@@ -74,7 +75,7 @@ const generationCatalogRefetchMock = vi.hoisted(() => vi.fn());
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number; about?: string }>,
   // Catalog entries a test adds to the hook's five, as the server publishes them.
   extraModels: [] as Array<Record<string, unknown>>,
   // The catalog's default video model, which a page with no draft opens on.
@@ -397,6 +398,21 @@ vi.mock('@/lib/generation-model-client', async () => {
     useWebGenerationModelQuote: quoteHookStandIn(actual.WebCatalogRequestError),
   };
 });
+
+/**
+ * Has the page read the catalog as it was published before release reference-handles-20261228, until the
+ * test ends: no model's plain clips or tracks take a name there, which is also what a rollback leaves.
+ */
+function readCatalogBeforeReferenceHandles() {
+  const registry = clientModels.VIDEO_MODELS as unknown as Record<string, Record<string, unknown>>;
+  const builtInTable = { ...registry };
+  const catalog = catalogBeforeReferenceHandles(serverCatalog.buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+  catalogClient.applyGenerationModelCatalogToRegistries(catalog, { image: {}, video: registry, motion: {} });
+  onTestFinished(() => {
+    for (const id of Object.keys(registry)) delete registry[id];
+    Object.assign(registry, builtInTable);
+  });
+}
 
 const videoModelSummaries = [
   { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Test video model' },
@@ -1446,6 +1462,34 @@ describe('CreateVideoClient Kling video elements', () => {
           ]);
         });
 
+        // The saved references and the picks can share a handle across kinds, and only the kinds the store
+        // held were named again: a saved picture and a picked clip both answered to "@dance" (2026-12-28 review).
+        it.each([
+          ['the saved picture, which the saved words name', null, ['@dance', '@dance_2']],
+          ['the clip picked, which the words typed meanwhile name', 'She moves like @dance across the bridge', ['@dance_2', '@dance']],
+        ])('leaves a handle a saved picture and a picked clip would both hold to %s', async (_, typed, [pictures, clips]) => {
+          loadCreatorDraftMock.mockResolvedValue({ prompt: '@dance walks the pier', modelId: 'seedance-2-5' });
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          if (typed) fireEvent.change(promptField(), { target: { value: typed } });
+          await KINDS.clip.pick(view.container);
+          const nameField = screen.getByPlaceholderText('Rename clip');
+          fireEvent.change(nameField, { target: { value: 'Dance' } });
+          fireEvent.keyDown(nameField, { key: 'Enter' });
+          await screen.findByRole('button', { name: 'Insert @dance' });
+
+          await answerSaved({ pictures: [{ id: 'saved', displayName: 'Dance', handle: '@dance', file: picture('saved') }] });
+
+          await waitFor(() => expect(promptField()).toHaveValue(typed ?? '@dance walks the pier'));
+          const inserts = (kind: 'images' | 'videos') => within(screen.getByRole('list', { name: `Reference ${kind}` }))
+            .getAllByRole('button', { name: /^Insert @/ }).map((button) => button.getAttribute('aria-label'));
+          expect(inserts('images')).toEqual([`Insert ${pictures}`]);
+          expect(inserts('videos')).toEqual([`Insert ${clips}`]);
+          // Kept as they now read, so the next visit has them so too.
+          await waitFor(() => expect(setPersistedMediaRecordsMock.mock.calls.filter(([key]) => key === 'create-video:reference-videos:user-1').at(-1)?.[1].map((record) => record.handle)).toEqual([clips]));
+          expect(setPersistedImageElementRecordsMock.mock.calls.at(-1)?.[1].map((record) => record.handle) ?? ['@dance']).toEqual([pictures]);
+        });
+
         it('keeps a clip marked as the layout first and the only one, with its lines in the prompt', async () => {
           const answerSaved = holdSavedReferences();
           const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
@@ -1796,7 +1840,7 @@ describe('CreateVideoClient Kling video elements', () => {
       fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="file"][accept="video/*"]')!, {
         target: { files: [new File(['video'], 'walk.mp4', { type: 'video/mp4' })] },
       });
-      expect(await screen.findByText('Video reference 1')).toBeInTheDocument();
+      expect(await screen.findByDisplayValue('Video reference 1')).toBeInTheDocument();
 
       await chooseInputs('Frames');
       const dialog = await question('Switch to frames?');
@@ -1808,7 +1852,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await chooseInputs('References');
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(screen.getByRole('radio', { name: 'References' })).toBeChecked();
-      expect(screen.queryByText('Video reference 1')).toBeNull();
+      expect(screen.queryByDisplayValue('Video reference 1')).toBeNull();
     });
 
     it('stays on references when the last reference of a draft saved before the switch is taken off', async () => {
@@ -2055,14 +2099,16 @@ describe('CreateVideoClient Kling video elements', () => {
         fireEvent.change(replace.parentElement!.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [mine] } });
 
         expect(await screen.findByText('4.2s clip')).toBeInTheDocument();
-        expect(screen.getByText('Camera move')).toBeInTheDocument();
+        // Its name and its @handle stay, so a prompt that mentions it still reads.
+        expect(screen.getByDisplayValue('Camera move')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Insert @camera_move' })).toBeInTheDocument();
         await waitFor(() => expect(quoteStandIn.lastRequest()?.inputMetadata?.slots?.videoReferences).toEqual({ count: 1, durationsSeconds: [4.2] }));
 
         fireEvent.click(generateButton());
         await waitFor(() => expect(postedRun()).toBeDefined());
         expect(temporaryUploadMock).toHaveBeenCalledWith(mine, pressedForUser1);
         expect((postedRun().inputs as Array<Record<string, unknown>>).find((input) => input.slot === 'videoReferences'))
-          .toMatchObject({ url: 'https://signed.example.com/uploads/user-1/mine.mp4', label: 'Camera move', durationSeconds: 4.2 });
+          .toMatchObject({ url: 'https://signed.example.com/uploads/user-1/mine.mp4', label: 'Camera move', handle: '@camera_move', durationSeconds: 4.2 });
       });
 
       // As the app's: every reference has Replace, the creator's own too (owner, 2026-11-08).
@@ -2119,6 +2165,101 @@ describe('CreateVideoClient Kling video elements', () => {
         const sent = postedRun().inputs as Array<Record<string, unknown>>;
         expect(sent.find((input) => input.handle === '@element_1')).toMatchObject({ url: 'https://signed.example.com/uploads/user-1/own.png' });
         expect(sent.find((input) => input.storagePath === original.storagePath)?.handle).not.toBe('@element_1');
+      });
+
+      it('keeps the handle the creator’s words name on their own clip, beside a default-named original', async () => {
+        modelCatalogState.summaries = [{ id: 'minimax-h3', kind: 'video', displayName: 'MiniMax H3', description: 'Test clip-capable video model' }];
+        const original = { ...CLIP, label: 'Video reference 1', handle: '@video_reference_1' };
+        let release: () => void = () => undefined;
+        const bundle = remixOf('minimax-h3', { elements: [], referenceVideos: [original] });
+        stubRemix({ ...bundle, generation: { ...bundle.generation, prompt: 'Follow @video_reference_1 along the harbour' } }, { hold: new Promise<void>((resolve) => { release = resolve; }) });
+        const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+        await waitFor(() => expect(remixReads()).toHaveLength(1));
+
+        chooseModel(view.container, 'MiniMax H3');
+        await chooseInputs('References');
+        fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="file"][accept="video/*"]')!, {
+          target: { files: [new File(['own'], 'own.mp4', { type: 'video/mp4' })] },
+        });
+        expect(await screen.findByDisplayValue('Video reference 1')).toBeInTheDocument();
+        const words = 'Row like @video_reference_1 across the harbour at noon';
+        fireEvent.change(screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/), { target: { value: words } });
+        await act(async () => release());
+
+        await waitFor(() => expect(screen.getAllByDisplayValue('Video reference 1')).toHaveLength(2));
+        fireEvent.click(generateButton());
+        await waitFor(() => expect(postedRun()).toBeDefined());
+        expect(postedRun().prompt).toBe(words);
+        const sent = postedRun().inputs as Array<Record<string, unknown>>;
+        expect(sent.find((input) => input.handle === '@video_reference_1')).toMatchObject({ url: 'https://signed.example.com/uploads/user-1/own.mp4' });
+        const kept = sent.find((input) => input.storagePath === original.storagePath);
+        expect(kept?.handle).toMatch(/^@/);
+        expect(kept?.handle).not.toBe('@video_reference_1');
+      });
+
+      // One prompt names pictures, clips and tracks from one set, so the side whose words the page shows
+      // keeps its handles whatever kind the other side's holder is (2026-12-28 review): settled a kind at a
+      // time, the original's picture took "@dance" from the clip the creator's words meant.
+      describe('where the original’s reference and one of another kind the creator added share a handle', () => {
+        const DANCING_PICTURE = { ...LEAD, displayName: 'Dance', handle: '@dance' };
+        const DANCING_CLIP = { ...CLIP, label: 'Dance', handle: '@dance' };
+        const promptField = () => screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/);
+        const FIELDS = {
+          picture: ['input[type="file"][accept="image/*"][multiple]', 'Rename element', 'own.png', 'image/png'],
+          clip: ['input[type="file"][accept="video/*"]', 'Rename clip', 'own.mp4', 'video/mp4'],
+          track: ['input[type="file"][accept="audio/*"]', 'Rename track', 'own.mp3', 'audio/mpeg'],
+        } as const;
+
+        /** The remix, opened on MiniMax H3 with the creator's own file added and named Dance before it is answered. */
+        async function remixBesideOwn(
+          video: Partial<NonNullable<RemixSourceBundle['inputs']['video']>>,
+          { own, words }: { own: keyof typeof FIELDS; words?: string },
+        ) {
+          modelCatalogState.summaries = [{ id: 'minimax-h3', kind: 'video', displayName: 'MiniMax H3', description: 'Test clip-capable video model' }];
+          let release: () => void = () => undefined;
+          const bundle = remixOf('minimax-h3', { elements: [], ...video });
+          stubRemix({ ...bundle, generation: { ...bundle.generation, prompt: 'Follow @dance along the harbour' } }, { hold: new Promise<void>((resolve) => { release = resolve; }) });
+          const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+          await waitFor(() => expect(remixReads()).toHaveLength(1));
+
+          chooseModel(view.container, 'MiniMax H3');
+          await chooseInputs('References');
+          const [field, renameField, name, type] = FIELDS[own];
+          fireEvent.change(view.container.querySelector<HTMLInputElement>(field)!, { target: { files: [new File(['own'], name, { type })] } });
+          const nameField = await screen.findByPlaceholderText(renameField);
+          fireEvent.change(nameField, { target: { value: 'Dance' } });
+          fireEvent.keyDown(nameField, { key: 'Enter' });
+          await screen.findByRole('button', { name: 'Insert @dance' });
+          if (words) fireEvent.change(promptField(), { target: { value: words } });
+          await act(async () => release());
+          await waitFor(() => expect(screen.getAllByRole('button', { name: /^Insert @/ }).length).toBeGreaterThan(1));
+
+          fireEvent.click(generateButton());
+          await waitFor(() => expect(postedRun()).toBeDefined());
+          const sent = postedRun().inputs as Array<Record<string, unknown>>;
+          return {
+            prompt: postedRun().prompt,
+            handles: sent.map((input) => input.handle),
+            named: sent.filter((input) => input.handle === '@dance').map((input) => input.url),
+          };
+        }
+        const OWN = (name: string) => `https://signed.example.com/uploads/user-1/${name}`;
+
+        it('keeps it on the creator’s clip while their words stay, and names the original’s picture past it', async () => {
+          const words = 'She moves like @dance across the harbour';
+          const run = await remixBesideOwn({ elements: [DANCING_PICTURE] }, { own: 'clip', words });
+          expect(run).toEqual({ prompt: words, handles: ['@dance_2', '@dance'], named: [OWN('own.mp4')] });
+        });
+
+        it('keeps it on the original’s clip where its words come back, and names the creator’s picture past it', async () => {
+          const run = await remixBesideOwn({ referenceVideos: [DANCING_CLIP] }, { own: 'picture' });
+          expect(run).toEqual({ prompt: 'Follow @dance along the harbour', handles: ['@dance_2', '@dance'], named: [CLIP.url] });
+        });
+
+        it('keeps it on the original’s clip beside the creator’s track, which is read after it', async () => {
+          const run = await remixBesideOwn({ referenceVideos: [DANCING_CLIP] }, { own: 'track' });
+          expect(run).toEqual({ prompt: 'Follow @dance along the harbour', handles: ['@dance', '@dance_2'], named: [CLIP.url] });
+        });
       });
 
       const START = {
@@ -2421,9 +2562,9 @@ describe('CreateVideoClient Kling video elements', () => {
       const clips = await screen.findByRole('button', { name: 'Add video, 0 of 3' });
       const tracks = screen.getByRole('button', { name: 'Add audio, 0 of 3' });
       expect(clips).toBeEnabled();
-      expect(clips).toHaveAccessibleDescription('Short clips for motion and framing');
+      expect(clips).toHaveAccessibleDescription('Short clips for motion and framing, used by @handle');
       expect(tracks).toBeEnabled();
-      expect(tracks).toHaveAccessibleDescription('Clips for beat, voice or dialogue timing');
+      expect(tracks).toHaveAccessibleDescription('Clips for beat, voice or dialogue timing, used by @handle');
     });
 
     it('sends the clip and the track attached on MiniMax H3, and tells the quote about both', async () => {
@@ -2434,10 +2575,10 @@ describe('CreateVideoClient Kling video elements', () => {
       const track = new File(['audio-bytes'], 'voice.mp3', { type: 'audio/mpeg' });
 
       fireEvent.change(view.container.querySelector<HTMLInputElement>(clipInput)!, { target: { files: [clip] } });
-      expect(await screen.findByText('Video reference 1')).toBeInTheDocument();
+      expect(await screen.findByDisplayValue('Video reference 1')).toBeInTheDocument();
       expect(screen.getByText('4.2s clip')).toBeInTheDocument();
       fireEvent.change(view.container.querySelector<HTMLInputElement>(trackInput)!, { target: { files: [track] } });
-      expect(await screen.findByText('Audio reference 1')).toBeInTheDocument();
+      expect(await screen.findByDisplayValue('Audio reference 1')).toBeInTheDocument();
       // A track's card says how long it is. Only the Seedance 2 family prepares assets.
       expect(screen.getByText('6.5s track')).toBeInTheDocument();
       expect(screen.queryByText('Uses URL fallback until prepared')).toBeNull();
@@ -2462,12 +2603,14 @@ describe('CreateVideoClient Kling video elements', () => {
         kind: 'video',
         url: 'https://signed.example.com/uploads/user-1/walk.mp4',
         label: 'Video reference 1',
+        handle: '@video_reference_1',
         durationSeconds: 4.2,
       })]);
       expect(postedInputs('audioReferences')).toEqual([expect.objectContaining({
         kind: 'audio',
         url: 'https://signed.example.com/uploads/user-1/voice.mp3',
         label: 'Audio reference 1',
+        handle: '@audio_reference_1',
       })]);
     });
 
@@ -2482,7 +2625,7 @@ describe('CreateVideoClient Kling video elements', () => {
       ));
       render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
 
-      expect(await screen.findByText('Camera move')).toBeInTheDocument();
+      expect(await screen.findByDisplayValue('Camera move')).toBeInTheDocument();
       expect(screen.getByText('5.0s clip')).toBeInTheDocument();
       await waitFor(() => {
         expect(quoteStandIn.lastRequest()?.inputMetadata?.slots?.videoReferences)
@@ -2544,15 +2687,229 @@ describe('CreateVideoClient Kling video elements', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Remove Harbour' }));
       await confirmRemoval();
-      await waitFor(() => expect(screen.queryByText('Harbour')).toBeNull());
+      await waitFor(() => expect(screen.queryByDisplayValue('Harbour')).toBeNull());
       setPersistedMediaRecordsMock.mockClear();
       await act(async () => {
         answer(4.2);
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
 
-      expect(screen.queryByText('Harbour')).toBeNull();
+      expect(screen.queryByDisplayValue('Harbour')).toBeNull();
       expect(setPersistedMediaRecordsMock.mock.calls.filter(([key]) => key === 'create-video:reference-videos:user-1')).toEqual([]);
+    });
+
+    /**
+     * A clip and a track are named and mentioned as a picture is (owner, 2026-12-28: "Build for all").
+     * Until then only Kling 3.0's clips were: a prompt that named any other clip was refused as an
+     * unknown mention, under a line that said to type "@" to use a reference.
+     */
+    describe('mentioned by their @handles', () => {
+      const picturesInput = 'input[type="file"][accept="image/*"][multiple]';
+      const promptBox = () => screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/) as HTMLTextAreaElement;
+      const file = (name: string, type: string) => new File([name], name, { type });
+
+      /** The handles on one kind's tiles, in their order: each is the button that inserts it. */
+      function handlesOf(kind: 'images' | 'videos' | 'audio') {
+        return screen.queryAllByRole('list', { name: `Reference ${kind}` })
+          .flatMap((list) => within(list).queryAllByRole('button', { name: /^Insert @/ }))
+          .map((button) => button.getAttribute('aria-label')!.replace('Insert ', ''));
+      }
+
+      async function attach(container: HTMLElement, kinds: { picture?: boolean; clip?: boolean; track?: boolean }) {
+        if (kinds.picture) {
+          fireEvent.change(container.querySelector<HTMLInputElement>(picturesInput)!, { target: { files: [file('hero.png', 'image/png')] } });
+          await waitFor(() => expect(handlesOf('images')).toHaveLength(1));
+        }
+        if (kinds.clip) {
+          fireEvent.change(container.querySelector<HTMLInputElement>(clipInput)!, { target: { files: [file('walk.mp4', 'video/mp4')] } });
+          await waitFor(() => expect(handlesOf('videos')).toHaveLength(1));
+        }
+        if (kinds.track) {
+          fireEvent.change(container.querySelector<HTMLInputElement>(trackInput)!, { target: { files: [file('voice.mp3', 'audio/mpeg')] } });
+          await waitFor(() => expect(handlesOf('audio')).toHaveLength(1));
+        }
+      }
+
+      function rename(placeholder: string, name: string) {
+        const field = screen.getByPlaceholderText(placeholder);
+        fireEvent.change(field, { target: { value: name } });
+        fireEvent.keyDown(field, { key: 'Enter' });
+      }
+
+      const lastEnhanceReferences = () => (
+        (enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { context?: EnhancerContext } | undefined)?.context?.elementReferences
+      );
+
+      it('puts a clip’s and a track’s handle in the prompt, and sends each with its file', async () => {
+        const view = render(<CreateVideoClient prefill={{ model: 'happywan' }} />);
+        await openReferences();
+        await attach(view.container, { clip: true, track: true });
+        expect(handlesOf('videos')).toEqual(['@video_reference_1']);
+        expect(handlesOf('audio')).toEqual(['@audio_reference_1']);
+
+        fireEvent.change(promptBox(), { target: { value: 'Redraw as 2D anime' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Insert @video_reference_1' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Insert @audio_reference_1' }));
+        expect(promptBox().value).toContain('@video_reference_1');
+        expect(promptBox().value).toContain('@audio_reference_1');
+        expect(screen.queryByText(/Unknown element mention/)).toBeNull();
+        expect(screen.queryByText(/On standby here/)).toBeNull();
+
+        const words = 'Redraw @video_reference_1 as 2D anime, cut to the beat of @audio_reference_1.';
+        fireEvent.change(promptBox(), { target: { value: words } });
+        fireEvent.click(generateButton());
+        await waitFor(() => expect(postedRun()).toBeDefined());
+        // The handles go as they are written: the start is what turns each into the model's own word.
+        expect(postedRun().prompt).toBe(words);
+        expect(postedInputs('videoReferences')).toEqual([expect.objectContaining({ handle: '@video_reference_1' })]);
+        expect(postedInputs('audioReferences')).toEqual([expect.objectContaining({ handle: '@audio_reference_1' })]);
+      });
+
+      it('offers the run’s pictures, clips and tracks in the "@" menu, each drawn as what it is', async () => {
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        await attach(view.container, { picture: true, clip: true, track: true });
+
+        fireEvent.change(promptBox(), { target: { value: 'She dances like @' } });
+        await waitFor(() => expect(promptMentionMenu()).not.toBeNull());
+        const options = within(promptMentionMenu()!).getAllByRole('option');
+        expect(options.map((option) => option.getAttribute('aria-label'))).toEqual([
+          'Insert @element_1, Element 1',
+          'Insert @video_reference_1, Video reference 1',
+          'Insert @audio_reference_1, Audio reference 1',
+        ]);
+        // A picture is shown, a clip by its first moment, and a track, with nothing to see, as a note.
+        expect(options.map((option) => [Boolean(option.querySelector('img')), Boolean(option.querySelector('video')), Boolean(option.querySelector('svg.lucide-music-2, svg.lucide-music2'))]))
+          .toEqual([[true, false, false], [false, true, false], [false, false, true]]);
+
+        fireEvent.click(options[1]);
+        expect(promptBox()).toHaveValue('She dances like @video_reference_1');
+      });
+
+      it.each([
+        ['clip', { clip: true }, 'Rename clip', '@video_reference_1', 'create-video:reference-videos:user-1'],
+        ['track', { track: true }, 'Rename track', '@audio_reference_1', 'create-video:reference-audios:user-1'],
+      ] as const)('gives a renamed %s the handle of its new name, and the prompt and the saved draft follow', async (_kind, attached, placeholder, first, savedUnder) => {
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        await attach(view.container, attached);
+        fireEvent.change(promptBox(), { target: { value: `Follow ${first}, then ${first} again.` } });
+
+        rename(placeholder, 'Harbour dance');
+
+        expect(await screen.findByRole('button', { name: 'Insert @harbour_dance' })).toBeInTheDocument();
+        expect(promptBox()).toHaveValue('Follow @harbour_dance, then @harbour_dance again.');
+        expect(screen.queryByText(/Unknown element mention/)).toBeNull();
+        await waitFor(() => expect(setPersistedMediaRecordsMock.mock.calls.filter(([key]) => key === savedUnder).at(-1)?.[1])
+          .toEqual([expect.objectContaining({ displayName: 'Harbour dance', handle: '@harbour_dance' })]));
+      });
+
+      it('gives no two references of a run one handle, whichever kind they are', async () => {
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        await attach(view.container, { picture: true, clip: true, track: true });
+
+        rename('Rename element', 'Hero');
+        await waitFor(() => expect(handlesOf('images')).toEqual(['@hero']));
+        rename('Rename clip', 'Hero');
+        await waitFor(() => expect(handlesOf('videos')).toEqual(['@hero_2']));
+        rename('Rename track', 'Hero');
+        await waitFor(() => expect(handlesOf('audio')).toEqual(['@hero_3']));
+
+        // A picture named after a clip steps past the clip's, too.
+        rename('Rename clip', 'Harbour');
+        await waitFor(() => expect(handlesOf('videos')).toEqual(['@harbour']));
+        rename('Rename element', 'Harbour');
+        await waitFor(() => expect(handlesOf('images')).toEqual(['@harbour_2']));
+      });
+
+      it('brings a saved clip back under its handle, and names one saved before clips had any', async () => {
+        getPersistedMediaRecordsMock.mockImplementation(async (key: string) => (
+          key === 'create-video:reference-videos:user-1'
+            ? [
+              { id: 'named', displayName: 'Camera move', handle: '@dance', durationSeconds: 5, file: file('named.mp4', 'video/mp4') },
+              { id: 'unnamed', displayName: 'Harbour walk', durationSeconds: 5, file: file('unnamed.mp4', 'video/mp4') },
+            ]
+            : []
+        ));
+        render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+
+        await waitFor(() => expect(handlesOf('videos')).toEqual(['@dance', '@harbour_walk']));
+      });
+
+      it('writes a clip’s mention as its name when the run goes back to frames', async () => {
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        await attach(view.container, { clip: true });
+        fireEvent.change(promptBox(), { target: { value: 'She dances like @video_reference_1 at dusk.' } });
+
+        await chooseInputs('Frames');
+        const dialog = await screen.findByRole('alertdialog', { name: 'Switch to frames?' });
+        expect(dialog).toHaveAccessibleDescription(
+          'MiniMax H3 takes frames or references, not both. Your reference is cleared. In your prompt, @video_reference_1 becomes “Video reference 1”.',
+        );
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to frames' }));
+
+        await waitFor(() => expect(promptBox()).toHaveValue('She dances like Video reference 1 at dusk.'));
+        expect(screen.queryByText(/Unknown element mention/)).toBeNull();
+      });
+
+      it('says a clip the prompt names is on standby on a model that takes none', async () => {
+        getPersistedMediaRecordsMock.mockImplementation(async (key: string) => (
+          key === 'create-video:reference-videos:user-1'
+            ? [{ id: 'saved', displayName: 'Dance', handle: '@dance', durationSeconds: 5, file: file('dance.mp4', 'video/mp4') }]
+            : []
+        ));
+        render(<CreateVideoClient prefill={{ model: 'kling-o3' }} />);
+        await screen.findByText('Saved references are on standby');
+        fireEvent.change(promptBox(), { target: { value: 'She moves like @dance at dusk.' } });
+
+        expect(screen.getByText(/On standby here:/)).toHaveTextContent('On standby here: @dance');
+        fireEvent.click(generateButton());
+        // The handle stands in a box of its own inside the line.
+        expect((await screen.findByText(/^Kling O3 cannot use/)).textContent)
+          .toBe('Kling O3 cannot use @dance. Remove it from the prompt, or pick a model that takes reusable references.');
+        expect(postedRun()).toBeUndefined();
+      });
+
+      it('tells the enhancer which names are a clip’s and a track’s', async () => {
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        await attach(view.container, { picture: true, clip: true, track: true });
+
+        await waitFor(() => expect(lastEnhanceReferences()).toEqual([
+          { handle: '@element_1', displayName: 'Element 1' },
+          { handle: '@video_reference_1', displayName: 'Video reference 1', kind: 'video' },
+          { handle: '@audio_reference_1', displayName: 'Audio reference 1', kind: 'audio' },
+        ]));
+      });
+
+      // The catalog's word, not the page's: until the release is out, and after a rollback of it, the
+      // server's own copy of the slot says a clip takes no name, so the page offers none.
+      it('names no clip or track while the published catalog says they take none', async () => {
+        readCatalogBeforeReferenceHandles();
+        const view = render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+        await openReferences();
+        fireEvent.change(view.container.querySelector<HTMLInputElement>(clipInput)!, { target: { files: [file('walk.mp4', 'video/mp4')] } });
+        expect(await screen.findByText('Video reference 1')).toBeInTheDocument();
+        fireEvent.change(view.container.querySelector<HTMLInputElement>(trackInput)!, { target: { files: [file('voice.mp3', 'audio/mpeg')] } });
+        expect(await screen.findByText('Audio reference 1')).toBeInTheDocument();
+
+        expect(handlesOf('videos')).toEqual([]);
+        expect(handlesOf('audio')).toEqual([]);
+        expect(screen.queryByPlaceholderText('Rename clip')).toBeNull();
+        expect(lastEnhanceReferences() ?? []).toEqual([]);
+        // The clip is in the run, so a mention of it is not "on standby": nothing answers to it.
+        fireEvent.change(promptBox(), { target: { value: 'She dances like @video_reference_1 at dusk.' } });
+        expect(screen.getByText(/Unknown element mention:/)).toHaveTextContent('Unknown element mention: @video_reference_1');
+
+        fireEvent.change(promptBox(), { target: { value: runPrompt } });
+        fireEvent.click(generateButton());
+        await waitFor(() => expect(postedRun()).toBeDefined());
+        for (const input of [...postedInputs('videoReferences'), ...postedInputs('audioReferences')]) expect(input).not.toHaveProperty('handle');
+        expect(postedInputs('videoReferences')).toHaveLength(1);
+        expect(postedInputs('audioReferences')).toHaveLength(1);
+      });
     });
 
     it('keeps the note about prepared assets on a Seedance 2.5 track', async () => {
@@ -3420,9 +3777,9 @@ describe('CreateVideoClient Kling video elements', () => {
         const view = renderRemix(referenceRun(model, { video: { referenceVideos: [CLIP], referenceAudios: [TRACK] } }));
 
         await waitFor(() => expect(cardHandles(view.container, IMAGE_RENAME)).toEqual(['@lead', '@prop']));
-        expect(screen.getByText('Camera move')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('Camera move')).toBeInTheDocument();
         expect(screen.getByText('4.5s clip')).toBeInTheDocument();
-        expect(screen.getByText('Voice line')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('Voice line')).toBeInTheDocument();
         // The quote prices and caps a run by its clips and tracks, so it is told of them.
         await waitFor(() => {
           expect(quotedRun()?.modelId).toBe(model);
@@ -3437,10 +3794,30 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(postedInputs()).toEqual([
           ['imageReferences', LEAD.url, 'Hero shot', '@lead'],
           ['imageReferences', PROP.url, 'Umbrella', '@prop'],
-          ['videoReferences', CLIP.url, 'Camera move'],
-          ['audioReferences', TRACK.url, 'Voice line'],
+          ['videoReferences', CLIP.url, 'Camera move', '@camera_move'],
+          ['audioReferences', TRACK.url, 'Voice line', '@voice_line'],
         ]);
         expect(temporaryUploadMock).not.toHaveBeenCalled();
+      });
+
+      it('brings a clip and a track back under the handles the prompt mentions, not those of their names', async () => {
+        const prompt = '@lead dances like @dance to @song';
+        renderRemix(referenceRun('happywan', {
+          prompt,
+          video: { referenceVideos: [{ ...CLIP, handle: '@dance' }], referenceAudios: [{ ...TRACK, handle: '@song' }] },
+        }));
+
+        expect(await screen.findByRole('button', { name: 'Insert @dance' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Insert @song' })).toBeInTheDocument();
+        expect(promptBox()).toHaveValue(prompt);
+        expect(screen.queryByText(/Unknown element mention/)).not.toBeInTheDocument();
+
+        fireEvent.click(generateButton());
+        await waitFor(() => expect(postedRun()).toBeDefined());
+        expect(postedInputs().slice(2)).toEqual([
+          ['videoReferences', CLIP.url, 'Camera move', '@dance'],
+          ['audioReferences', TRACK.url, 'Voice line', '@song'],
+        ]);
       });
 
       it('brings the reference clip of a Gemini Omni run back', async () => {
@@ -3448,7 +3825,7 @@ describe('CreateVideoClient Kling video elements', () => {
         const prompt = 'Follow the camera move of the clip through the harbour.';
         renderRemix(referenceRun('gemini-omni-video', { prompt, video: { elements: [], referenceVideos: [CLIP] } }));
 
-        await waitFor(() => expect(screen.getByText('Camera move')).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByDisplayValue('Camera move')).toBeInTheDocument());
         expect(screen.getByText('4.5s clip')).toBeInTheDocument();
         expect(promptBox()).toHaveValue(prompt);
         await waitFor(() => {
@@ -3460,7 +3837,7 @@ describe('CreateVideoClient Kling video elements', () => {
         fireEvent.click(generateButton());
 
         await waitFor(() => expect(postedRun()).toBeDefined());
-        expect(postedInputs()).toEqual([['videoReferences', CLIP.url, 'Camera move']]);
+        expect(postedInputs()).toEqual([['videoReferences', CLIP.url, 'Camera move', '@camera_move']]);
       });
 
       it('brings the clips of a Kling 3.0 run back as its video elements, and as nothing else', async () => {
@@ -4485,21 +4862,23 @@ describe('CreateVideoClient Kling video elements', () => {
   describe('the catalog default', () => {
     const publishedCatalog = serverCatalog.buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 
-    it('opens on Seedance 2 Mini at 480p for 5 s without sound, 19 credits', async () => {
-      expect(publishedCatalog.defaults.video).toBe('seedance-2-mini');
-      modelCatalogState.videoDefault = 'seedance-2-mini';
+    it('opens on Gemini Omni 1.2 Flash at 360p for 5 s, 20 credits', async () => {
+      expect(publishedCatalog.defaults.video).toBe('gemini-omni-1.2-flash');
+      modelCatalogState.videoDefault = 'gemini-omni-1.2-flash';
       modelCatalogState.extraModels = publishedCatalog.models
-        .filter((model) => model.id === 'seedance-2-mini') as unknown as Array<Record<string, unknown>>;
+        .filter((model) => model.id === 'gemini-omni-1.2-flash') as unknown as Array<Record<string, unknown>>;
       render(<CreateVideoClient prefill={{}} />);
 
-      await waitFor(() => expect(quoteStandIn.lastRequest()?.modelId).toBe('seedance-2-mini'));
+      await waitFor(() => expect(quoteStandIn.lastRequest()?.modelId).toBe('gemini-omni-1.2-flash'));
       const request = quoteStandIn.lastRequest()!;
-      expect(request.settings).toMatchObject({ aspectRatio: '16:9', resolution: '480p', duration: 5, sound: false });
+      expect(request.settings).toMatchObject({ aspectRatio: '16:9', resolution: '360p', duration: 5 });
       expect(screen.getByRole('button', { name: /^Generation settings: / }))
-        .toHaveAccessibleName('Generation settings: 480P · 16:9 · 5s · Sound off');
+        .toHaveAccessibleName('Generation settings: 360P · 16:9 · 5s');
       // The server's own price for the request the page asks.
-      expect(serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits).toBe(19);
+      expect(serverCatalog.quoteGenerationModel({ ...request, catalogRevision: undefined }).costCredits).toBe(20);
     });
+
+    // The tests below are about how the page takes a default, whichever it is: they publish Seedance 2 Mini as theirs.
 
     /** Seedance 2 Mini as published, with its control defaults replaced where named. */
     function miniWithDefaults(defaults: Record<string, string | number | boolean>) {
@@ -4878,7 +5257,8 @@ describe('CreateVideoClient Kling video elements', () => {
      */
     describe('the server\'s opening', () => {
       function openingFor(link: CreatorOpeningLink = {}, costCredits: number | null = 19): CreatorOpening {
-        const opening = creatorOpeningFromCatalog({ ...publishedCatalog, revision: modelCatalogState.revision }, 'video', link)!;
+        const defaults = { ...publishedCatalog.defaults, video: 'seedance-2-mini' };
+        const opening = creatorOpeningFromCatalog({ ...publishedCatalog, defaults, revision: modelCatalogState.revision }, 'video', link)!;
         return { ...opening, costCredits };
       }
       const modelChipName = () => document.querySelector('button[aria-haspopup="listbox"]')?.textContent?.trim();
@@ -4964,6 +5344,17 @@ describe('CreateVideoClient Kling video elements', () => {
         await waitFor(() => expect(costShown()).toBe('Calculating...'));
         expect(generateButton()).not.toHaveAttribute('aria-busy');
         expect(barNote()).not.toHaveTextContent('Leaves 9981');
+      });
+
+      it('draws the default people get today, inside the welcome credits', () => {
+        authState.signedIn = false;
+        modelCatalogState.withoutCatalog = true;
+        const opening = { ...creatorOpeningFromCatalog({ ...publishedCatalog, revision: modelCatalogState.revision }, 'video')!, costCredits: 20 };
+        expect(serverRendered(<CreateVideoClient prefill={{}} visitorWelcomeCredits={25} opening={opening} />)).toEqual({
+          chip: 'Gemini Omni 1.2 Flash',
+          settings: '360P · 16:9 · 5s',
+          note: 'New accounts get 25 free creditsThis run 20 · leaves 5',
+        });
       });
 
       it('draws the default, its settings and its price before the catalog is in', () => {
@@ -5354,7 +5745,7 @@ describe('CreateVideoClient Kling video elements', () => {
       };
 
       expect(videoModelIds.filter((modelId) => takes(modelId) === '- - -').sort()).toEqual([
-        'hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'kling-4.5-preview', 'ltx-2.5-fast', 'ltx-2.5-pro',
+        'hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'ltx-2.5-fast', 'ltx-2.5-pro',
         'pixverse-v6-max',
       ]);
       expect(videoModelIds.filter((modelId) => takes(modelId) === 'images - -').length).toBeGreaterThan(2);
@@ -5713,7 +6104,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await screen.findByPlaceholderText('Rename element');
       await restored();
 
-      expect(screen.getByText('Saved clip')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('Saved clip')).toBeInTheDocument();
       // The track is offered only on the standby card, where it can be taken off.
       expect(standbyChips()).toEqual(['Saved track']);
       expect(screen.queryByRole('heading', { name: 'Reference audio' })).toBeNull();
@@ -5878,7 +6269,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await screen.findByPlaceholderText('Rename element');
       await restored();
 
-      expect(screen.getByText('Saved clip')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('Saved clip')).toBeInTheDocument();
       expect(standbyCard()).toBeNull();
     });
 
@@ -5974,7 +6365,7 @@ describe('CreateVideoClient Kling video elements', () => {
       it("counts Wan 2.7's start frame beside five reference clips as an image of the run", async () => {
         saveInTheBrowser({ clips: 5, startFrame: true });
         render(<CreateVideoClient prefill={{ model: 'wan-2.7' }} />);
-        await screen.findByText('Saved clip 5');
+        await screen.findByDisplayValue('Saved clip 5');
         await restored();
 
         const shown = shownQuote();
@@ -6085,7 +6476,7 @@ describe('CreateVideoClient Kling video elements', () => {
 
     async function attachClip(container: HTMLElement, file: File) {
       fireEvent.change(container.querySelector<HTMLInputElement>(clipInput)!, { target: { files: [file] } });
-      expect(await screen.findByText('Video reference 1')).toBeInTheDocument();
+      expect(await screen.findByDisplayValue('Video reference 1')).toBeInTheDocument();
     }
 
     /** The saved draft's read, held until the test answers it. */
@@ -6533,6 +6924,7 @@ describe('CreateVideoClient Kling video elements', () => {
 
         // The clip went with Asha's form: it is not on Ben's, and nothing replaced her saved clips.
         expect(screen.queryAllByText('Video reference 2')).toEqual([]);
+        expect(screen.queryAllByDisplayValue('Video reference 2')).toEqual([]);
         expect(setPersistedMediaRecordsMock.mock.calls.slice(clipWrites).map(([key]) => key)).toEqual([]);
       });
 
@@ -7042,6 +7434,7 @@ describe('CreateVideoClient Kling video elements', () => {
         await settle();
 
         expect(screen.queryAllByText('Video reference 1')).toEqual([]);
+        expect(screen.queryAllByDisplayValue('Video reference 1')).toEqual([]);
         expect(screen.queryAllByDisplayValue('Element 1')).toEqual([]);
         expect(screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/)).toHaveValue('The dancer follows the tide');
       });
@@ -7864,6 +8257,37 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(clipOf(1)).toMatchObject({ url: 'https://signed.example.com/refreshed/uploads/user-1/walk.mp4', storagePath: 'uploads/user-1/walk.mp4' });
     });
 
+    it('keeps the references that went up when another failed, and sends only that one on the next press', async () => {
+      getPersistedImageElementRecordsMock.mockResolvedValue(['hero', 'villain'].map((name) => (
+        { id: `${name}-1`, displayName: name, file: new File(['image'], `${name}.png`, { type: 'image/png' }) }
+      )));
+      const upload = temporaryUploadMock.getMockImplementation()!;
+      let refused = false;
+      temporaryUploadMock.mockImplementation(async (file: File, ...rest: unknown[]) => {
+        if (file.name === 'villain.png' && !refused) {
+          refused = true;
+          throw new Error('Too many upload bytes are already reserved.');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return upload(file, ...rest);
+      });
+      render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+      await chooseInputs('References');
+      fireEvent.change(promptBox(), { target: { value: '@hero meets @villain on the harbour wall at dusk, slow push in.' } });
+      await waitFor(() => expect(generateButton()).toBeEnabled());
+
+      fireEvent.click(generateButton());
+      expect(await screen.findByText(/Too many upload bytes/)).toBeInTheDocument();
+      expect(postedStarts()).toHaveLength(0);
+      fireEvent.click(generateButton());
+      await waitFor(() => expect(postedStarts()).toHaveLength(1));
+
+      expect(temporaryUploadMock.mock.calls.map(([file]) => (file as File).name).sort()).toEqual(['hero.png', 'villain.png', 'villain.png']);
+      expect(refreshTemporaryMediaUrlMock).toHaveBeenCalledWith('uploads/user-1/hero.png', pressedForUser1);
+      expect(postedStarts()[0].body.inputs.filter((input) => input.slot === 'imageReferences').map((input) => input.storagePath))
+        .toEqual(['uploads/user-1/hero.png', 'uploads/user-1/villain.png']);
+    });
+
     it('uploads a frame once for two presses', async () => {
       const view = render(<CreateVideoClient prefill={{}} />);
       fireEvent.change(view.container.querySelector<HTMLInputElement>('#video-start-frame-input')!, {
@@ -7940,7 +8364,7 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(await screen.findByText(
         'scene.mkv can’t be used: add an MP4, MOV, WebM or M4V video. huge.mp4 is over the 250 MB limit for a video.',
       )).toBeInTheDocument();
-      expect(screen.queryByText('Video reference 1')).toBeNull();
+      expect(screen.queryByDisplayValue('Video reference 1')).toBeNull();
       expect(setPersistedMediaRecordsMock).not.toHaveBeenCalled();
     });
 
@@ -8046,7 +8470,11 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(temporaryUploadMock).not.toHaveBeenCalled();
     });
 
-    it('restores an older run’s prepared clip by the link it was prepared from, not by its id', async () => {
+    it.each([
+      ['older run’s', undefined, '@video_reference_1'],
+      // Whose files were never copied, so the settings are all that say how its prompt names them.
+      ['run’s with its handles in its settings, a', ['@dance', '@lost'], '@dance'],
+    ])('restores an %s prepared clip by the link it was prepared from, not by its id', async (_whose, referenceVideoHandles, handle) => {
       const link = 'https://signed.example.com/uploads/owner-1/dance.mp4';
       stubRemix({
         generation: { id: 'gen-1', title: 'Dance', prompt: 'Swap the dancer for the reference', category: 'video', model: 'seedance-2-5' },
@@ -8055,6 +8483,7 @@ describe('CreateVideoClient Kling video elements', () => {
         workflowSettings: {
           model: 'seedance-2-5',
           referenceVideoUrls: ['asset-clip-9', 'asset-without-link'],
+          ...(referenceVideoHandles ? { referenceVideoHandles } : {}),
           seedanceAssets: {
             videos: [
               { assetId: 'asset-clip-9', assetType: 'Video', status: 'active', sourceUrl: link, error: null, lastCheckedAt: null },
@@ -8071,7 +8500,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await waitFor(() => expect(postedStarts()).toHaveLength(1));
 
       const clips = postedStarts()[0].body.inputs.filter((input) => input.slot === 'videoReferences');
-      expect(clips).toEqual([expect.objectContaining({ url: link, assetId: 'asset-clip-9' })]);
+      expect(clips).toEqual([expect.objectContaining({ url: link, assetId: 'asset-clip-9', handle })]);
     });
 
     // The start charges its own price up to the one the creator was shown, and refuses a
@@ -8664,12 +9093,13 @@ describe('CreateVideoClient Kling video elements', () => {
   // balance read under the bar; a short balance is sold credits on the page (owner, 2026-11-02),
   // never offered a picture instead. Prices come from the price lists' stand-in.
   describe('prices and affordability', () => {
-    const MINI = { id: 'seedance-2-mini', kind: 'video', displayName: 'Seedance 2 Mini', description: 'Lower cost' };
+    // Placed as the catalog places them: two recommended, one more, and an older version.
+    const MINI = { id: 'seedance-2-mini', kind: 'video', displayName: 'Seedance 2 Mini', description: 'Quick clips at a low price', badge: 'Start here', recommended: true, sortOrder: 0 };
     const summaries = [
       MINI,
-      { id: 'seedance-1.5-pro', kind: 'video', displayName: 'Seedance 1.5 Pro', description: 'Resolution, duration and audio controls' },
-      { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Test video model' },
-      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Runs up to 30s' },
+      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Up to 30 s and 4K', badge: 'Live action', recommended: true, sortOrder: 3, about: 'ByteDance video with 30-second output' },
+      { id: 'seedance-1.5-pro', kind: 'video', displayName: 'Seedance 1.5 Pro', description: 'Resolution, duration and audio controls', badge: null, recommended: false, sortOrder: 10_100 },
+      { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Newer version: Kling 4.0', badge: null, recommended: false, sortOrder: 20_100 },
     ];
     // Production's prices for these runs (release mini-default-video-20261028).
     const MINI_PER_LENGTH: Record<number, number> = { 4: 16, 5: 19, 6: 23, 7: 27, 8: 31, 9: 35, 10: 38, 11: 42, 12: 46, 13: 50, 14: 54, 15: 57 };
@@ -8697,23 +9127,43 @@ describe('CreateVideoClient Kling video elements', () => {
       return within(group).getAllByRole('option').map((option) => option.querySelector('span span')?.textContent?.trim());
     }
 
-    it('prices each model at this run\'s settings, and splits the list by the balance', async () => {
+    it('prices each model at this run\'s settings, in the catalog\'s places whatever the balance', async () => {
       authState.credits = 22;
       render(<CreateVideoClient prefill={{}} />);
       await waitFor(() => expect(costShown()).toBe('19 credits'));
 
       openModelList();
 
-      const fits = screen.getByRole('group', { name: 'Fits your 22 credits' });
-      expect(rowNames(fits)).toEqual(['Seedance 2 Mini', 'Seedance 1.5 Pro']);
-      expect(within(fits).getByRole('option', { name: /Seedance 1\.5 Pro/ })).toHaveTextContent('7 credits480P · 4s');
-      expect(within(fits).getByRole('option', { name: /Seedance 2 Mini/ })).toHaveTextContent('19 credits480P · 5s');
-      const needsMore = screen.getByRole('group', { name: 'Needs more credits' });
-      expect(rowNames(needsMore)).toEqual(['Kling 3.0 Cinematic', 'Seedance 2.5']);
-      expect(within(needsMore).getByRole('option', { name: /Seedance 2\.5/ })).toHaveTextContent('140 credits480P · 5s');
+      const recommended = screen.getByRole('group', { name: 'Recommended' });
+      expect(rowNames(recommended)).toEqual(['Seedance 2 Mini Start here', 'Seedance 2.5 Live action']);
+      expect(within(recommended).getByRole('option', { name: /Seedance 2 Mini/ })).toHaveTextContent('19 credits480P · 5s');
+      expect(within(recommended).getByRole('option', { name: /Seedance 2\.5/ })).toHaveTextContent('140 credits480P · 5s');
+      const more = screen.getByRole('group', { name: 'More models, newest first' });
+      expect(rowNames(more)).toEqual(['Seedance 1.5 Pro']);
+      expect(within(more).getByRole('option', { name: /Seedance 1\.5 Pro/ })).toHaveTextContent('7 credits480P · 4s');
+      fireEvent.click(screen.getByRole('button', { name: 'Older versions (1)' }));
+      expect(within(screen.getByRole('listbox', { name: 'Older versions' })).getByRole('option', { name: /Kling 3\.0 Cinematic/ })).toHaveTextContent('70 credits');
       // Each run is this one moved to its model: Seedance 1.5 Pro makes 4, 8 or 12 seconds.
       expect(priceListStandIn.askedRuns().find((run) => run.modelId === 'seedance-1.5-pro')?.settings)
         .toMatchObject({ duration: 4, resolution: '480p', aspectRatio: '16:9' });
+    });
+
+    it('finds a model by the word beside its name, and an older version with no fold to open', async () => {
+      render(<CreateVideoClient prefill={{}} />);
+      await waitFor(() => expect(costShown()).toBe('19 credits'));
+      openModelList();
+      const list = screen.getByRole('listbox', { name: 'Video models' });
+      const search = screen.getByRole('searchbox', { name: 'Search video models' });
+
+      fireEvent.change(search, { target: { value: 'live action' } });
+      expect(rowNames(list)).toEqual(['Seedance 2.5 Live action']);
+      // By what the server says each model is, which its short line leaves out.
+      fireEvent.change(search, { target: { value: 'bytedance video' } });
+      expect(rowNames(list)).toEqual(['Seedance 2.5 Live action']);
+
+      fireEvent.change(search, { target: { value: 'kling 3' } });
+      expect(rowNames(list)).toEqual(['Kling 3.0 Cinematic']);
+      expect(screen.queryByRole('button', { name: /^Older versions/ })).toBeNull();
     });
 
     it('opens a picked model on this run\'s settings where it offers them', async () => {
@@ -8939,7 +9389,8 @@ describe('CreateVideoClient Kling video elements', () => {
         // The creator opens the list: every model is priced, and the page learns that the balance
         // is short of every video. On a remix that still offers the top-up alone.
         openModelList();
-        expect(await screen.findByRole('group', { name: 'Needs more credits' })).toBeInTheDocument();
+        await waitFor(() => expect(screen.getAllByTestId('model-row-price').map((price) => price.textContent))
+          .toEqual(['19 credits', '140 credits', '7 credits']));
         await act(async () => {});
         expect(screen.getByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
         expect(screen.queryByRole('link', { name: /Make an image instead/ })).toBeNull();
@@ -8956,7 +9407,7 @@ describe('CreateVideoClient Kling video elements', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Use as reference' }));
 
         const clips = await screen.findByRole('list', { name: 'Reference videos' });
-        expect(within(clips).getByText('Original result · intense')).toBeInTheDocument();
+        expect(within(clips).getByDisplayValue('Original result · intense')).toBeInTheDocument();
         expect(within(clips).getByText('4.2s clip')).toBeInTheDocument();
         expect(readDurationMock).toHaveBeenCalledWith('https://example.com/intense.mp4');
         expect(screen.getByRole('button', { name: 'Using original result' })).toBeDisabled();
@@ -8993,7 +9444,7 @@ describe('CreateVideoClient Kling video elements', () => {
         await act(async () => { pendingLengths.forEach((release) => release(4.2)); });
 
         const clips = await screen.findByRole('list', { name: 'Reference videos' });
-        expect(within(clips).getAllByText('Original result · intense')).toHaveLength(1);
+        expect(within(clips).getAllByDisplayValue('Original result · intense')).toHaveLength(1);
       });
 
       it('offers no original clip on a model that takes no clips', async () => {
@@ -9014,8 +9465,7 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(await screen.findByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
 
         openModelList();
-        const fits = screen.getByRole('group', { name: 'Fits your 22 credits' });
-        fireEvent.click(within(fits).getByRole('option', { name: /Seedance 2 Mini/ }));
+        fireEvent.click(screen.getByRole('option', { name: /Seedance 2 Mini/ }));
 
         await waitFor(() => expect(costShown()).toBe('19 credits'));
         expect(screen.getByRole('button', { name: /^Generation settings: / })).toHaveAccessibleName('Generation settings: 480P · 9:16 · 5s · Sound off');
@@ -9031,7 +9481,7 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(await screen.findByText('Settings pre-filled from "intense".')).toBeInTheDocument();
         fireEvent.change(remixPromptBox(), { target: { value: 'A duel on a rooftop at night' } });
         openModelList();
-        fireEvent.click(within(screen.getByRole('group', { name: 'Fits your 22 credits' })).getByRole('option', { name: /Seedance 2 Mini/ }));
+        fireEvent.click(screen.getByRole('option', { name: /Seedance 2 Mini/ }));
         await waitFor(() => expect(costShown()).toBe('19 credits'));
 
         authState.token = 'renewed-token';
@@ -9291,7 +9741,7 @@ describe('CreateVideoClient Kling video elements', () => {
       const sent = postedRun().inputs as Array<Record<string, unknown>>;
       expect(sent.map((input) => [input.slot, input.label, input.handle ?? null])).toEqual([
         ['imageReferences', 'product', '@product'],
-        ['videoReferences', 'Reference video 1', null],
+        ['videoReferences', 'Reference video 1', '@reference_video_1'],
       ]);
       // A remix saves nothing, a box or what fills it.
       expect(setPersistedImageElementRecordsMock).not.toHaveBeenCalled();
@@ -9403,9 +9853,39 @@ describe('CreateVideoClient Kling video elements', () => {
       await waitFor(() => expect(quotedSlots()).toEqual({ videoElements: { count: 1 } }));
     });
 
-    // Seedance 2's clips take no handle: a box for "@dance" there held the run for a mention its fill
-    // could never answer (2026-11-03 review). It has no place there, as the app reads it.
+    it('draws a box for a clip and a track the prompt names, and the remixer’s own take their handles', async () => {
+      stubRemix(slotRemix('seedance-2-5', '@dance on the rooftop to @song.', [
+        { id: 'slot-1', kind: 'video', role: 'reference_video', handle: '@dance', name: 'Reference video 1' },
+        { id: 'slot-2', kind: 'audio', role: 'reference_audio', handle: '@song', name: 'Reference audio 1' },
+      ], { referenceMode: 'elements' }));
+      const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+
+      expect(await screen.findByRole('button', { name: 'Add your video for @dance' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add your audio for @song' })).toBeInTheDocument();
+      expect(slotMessageLines()[0]).toBe('Add your own for @dance and @song in their boxes, or take them out of the prompt.');
+      expect(generateButton()).toBeDisabled();
+
+      fillBox(view.container, 'slot-1', [clip('mine')]);
+      fillBox(view.container, 'slot-2', [new File(['song'], 'song.mp3', { type: 'audio/mpeg' })]);
+
+      expect(await screen.findByRole('button', { name: 'Insert @dance' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Insert @song' })).toBeInTheDocument();
+      expect(slotMessageLines()).toEqual([]);
+      expect(screen.queryByText(/Unknown element mention/)).toBeNull();
+
+      fireEvent.click(generateButton());
+      await waitFor(() => expect(postedRun()).toBeDefined());
+      expect((postedRun().inputs as Array<Record<string, unknown>>).map((input) => [input.slot, input.handle])).toEqual([
+        ['videoReferences', '@dance'],
+        ['audioReferences', '@song'],
+      ]);
+    });
+
+    // Seedance 2's clips took no handle until release reference-handles-20261228: a box for "@dance"
+    // there held the run for a mention its fill could never answer (2026-11-03 review). It has no place
+    // there while the published catalog says so, as the app reads it.
     it('has no place for a clip the prompt names on a model whose clips take no handle', async () => {
+      readCatalogBeforeReferenceHandles();
       stubRemix(slotRemix('seedance-2-5', '@dance on the rooftop at dusk.', [
         { id: 'slot-1', kind: 'video', role: 'reference_video', handle: '@dance', name: 'Reference video 1' },
         { id: 'slot-2', kind: 'video', role: 'reference_video', handle: null, name: 'Reference video 2' },
@@ -9480,6 +9960,46 @@ describe('CreateVideoClient Kling video elements', () => {
       await screen.findByRole('button', { name: 'Insert @product' });
       await waitFor(() => expect(promptEnhance()?.context?.elementReferences).toEqual([{ handle: '@product', displayName: 'product' }]));
       expect(promptEnhance()?.context?.referenceImageCount).toBe(1);
+    });
+
+    // Told only the handle, Enhance took a clip's box for a picture's: a dropped "@dance" came back as
+    // an order to preserve the clip, and one named by its number too was sent as "Video1 (Video1)".
+    it.each([
+      ['HappyWan reads by its number', 'happywan', { kind: 'video' }],
+      ['Kling 3.0 reads by its name', 'kling-3.0-video', {}],
+    ])('tells Enhance what an empty box is for a clip %s', async (_how, model, kind) => {
+      stubRemix(slotRemix(model, 'She moves like @dance.', [
+        { id: 'slot-1', kind: 'video', role: 'reference_video', handle: '@dance', name: 'Reference video 1' },
+      ], { referenceMode: 'elements' }));
+      render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+      await screen.findByRole('button', { name: 'Add your video for @dance' });
+      await waitFor(() => expect(
+        (enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { context?: EnhancerContext } | undefined)?.context?.elementReferences
+      ).toEqual([{ handle: '@dance', displayName: 'dance', ...kind }]));
+    });
+
+    it('sends the reference pictures up for an Enhance on a model that looks at them, and none on another', async () => {
+      const enhanceContext = async (model: string) => {
+        stubRemix(slotRemix(model, '@product spins on a turntable.', [
+          { id: 'slot-1', kind: 'image', role: 'reference_image', handle: '@product', name: 'Reference image 1' },
+        ], { referenceMode: 'elements' }));
+        const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+        await screen.findByRole('button', { name: 'Add your image for @product' });
+        fillBox(view.container, 'slot-1', [photo('mine')]);
+        await screen.findByRole('button', { name: 'Insert @product' });
+        const enhance = enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { prepareContext?: () => Promise<{ elementReferences?: unknown }> };
+        let context: { elementReferences?: unknown } | undefined;
+        await act(async () => { context = await enhance.prepareContext?.(); });
+        view.unmount();
+        return context?.elementReferences;
+      };
+
+      expect(await enhanceContext('kling-4.5-preview')).toEqual([
+        { handle: '@product', displayName: 'product', imageUrl: expect.stringMatching(/^https:\/\//) },
+      ]);
+      temporaryUploadMock.mockClear();
+      expect(await enhanceContext('wan-2.7')).toEqual([{ handle: '@product', displayName: 'product' }]);
+      expect(temporaryUploadMock).not.toHaveBeenCalled();
     });
 
     it('has a shot’s Enhance keep the handle of a subject’s empty box', async () => {
@@ -9566,7 +10086,7 @@ describe('CreateVideoClient Kling video elements', () => {
       fireEvent.click(use);
 
       const clips = await screen.findByRole('list', { name: 'Reference videos' });
-      expect(within(clips).getByText('Original result · intense')).toBeInTheDocument();
+      expect(within(clips).getByDisplayValue('Original result · intense')).toBeInTheDocument();
       // On main the clip was measured by the link the remix opened with, which storage refuses by
       // now: its card said "Duration unavailable" and the price was asked without its length.
       expect(within(clips).queryByText('Duration unavailable')).toBeNull();
@@ -9609,6 +10129,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await waitFor(() => expect(readDurationMock).toHaveBeenCalledWith(expect.stringContaining('/generated_videos/user-1/intense.mp4')));
       await act(async () => {});
       expect(screen.queryByText('Original result · intense')).toBeNull();
+      expect(screen.queryByDisplayValue('Original result · intense')).toBeNull();
     });
 
     // The read for a fresh link is the form's account's: the page's session where the browser holds
@@ -9651,11 +10172,11 @@ describe('CreateVideoClient Kling video elements', () => {
       advancePastTheHour();
       fireEvent.click(within(clips).getByRole('button', { name: 'Preview Video reference 1' }));
 
-      // A clip has no name to type or handle to insert: its details are Replace and Remove.
+      // Its details are a picture's: the name, Insert of its handle, Replace and Remove.
       const details = await screen.findByRole('dialog', { name: 'Reference details' });
-      expect(within(details).queryByRole('textbox')).toBeNull();
-      expect(within(details).queryByRole('button', { name: /^Insert/ })).toBeNull();
-      expect(within(details).getByRole('button', { name: 'Replace media' })).toBeInTheDocument();
+      expect(within(details).getByRole('textbox')).toHaveValue('Video reference 1');
+      expect(within(details).getByRole('button', { name: 'Insert @video_reference_1' })).toBeInTheDocument();
+      expect(within(details).getByRole('button', { name: 'Replace media, keeps @video_reference_1' })).toBeInTheDocument();
       expect(within(details).getByRole('button', { name: 'Remove reference' })).toBeInTheDocument();
       const shown = await previewLink('Reference details');
       expectOpensObject(shown, CLIP);

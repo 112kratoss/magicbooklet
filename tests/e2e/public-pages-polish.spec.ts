@@ -123,37 +123,67 @@ async function columnInSight(page: Page, header: string) {
   return cells.map((cell) => cell.filter((piece) => piece.inSight).map((piece) => piece.text).join(' '));
 }
 
+/** The apps the agents' setup page has a tab for, by the hash that opens each. */
+const MCP_APPS = ['claude', 'chatgpt', 'claude-code', 'codex', 'cursor'];
+
+/** Each shown value a person copies that runs past its box's edge, where it should wrap. */
+function codesCut(page: Page) {
+  return page.locator('main pre[role="region"]').evaluateAll((boxes) => boxes
+    .filter((box) => box.checkVisibility() && box.scrollWidth > box.clientWidth)
+    .map((box) => `${box.getAttribute('aria-label')}: ${box.scrollWidth}px of text in ${box.clientWidth}px`));
+}
+
+/** Shows an app's setup and opens every part folded under it. */
+async function openMcpSetup(page: Page, app: string) {
+  await page.locator(`#tab-${app}`).click();
+  const panel = page.locator(`#setup-${app}`);
+  await expect(panel).toBeVisible();
+  for (const summary of await panel.locator('summary').all()) await summary.click();
+  expect(await panel.locator('details:not([open])').count()).toBe(0);
+}
+
 test.describe('the MCP pages on a phone', () => {
-  for (const path of ['/developers/mcp/posting', '/developers/mcp']) {
-    for (const width of PHONE_WIDTHS) {
-      test(`${path} at ${width}px: no sideways scroll, the bottom bar on the screen, every code value whole`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 812 });
-        await open(page, path);
-        expect(await pageOverflow(page), 'the page scrolls sideways by').toBe(0);
-        const bar = await page.locator('nav.app-shell-bottom-nav').boundingBox();
-        expect(bar, 'the bottom bar is drawn').not.toBeNull();
-        expect(bar!.x + bar!.width).toBeLessThanOrEqual(width);
-        // Each value a person copies reads whole where it is drawn, none past its box's edge.
-        const codes = page.locator('main pre[role="region"]');
-        expect(await codes.count()).toBeGreaterThan(0);
-        const cut = await codes.evaluateAll((boxes) => boxes
-          .filter((box) => box.scrollWidth > box.clientWidth)
-          .map((box) => `${box.getAttribute('aria-label')}: ${box.scrollWidth}px of text in ${box.clientWidth}px`));
-        expect(cut).toEqual([]);
-        expect(await textOutOfSight(page)).toEqual([]);
-      });
-    }
+  for (const width of PHONE_WIDTHS) {
+    test(`/developers/mcp/posting at ${width}px: no sideways scroll, the bottom bar on the screen, every code value whole`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await open(page, '/developers/mcp/posting');
+      expect(await pageOverflow(page), 'the page scrolls sideways by').toBe(0);
+      const bar = await page.locator('nav.app-shell-bottom-nav').boundingBox();
+      expect(bar, 'the bottom bar is drawn').not.toBeNull();
+      expect(bar!.x + bar!.width).toBeLessThanOrEqual(width);
+      expect(await page.locator('main pre[role="region"]').count()).toBeGreaterThan(0);
+      expect(await codesCut(page)).toEqual([]);
+      expect(await textOutOfSight(page)).toEqual([]);
+    });
+
+    test(`/mcp at ${width}px: every app's tab on the screen, and all of its setup in sight`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await open(page, '/mcp');
+      // Five names share the width: none runs into the next one's column.
+      const crowded = await page.getByRole('tab').evaluateAll((tabs) => tabs
+        .filter((tab) => tab.scrollWidth > tab.clientWidth)
+        .map((tab) => `${tab.textContent}: ${tab.scrollWidth}px in ${tab.clientWidth}px`));
+      expect(crowded).toEqual([]);
+      for (const app of MCP_APPS) {
+        await openMcpSetup(page, app);
+        expect(await pageOverflow(page), `${app}: the page scrolls sideways by`).toBe(0);
+        expect(await codesCut(page), app).toEqual([]);
+        expect(await textOutOfSight(page), app).toEqual([]);
+      }
+    });
   }
 
-  test('/developers/mcp on a desktop: the long commands read whole too', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, '/developers/mcp');
-    const cut = await page.locator('main pre[role="region"]').evaluateAll((boxes) => boxes
-      .filter((box) => box.scrollWidth > box.clientWidth)
-      .map((box) => `${box.getAttribute('aria-label')}: ${box.scrollWidth}px of text in ${box.clientWidth}px`));
-    expect(cut).toEqual([]);
-    expect(await textOutOfSight(page)).toEqual([]);
-  });
+  for (const width of [820, 1440]) {
+    test(`/mcp at ${width}px: the long commands read whole too`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, '/mcp');
+      for (const app of MCP_APPS) {
+        await openMcpSetup(page, app);
+        expect(await codesCut(page), app).toEqual([]);
+        expect(await textOutOfSight(page), app).toEqual([]);
+      }
+    });
+  }
 });
 
 test.describe('/models on a phone', () => {

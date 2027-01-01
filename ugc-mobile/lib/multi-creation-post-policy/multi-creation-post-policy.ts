@@ -128,12 +128,17 @@ export function suggestMultiCreationTitle(modelLabels: readonly string[]): strin
 
 // ─── Which creations a selection may take ───────────────────────────────────
 
+/** What a film cut in the web's video editor and saved to Studio names as its model (`src/lib/edited-film.ts`): no model made it, and it has no prompt. */
+export const EDITED_FILM_MODEL = 'magicbooklet-edit';
+
 /** What the library knows of a creation, as far as a selection asks. */
 export interface SelectableCreationLike {
   /** `succeeded` is finished; anything else is still running or failed. */
   status?: string | null;
   /** A template's or a one-tap template's result: never remixed, so never an item. */
   isTemplateResult?: boolean | null;
+  /** What made it: a film cut in Edit has no recipe to share and nothing to remix, so it is never an item either. */
+  model?: string | null;
   /** Its stored output is known to be gone. */
   outputUnavailable?: boolean | null;
   /** What it is: a post of several holds pictures and clips, so anything else named here is refused. */
@@ -143,6 +148,7 @@ export interface SelectableCreationLike {
 /** Why a creation cannot go in a post with others, or null when it can. The server stays the authority. */
 export function creationSelectionRefusal(creation: SelectableCreationLike): string | null {
   if (creation.isTemplateResult) return MULTI_CREATION_WORDS.refusedTemplate;
+  if (creation.model === EDITED_FILM_MODEL) return MULTI_CREATION_WORDS.refusedFilm;
   if (creation.status && creation.status !== 'succeeded') {
     return creation.status === 'failed' ? MULTI_CREATION_WORDS.refusedFailed : MULTI_CREATION_WORDS.refusedRunning;
   }
@@ -239,7 +245,7 @@ export const MULTI_CREATION_REFUSALS: Record<MultiCreationCode, string> = {
   CREATION_ITEM_NOT_FOUND: 'One of these creations could not be found. It may have been deleted.',
   CREATION_ITEM_NOT_FINISHED: 'One of these creations is not finished, so it cannot be posted yet.',
   CREATION_ITEM_NOT_AVAILABLE: 'One of these creations is archived or no longer available.',
-  CREATION_ITEM_RECIPE_LOCKED: 'A template result cannot go in a post with other creations. Publish it on its own.',
+  CREATION_ITEM_RECIPE_LOCKED: 'A template result, or a film from Edit, cannot go in a post with other creations. Publish it on its own.',
   CREATION_ITEM_REMIX_OF_OTHERS: 'A remix of someone else’s post cannot go in a post with other creations. Publish it on its own, so its original is credited.',
   CREATION_ITEM_NEEDS_PAID_RECIPE: 'One of these creations has a paid recipe, so it cannot go in a post whose recipe is free.',
 };
@@ -288,6 +294,7 @@ export const MULTI_CREATION_WORDS = {
   refusedRunning: 'Still being made',
   refusedFailed: 'This run failed',
   refusedTemplate: 'Template results are posted on their own',
+  refusedFilm: 'Films from Edit are posted on their own',
   refusedUnavailable: 'Its file is no longer available',
   /** A track or a text result: a post of several holds pictures and clips. */
   refusedKind: 'Only pictures and clips go in a post together',

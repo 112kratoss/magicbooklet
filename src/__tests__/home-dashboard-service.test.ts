@@ -63,6 +63,8 @@ describe('loadHomeWorkspaceGenerations', () => {
 
     expect(views).toHaveLength(1);
     expect(views[0]).toMatchObject({ id: 'gen-1', status: 'processing', isActive: true });
+    // The card prints the name; the id stays, for the run's estimate.
+    expect(views[0]).toMatchObject({ model: 'kling-3.0', modelName: 'Kling 3.0' });
   });
 
   it('degrades to an empty list when the query throws (E2E non-UUID id)', async () => {

@@ -27,11 +27,11 @@ import {
   normalizeAnimeStudioIdea,
 } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
-export default function AnimeStudioClient() {
-  return <AnimeStudioPage key={useStudioPageKey()} />;
+export default function AnimeStudioClient({ off = false }: { off?: boolean }) {
+  return <AnimeStudioPage key={useStudioPageKey()} off={off} />;
 }
 
-function AnimeStudioPage() {
+function AnimeStudioPage({ off }: { off: boolean }) {
   const [idea, setIdea] = useState('');
   const [startPicture, chooseStartPicture] = useChosenPicture();
   // Offered, and sent, only while there is a start frame: the model takes no end frame alone.
@@ -40,6 +40,7 @@ function AnimeStudioPage() {
     template: ANIME_STUDIO_TEMPLATE_ID,
     returnUrl: '/templates/anime-studio',
     quote: { hasStartFrame: startPicture !== null },
+    words: idea,
     ready: normalizeAnimeStudioIdea(idea).length > 0,
     pictures: startPicture ? [startPicture.file, ...(endPicture ? [endPicture.file] : [])] : [],
     given: ([startFrame, endFrame]) => ({ idea, startFrame, endFrame }),
@@ -51,7 +52,7 @@ function AnimeStudioPage() {
   });
 
   return (
-    <StudioTemplatePage name={ANIME_STUDIO_NAME} tagline={ANIME_STUDIO_TAGLINE} studio={studio}>
+    <StudioTemplatePage name={ANIME_STUDIO_NAME} tagline={ANIME_STUDIO_TAGLINE} studio={studio} off={off}>
       <StudioIdeaField id="anime-studio-idea" label="Your idea" placeholder={ANIME_STUDIO_IDEA_PLACEHOLDER} value={idea} onChange={setIdea} />
       <div>
         <Text variant="bodySm" className="font-bold text-white">Start frame (optional)</Text>

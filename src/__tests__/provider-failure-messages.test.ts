@@ -4,6 +4,7 @@ import {
   describeKnownProviderRefusal,
   describeProviderFailure,
   isRetryableProviderFailure,
+  providerRefusalKind,
   readProviderFailureReason,
   UNKNOWN_PROVIDER_FAILURE,
 } from '@/lib/provider-failure-messages';
@@ -117,6 +118,55 @@ describe('a model\'s own safety refusal', () => {
 
   it('keeps the likeness refusal, which says more, ahead of it', () => {
     expect(describeProviderFailure('InputImageSensitiveContentDetected.PolicyViolation')).toContain('real person');
+  });
+});
+
+describe('a refusal worded another way', () => {
+  // The providers' own words, none of them known until 2026-12-30: a creator
+  // read them as they came and was offered the same run again.
+  it.each([
+    ['Kling 4.5 Preview', 'Generation failed because the content includes sensitive information.'],
+    ['Seedance 2 Mini, the prompt', "The request failed because the input text 'content[1]' may contain sensitive information."],
+    ['Seedance 2 Mini, the clip', 'The request failed because the output video may contain sensitive information.'],
+    ['Seedream 5.5', 'The request failed because the output image may contain sensitive information.'],
+    ['Kling 2.6', 'The uploaded content contains material that violates our guidelines. Please adjust it and try again. If you have any questions, please contact customer support.'],
+    ['Nano Banana 2', 'Google declined to generate an image for this request. Please adjust the prompt and try again.'],
+  ])('reads %s\'s as the model\'s own content check', (_model, words) => {
+    expect(providerRefusalKind(words)).toBe('content_filter');
+    expect(describeProviderFailure(words)).toBe(describeProviderFailure('flagged as sensitive'));
+    expect(isRetryableProviderFailure(words)).toBe(false);
+  });
+
+  const COPYRIGHT = [
+    ['Seedance 2 Mini', 'The request failed because the output video may be related to copyright restrictions.'],
+    ['Kling 4.5 Preview', 'The input or output may be related to copyright restrictions. Please replace the material and try again.'],
+    ['HappyWan', 'The input or output may involve intellectual property infringement and was rejected. Please adjust the prompt or input media and try again.'],
+  ] as const;
+
+  it.each(COPYRIGHT)('says %s\'s copyright refusal in our words, and points to another model', (_model, words) => {
+    const described = describeProviderFailure(words);
+
+    expect(providerRefusalKind(words)).toBe('copyright');
+    expect(described).toBe(describeProviderFailure(COPYRIGHT[0][1]));
+    expect(described).toMatch(/copyrighted character/);
+    expect(described).toMatch(/different model/);
+    expect(described).not.toMatch(/credit|request failed/i);
+    // Models differ far more than tries do, so another model is offered first.
+    expect(isRetryableProviderFailure(words)).toBe(false);
+    expect(isRetryableProviderFailure(described)).toBe(false);
+    expect(providerRefusalKind(described)).toBe('copyright');
+  });
+
+  it.each([
+    'Internal Error',
+    'Internal Error, Please try again later.',
+    'Image fetch failed. Check access settings or use our File Upload API instead.',
+    'The upstream API service timed out and no results were returned, please try again.',
+    'A reference image has an unsupported aspect ratio. Use an image between 2:5 and 5:2.',
+  ])('leaves a failure that is no refusal alone: %s', (words) => {
+    expect(providerRefusalKind(words)).toBeNull();
+    expect(describeProviderFailure(words)).toBe(words);
+    expect(isRetryableProviderFailure(words)).toBe(true);
   });
 });
 

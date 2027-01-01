@@ -48,7 +48,7 @@ function studio(more: Partial<LayoutStudioState> = {}, answers: Array<LayoutAssi
   const saves = {
     ensureSaved: vi.fn(async () => store.getState().saveState === 'saved' && store.getState().layoutId !== null),
     // As the save coordinator takes it, when nothing is in the way.
-    takeAssistantChange: vi.fn(async (change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere'> => {
+    takeAssistantChange: vi.fn(async (change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere' | 'outdated'> => {
       if (store.getState().deliver.phase === 'drawing') return 'later';
       controller.takeDocument(change.doc ?? moved(store.getState().doc!), 'Changed by the assistant', { docVersion: change.docVersion, saveState: 'saved' });
       return 'taken';

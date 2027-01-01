@@ -8,6 +8,7 @@ import { LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-d
 import { validateLayoutDoc, type LayoutDocIssue } from '@/lib/layout-doc-validator';
 import {
   LAYOUT_STORAGE_LIMITS,
+  LayoutDocTooDeepError,
   layoutDocBytes,
   summarizeLayoutDoc,
   type LayoutApiErrorCode,
@@ -151,7 +152,14 @@ function checkDoc(candidate: unknown, title: string | undefined): CheckedDoc {
   }
   const named = title === undefined ? candidate : { ...candidate, name: title };
   // The bytes the database will hold it in, not the bytes it was sent in: see `layoutDocBytes`.
-  const bytes = layoutDocBytes(named);
+  let bytes: number;
+  try {
+    bytes = layoutDocBytes(named);
+  } catch (error) {
+    // Nested deeper than a layout is: refused as the validator would refuse it, not a 500.
+    if (!(error instanceof LayoutDocTooDeepError)) throw error;
+    return { ok: false, refusal: refuse(422, 'LAYOUT_INVALID', 'The document is not a valid layout.', { issues: [{ path: '$', message: error.message }] }) };
+  }
   if (bytes > LAYOUT_STORAGE_LIMITS.docBytes) return { ok: false, refusal: tooLarge(bytes) };
   const issues: LayoutDocIssue[] = validateLayoutDoc(named);
   if (issues.length > 0) {

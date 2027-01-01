@@ -160,3 +160,14 @@ describe('the language code a creator typed', () => {
   });
 });
 
+
+// docs/model-api-references/elevenlabs/text-to-speech-v4.md: `additionalProperties: false`, so a field of
+// the older voices would be refused, and no language code, which the page says to leave out.
+describe('an ElevenLabs v4 run', () => {
+  it('is sent its words, its voice and two numbers, and nothing else', () => {
+    expect(buildVoiceoverProviderInput('text-to-speech-v4', { ...SPEECH, voice: 'EXAVITQu4vr4xnSDxMaL', style: 1, timestamps: true })).toEqual({
+      text: 'Narrate this quickly.', voice: 'EXAVITQu4vr4xnSDxMaL', stability: 0.4, similarity_boost: 0.8,
+    });
+    expect(voiceoverLanguageCode('text-to-speech-v4', 'hi')).toBe('');
+  });
+});

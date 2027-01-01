@@ -519,7 +519,9 @@ describe('ShowcaseDetailEngagementRow', () => {
     // Review of #847's third round: a post with no creation has nothing to remix (the server answers
     // its Remix "Only generation-backed posts can be remixed"), so its creator gets no Remix, while
     // anyone else may still be offered one; theirs must not show to the creator, nor go late. (Since
-    // 2026-11-17 the page gives such a post no Remix for anyone, so it never draws this row. Another
+    // 2026-11-17 the page gives such a post no Remix of ours for anyone, so it never draws this row
+    // so; since 2026-12-24 a post made elsewhere whose recipe holds a remix link has that link for
+    // its Remix, which `platform-remix-post-page.test.tsx` holds. Another
     // account is set here by the root's account mark alone, without the session hint a signed-in
     // reader's browser also carries: that reader's rule of 2026-11-18 hides what is marked as everyone
     // else's pitch, as this row's Remix is.)

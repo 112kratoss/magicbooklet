@@ -232,7 +232,7 @@ export type MadeWithBadge = {
   tool: { slug: string | null; label: string };
   /** The platform the post was made on, by name: "Magic Booklet" for a creation made here. */
   platform: string;
-  /** The model it named, drawn as text under the platform; null where none was given. */
+  /** The model it named, drawn as text under the platform, with how many more there were ("Kling 4.5 +2"); null where none was given. */
   model: string | null;
   /** Spoken in place of the tile and the line. */
   accessibilityLabel: string;
@@ -266,11 +266,15 @@ export function madeWithBadge(source: MadeWithSource, appModelLabel: string | nu
 
   if (app) {
     const model = appModelLabel ?? (listed?.modelLabel?.trim() || null);
+    // A project, or a post of several creations, lists each model it was made with (owner, 2026-12-23).
+    const models = new Set(tools.filter((tool) => isAppTool({ slug: tool.toolSlug, label: tool.toolLabel })).map((tool) => tool.modelLabel?.trim()).filter(Boolean));
+    const more = model ? Math.max(0, models.size - 1) : 0;
+    const spoken = more ? `${model} and ${more} more ${more === 1 ? 'model' : 'models'}` : model;
     return {
       tool: { slug: APP_SLUG, label: APP_DISPLAY_LABEL },
       platform: APP_DISPLAY_LABEL,
-      model,
-      accessibilityLabel: model ? `Made with ${model} in ${APP_DISPLAY_LABEL}` : `Made with ${APP_DISPLAY_LABEL}`,
+      model: more ? `${model} +${more}` : model,
+      accessibilityLabel: spoken ? `Made with ${spoken} in ${APP_DISPLAY_LABEL}` : `Made with ${APP_DISPLAY_LABEL}`,
       app: true,
     };
   }

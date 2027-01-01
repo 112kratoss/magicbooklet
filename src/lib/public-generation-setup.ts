@@ -329,6 +329,9 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   // `adaptive`", which a frames run sends in place of the picked ratio
   // (docs/model-api-references/seedance-2-6.md).
   'seedance-2-5-flash',
+  // magi-2/image-to-video takes no aspect_ratio: "the output follows its aspect ratio"
+  // (docs/model-api-references/magi-2.md).
+  'magi-2',
 ]);
 
 /**
@@ -382,7 +385,7 @@ function aspectRatioValue(value: unknown): string | null {
   return ratio && ratio.toLowerCase() === 'auto' ? 'Auto' : ratio;
 }
 
-/** "1K", "720P": as the creators' settings chip writes a resolution; a Seedance 2.5 preview's is "Preview". */
+/** "1K", "720P": as the creators' settings chip writes a resolution; a preview's is "Preview". */
 function resolutionValue(value: unknown): string | null {
   const resolution = settingText(value);
   if (resolution === SEEDANCE_PREVIEW_RESOLUTION) return SEEDANCE_PREVIEW_WORDS.optionLabel;

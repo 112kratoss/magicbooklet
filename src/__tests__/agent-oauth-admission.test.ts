@@ -119,7 +119,7 @@ describe('authorization server metadata (RFC 8414)', () => {
       token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       scopes_supported: ['mcp'],
-      service_documentation: 'https://magicbooklet.test/developers/mcp',
+      service_documentation: 'https://magicbooklet.test/mcp',
     });
   });
 

@@ -4,7 +4,7 @@ import { Suspense, use } from 'react';
 import { getAccentClasses, Text } from '@/components/DesignSystem';
 import { HOME_FEED_DETAIL_CONTEXT, HomeFeedSkeleton } from '@/components/HomeFeedSkeleton';
 import HomeExperience from '@/components/HomeExperience';
-import HomeShelf from '@/components/HomeShelf';
+import HomeShelf, { type HomeShelfInlinePoster } from '@/components/HomeShelf';
 import { JsonLd } from '@/components/JsonLd';
 import SignInWorkspaceCard from '@/components/SignInWorkspaceCard';
 import WhatsNewModelsCard from '@/components/WhatsNewModelsCard';
@@ -52,27 +52,12 @@ async function AnonymousFeedSection({ data }: { data: Promise<DrawnFeedPage> }) 
     );
   }
 
-  const priorityPost = feed.items[0] ?? null;
-  const priorityMedia = priorityPost?.mediaItems
-    ?.slice()
-    .sort((left, right) => left.sortOrder - right.sortOrder)[0] ?? null;
-  const inlinePriorityPreview = priorityMedia?.previewUrl
-    ? await getInlineShowcasePriorityPoster(priorityMedia.previewUrl)
-    : null;
-
   return (
     <FeedClient
       initialFeed={feed}
       initialChipId="for-you"
       detailContext={HOME_FEED_DETAIL_CONTEXT}
       renderedAt={renderedAt}
-      initialPriorityPreview={priorityPost && priorityMedia && inlinePriorityPreview
-        ? {
-            postId: priorityPost.id,
-            mediaId: priorityMedia.id,
-            dataUrl: inlinePriorityPreview,
-          }
-        : null}
     />
   );
 }
@@ -81,11 +66,29 @@ function AnonymousModelsSection({ data }: { data: Promise<HomeWhatsNewModel[]> }
   return <WhatsNewModelsCard models={use(data)} />;
 }
 
+/** How many of the shelf's cards a phone shows whole. */
+const SHELF_CARDS_IN_VIEW_ON_A_PHONE = 2;
+
+/**
+ * One shelf picture, written into the page. The shelf opens the page, so on a
+ * phone its first two pictures are the largest paint, both the same size, and
+ * as files they arrive among all the scripts (4.4 s on Lighthouse's phone,
+ * 2026-12-28). The second card's where the first's is over the size that is
+ * worth writing twice, in the HTML and in the page's data
+ * (`SHOWCASE_PRIORITY_POSTER_MAX_BYTES`). Both are asked for at once, so slow
+ * storage holds the page for one time limit, not two.
+ */
+async function loadShelfInlinePoster(items: HomeShelfItem[]): Promise<HomeShelfInlinePoster | null> {
+  const posters = await Promise.all(items.slice(0, SHELF_CARDS_IN_VIEW_ON_A_PHONE).map(async (item) => {
+    const dataUrl = item.kind === 'creation' ? await getInlineShowcasePriorityPoster(item.posterUrl) : null;
+    return dataUrl ? { creationId: item.id, dataUrl } : null;
+  }));
+  return posters.find((poster) => poster !== null) ?? null;
+}
+
 async function AnonymousShelfSection({ data }: { data: Promise<HomeShelfItem[]> }) {
-  // Resolved during this page's prerender, so the cards are in the HTML a
-  // visitor first receives. The boundary around it matters only where this
-  // page renders on request (a stale session on `/home`): there it streams.
-  return <HomeShelf items={await data} offerFreeToTry />;
+  const items = await data;
+  return <HomeShelf items={items} offerFreeToTry inlinePoster={await loadShelfInlinePoster(items)} />;
 }
 
 function AnonymousHero({ shelf }: { shelf: Promise<HomeShelfItem[]> }) {
@@ -119,14 +122,16 @@ function AnonymousHero({ shelf }: { shelf: Promise<HomeShelfItem[]> }) {
         </span>
       </Text>
       {/*
-        No fallback here, unlike the signed-in page: this page is prerendered,
-        and React writes a boundary that has a fallback out of line, so the HTML
-        would carry the placeholder and the resolved shelf both and then swap
-        them. Only a stale session on /home renders it on request.
+        No Suspense boundary here, unlike the signed-in page. Once a page is over
+        12.8 KB, React writes a boundary's content after the page and moves it in
+        with a script, with or without a fallback: the shelf landed a second in,
+        above everything already drawn (a layout shift of 0.25, 2026-12-30).
+        Without one it is written where it stands. Only a stale session on /home
+        renders it on request, and then waits for a read that is cached and, while
+        the picture is not kept yet, for it: `SHOWCASE_PRIORITY_POSTER_TIMEOUT_MS`
+        at most.
       */}
-      <Suspense fallback={null}>
-        <AnonymousShelfSection data={shelf} />
-      </Suspense>
+      <AnonymousShelfSection data={shelf} />
     </div>
   );
 }
@@ -147,7 +152,7 @@ function AnonymousFooter() {
           <Link href="/ai-motion-transfer" prefetch={false} className="hover:text-[var(--ui-text-primary)]">Motion transfer</Link>
           <Link href="/ai-workflow-builder" prefetch={false} className="hover:text-[var(--ui-text-primary)]">Workflows</Link>
           {/* The MCP setup page: how Claude, Codex or Cursor is connected to an account. */}
-          <Link href="/developers/mcp" prefetch={false} className="hover:text-[var(--ui-text-primary)]">AI agents</Link>
+          <Link href="/mcp" prefetch={false} className="hover:text-[var(--ui-text-primary)]">AI agents</Link>
         </nav>
         <nav className="flex flex-wrap justify-center gap-x-5 gap-y-2" aria-label="Legal and support">
           <Link href="/contact" prefetch={false} className="hover:text-[var(--ui-text-primary)]">Contact</Link>

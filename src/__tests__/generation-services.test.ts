@@ -933,6 +933,85 @@ describe('generation services', () => {
     for (const field of absent) expect(providerBody.input).not.toHaveProperty(field);
   });
 
+  // docs/model-api-references/elevenlabs/text-to-speech-v4.md and suno-sounds.md: the video editor's two.
+  it('starts a v4 voice and a Suno sound with what their pages take, and stores no length for either', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    const sent: Array<{ model?: string; input?: Record<string, unknown> }> = [];
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: `task-made-${sent.length}` } }) } as Response;
+    });
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+
+    await startVoiceoverGeneration({ ...from, model: 'text-to-speech-v4', text: ' [whispers] Run. ', voice: 'EXAVITQu4vr4xnSDxMaL', stability: 0.5, similarityBoost: 0.75 });
+    await startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: 'A heavy door slams in a stairwell' });
+
+    expect(sent.map(({ model, input }) => ({ model, input }))).toEqual([
+      { model: 'elevenlabs/text-to-speech-v4', input: { text: '[whispers] Run.', voice: 'EXAVITQu4vr4xnSDxMaL', stability: 0.5, similarity_boost: 0.75 } },
+      { model: 'ai-music-api/sounds', input: { prompt: 'A heavy door slams in a stairwell', model: 'V6_1', sound_loop: false } },
+    ]);
+    expect(generations).toMatchObject([
+      { model: 'elevenlabs/text-to-speech-v4', category: 'audio', cost: 1, prompt: '[whispers] Run.' },
+      { model: 'ai-music-api/sounds', category: 'audio', cost: 3, prompt: 'A heavy door slams in a stairwell', workflow_settings: { model: 'suno-sounds', loop: false } },
+    ]);
+    expect(generations[1].duration).toBeUndefined();
+  });
+
+  it('refuses a line that sexualises a child before anything is held or sent, whatever says it', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    const words = 'a sexy 12 year old girl';
+
+    for (const start of [
+      () => startVoiceoverGeneration({ ...from, model: 'text-to-speech-v4', text: words }),
+      () => startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', dialogueTurns: [{ text: words, voice: 'Adam' }] }),
+      () => startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: words }),
+    ]) await expect(start()).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+
+    expect(generations).toEqual([]);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    // Counted by account: who it was is written down with it, and never the words.
+    for (const [said] of vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))) {
+      expect(String(said)).toContain('user-1');
+      expect(String(said)).not.toContain('12 year old');
+    }
+    expect(vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))).toHaveLength(3);
+  });
+
+  // The owner, 2026-11-30: the apps' rules are the apps' alone. Voices and sounds are made on the website, from words.
+  it('has any other line spoken, as the website does with words alone, also in a canvas step run by a job', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response));
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    const lines = ['Naked wines, delivered to your door.', 'He took off his shirt and dove into the cold lake to save her.', 'Confidence is sexy. Wear it.'];
+    for (const text of lines) await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text });
+    await startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: 'A zip, and a naked flame.' });
+    expect(generations).toHaveLength(4);
+  });
+
+  it('checks what the voice is sent, and not the turns a canvas step still holds from when it was a dialogue', async () => {
+    const { startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sent: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    // Each alone is a line anybody may have spoken. Read as one text they are not.
+    const [text, turn] = ['The little girl waved goodbye to the sea.', 'She stood there completely naked in the moonlight.'];
+    const dialogueTurns = [{ text: turn, voice: 'Adam' }];
+    await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text, dialogueTurns });
+    await startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', text, dialogueTurns });
+    expect(sent.map((body) => [body.includes(text), body.includes(turn)])).toEqual([[true, false], [false, true]]);
+    await expect(startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', dialogueTurns: [{ text, voice: 'Lily' }, ...dialogueTurns] })).rejects.toMatchObject({ failureCode: 'prompt_blocked' });
+  });
+
   it('reserves voiceover generations before provider submission and attaches the durable callback', async () => {
     const { startVoiceoverGeneration } = await import('@/lib/generation-services');
     let providerBody: Record<string, unknown> | null = null;
@@ -1454,6 +1533,47 @@ describe('generation services', () => {
       });
     });
 
+    it('sends HappyWan fifty pictures, ten clips and ten tracks in order, and refuses one more of a kind', async () => {
+      const files = (count: number, name: string) => (
+        Array.from({ length: count }, (_, index) => `https://cdn.example.com/${name}-${index + 1}`)
+      );
+      const run = (model: string, pictures: number, clips: number, tracks: number) => providerBodyFor({
+        model,
+        duration: 5,
+        resolution: '480P',
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        prompt: '@page_1 opens the scene and @page_50 ends it.',
+        elements: files(pictures, 'page').map((_url, index) => ({
+          id: `element-${index + 1}`, displayName: `Page ${index + 1}`, handle: `@page_${index + 1}`, storagePath: null, sourceGenerationId: null,
+        })),
+        elementImageUrls: files(pictures, 'page'),
+        referenceVideoUrls: files(clips, 'clip'),
+        referenceAudioUrls: files(tracks, 'track'),
+      });
+
+      const body = await run('happywan', 50, 10, 10);
+      expect(body).toMatchObject({
+        model: 'happywan/video',
+        input: {
+          reference_image_urls: files(50, 'page'),
+          reference_video_urls: files(10, 'clip'),
+          reference_audio_urls: files(10, 'track'),
+        },
+      });
+      // The prompt says which place each picture it names has among the fifty.
+      expect((body!.input as { prompt: string }).prompt).toContain('@page_50 = attached reference image 50 (Page 50)');
+      expect(await run('happywan-prime', 50, 0, 10)).toMatchObject({
+        model: 'happywan/video-prime',
+        input: { reference_image_urls: files(50, 'page'), reference_audio_urls: files(10, 'track') },
+      });
+
+      await expect(run('happywan', 51, 0, 0)).rejects.toThrow();
+      await expect(run('happywan', 50, 11, 0)).rejects.toThrow('HappyWan supports up to 10 reference videos per run.');
+      await expect(run('happywan-prime', 50, 0, 11)).rejects.toThrow('HappyWan Prime supports up to 10 reference audio files per run.');
+      await expect(run('happywan-prime', 50, 1, 0)).rejects.toThrow('HappyWan Prime supports up to 0 reference videos per run.');
+    });
+
     it('sends LTX 2.5 text with a ratio, and a start frame to image-to-video with none', async () => {
       expect(await providerBodyFor({ model: 'ltx-2.5-fast', duration: 20, resolution: '1080p', aspectRatio: '9:16' })).toEqual({
         model: 'ltx/2-5-fast-text-to-video',
@@ -1522,6 +1642,7 @@ describe('generation services', () => {
       return providerBody as Record<string, unknown> | null;
     }
     const PROMPT = 'A courier carries a giant ceramic tangerine through a doorway.';
+    const named = (handle: string) => ({ id: handle, displayName: handle.slice(1), handle, storagePath: null, sourceGenerationId: null });
 
     it('sends text to text-to-video with a ratio and a whole-number duration', async () => {
       expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 45, resolution: '1080p', aspectRatio: '21:9' })).toEqual({
@@ -1561,6 +1682,134 @@ describe('generation services', () => {
       expect(startOnly).toMatchObject({ model: 'kling-4.5-preview/image-to-video' });
       expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('last_frame_url');
       expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('aspect_ratio');
+    });
+
+    it("sends a preview as Kie's 480p draft on either endpoint, and no draft at any other resolution", async () => {
+      expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 5, resolution: 'preview', aspectRatio: '9:16' })).toEqual({
+        model: 'kling-4.5-preview/text-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, aspect_ratio: '9:16' },
+        callBackUrl: expect.any(String),
+      });
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: 'preview',
+        aspectRatio: '9:16',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toEqual({
+        model: 'kling-4.5-preview/image-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, first_frame_url: 'https://cdn.example.com/start.jpg' },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends one to nine reference pictures to reference-to-video, in order, with a ratio', async () => {
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: '1080p',
+        aspectRatio: '9:16',
+        prompt: '@courier carries @tangerine through a doorway.',
+        referenceMode: 'elements',
+        elements: [named('@tangerine'), named('@courier')],
+        elementImageUrls: ['https://cdn.example.com/tangerine.png', 'https://cdn.example.com/courier.png'],
+      })).toEqual({
+        model: 'kling-4.5-preview/reference-to-video',
+        input: {
+          prompt: '@image_2 carries @image_1 through a doorway.',
+          resolution: '1080p',
+          duration: 5,
+          image_urls: ['https://cdn.example.com/tangerine.png', 'https://cdn.example.com/courier.png'],
+          aspect_ratio: '9:16',
+        },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('names every picture in a preview, which Kie refuses otherwise, and in no other run', async () => {
+      const run = {
+        model: 'kling-4.5-preview',
+        duration: 5,
+        aspectRatio: '16:9',
+        prompt: '@courier runs through a doorway.',
+        referenceMode: 'elements',
+        elements: [named('@courier'), named('@tangerine')],
+        elementImageUrls: ['https://cdn.example.com/courier.png', 'https://cdn.example.com/tangerine.png'],
+      };
+      expect(await providerBodyFor({ ...run, resolution: 'preview' })).toMatchObject({
+        model: 'kling-4.5-preview/reference-to-video',
+        input: {
+          prompt: '@image_1 runs through a doorway.\n\nReference picture: @image_2.',
+          resolution: '480p',
+          draft: true,
+        },
+      });
+      const full = await providerBodyFor({ ...run, resolution: '480p' });
+      expect(full).toMatchObject({ input: { prompt: '@image_1 runs through a doorway.', resolution: '480p' } });
+      expect(full?.input as Record<string, unknown>).not.toHaveProperty('draft');
+    });
+
+    it('stores a preview under Preview with no clip seconds to price, so its finish can be found and priced', async () => {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-kling-4-5' } }),
+      } as Response);
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        model: 'kling-4.5-preview',
+        duration: 5,
+        aspectRatio: '16:9',
+        resolution: 'preview' as never,
+      });
+
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 59 });
+      expect(start.args.p_workflow_settings).toMatchObject({ resolution: 'preview', seedancePreviewClipSeconds: [] });
+    });
+
+    it("finishes a preview with the draft's task id alone, which is all Kie takes, as a 1080p run of the model", async () => {
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      let providerBody: { model?: string; input?: Record<string, unknown> } | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startSeedancePreviewFinishGeneration({
+        creditSupabase: supabase,
+        userId: 'user-1',
+        model: 'kling-4.5-preview',
+        preview: {
+          id: 'preview-1',
+          predictionId: 'kie-draft-task-1',
+          prompt: PROMPT,
+          duration: 5,
+          workflowSettings: { model: 'kling-4.5-preview', resolution: 'preview', aspectRatio: '16:9', seedancePreviewClipSeconds: [] },
+          inputs: [],
+        },
+        providerModelId: 'kling-4.5-preview/draft-to-video',
+        resolution: '1080p',
+        cost: 221,
+        catalogRevision: 'catalog-rev-1',
+      });
+
+      // `additionalProperties: false`: a resolution sent beside the id would be refused.
+      expect(providerBody).toMatchObject({ model: 'kling-4.5-preview/draft-to-video' });
+      expect(providerBody!.input).toEqual({ draft_task_id: 'kie-draft-task-1' });
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 221, p_source_generation_id: 'preview-1' });
+      expect(start.args.p_workflow_settings).toEqual({
+        model: 'kling-4.5-preview',
+        catalogRevision: 'catalog-rev-1',
+        resolution: '1080p',
+        aspectRatio: '16:9',
+        seedancePreviewGenerationId: 'preview-1',
+      });
     });
 
     it('refuses a lone end frame before anything is held', async () => {
@@ -2472,6 +2721,73 @@ describe('generation services', () => {
         },
       });
       expect(body.input as Record<string, unknown>).not.toHaveProperty('enable_prompt_expansion');
+    });
+  });
+
+  describe('Muse Image 2.0 (docs/model-api-references/muse-image-2-0.md, 2026-12-26)', () => {
+    async function museImageRun(params: Record<string, unknown>) {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      const providerBodies: Array<Record<string, unknown>> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-muse-image-1' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      const run = startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A ceramic mug on a marble counter.',
+        model: 'muse-image-2.0',
+        aspectRatio: '1:1',
+        resolution: '1K',
+        outputFormat: 'jpg',
+        persistInputMedia: false,
+        ...(params as object),
+      } as Parameters<typeof startImageGeneration>[0]);
+      return { run, providerBodies, rpcCalls };
+    }
+
+    it("sends text with Kie's name for a JPEG and no pictures, at one credit", async () => {
+      const { run, providerBodies, rpcCalls } = await museImageRun({ aspectRatio: '21:9', resolution: '2K' });
+      await run;
+      expect(providerBodies).toEqual([{
+        model: 'muse/image-2-0',
+        input: { prompt: 'A ceramic mug on a marble counter.', aspect_ratio: '21:9', resolution: '2K', output_format: 'jpeg' },
+        callBackUrl: expect.any(String),
+      }]);
+      expect(rpcCalls.find((call) => call.fn === 'start_generation')!.args).toMatchObject({ p_model: 'muse-image-2.0', p_cost: 1 });
+    });
+
+    it('sends pictures in order and names each by its place', async () => {
+      const { run, providerBodies } = await museImageRun({
+        prompt: 'Put the bottle from @bottle in the hand of @model.',
+        outputFormat: 'png',
+        elements: ['@model', '@bottle'].map((handle) => ({
+          id: handle, displayName: handle.slice(1), handle, storagePath: null, sourceGenerationId: null,
+        })),
+        imageUrls: ['https://cdn.example.com/model.png', 'https://cdn.example.com/bottle.png'],
+      });
+      await run;
+      expect(providerBodies[0]).toMatchObject({
+        model: 'muse/image-2-0',
+        input: {
+          output_format: 'png',
+          images: ['https://cdn.example.com/model.png', 'https://cdn.example.com/bottle.png'],
+        },
+      });
+      expect(String((providerBodies[0].input as Record<string, unknown>).prompt))
+        .toContain('Put the bottle from @Image2 in the hand of @Image1.');
+    });
+
+    it('refuses a name with no picture behind it before it holds a credit', async () => {
+      const { run, providerBodies, rpcCalls } = await museImageRun({
+        prompt: 'Use the light of @Image3.',
+        imageUrls: ['https://cdn.example.com/a.png', 'https://cdn.example.com/b.png'],
+      });
+      await expect(run).rejects.toThrow('Muse Image 2.0 reads @Image3 as an attached picture, and this run has 2.');
+      expect(providerBodies).toEqual([]);
+      expect(rpcCalls.filter((call) => call.fn === 'start_generation')).toEqual([]);
     });
   });
 
@@ -4222,7 +4538,7 @@ describe('generation services', () => {
       supabase: SupabaseClient,
     ) => Promise<{ predictionId: string; generationId?: string | null }>;
 
-    // Each kind of start has its own path to the provider. All four queue.
+    // Each kind of start has its own path to the provider. All six queue.
     const OTHER_STARTS: Array<[string, string, QueuedStart]> = [
       ['video', 'kling-3.0-video', (services, supabase) => services.startVideoGeneration({
         supabase,
@@ -4264,6 +4580,12 @@ describe('generation services', () => {
         shots: [],
         quotedCostCredits: 40,
       } as never)],
+      ['voice', 'text-to-speech-v4', (services, supabase) => services.startVoiceoverGeneration({
+        supabase, creditSupabase: supabase, userId: 'user-1', model: 'text-to-speech-v4', text: 'Somebody has to go first.', voice: 'Sarah',
+      })],
+      ['sound', 'suno-sounds', (services, supabase) => services.startSoundEffectGeneration({
+        supabase, creditSupabase: supabase, userId: 'user-1', model: 'suno-sounds', prompt: 'Rain on a tin roof',
+      })],
     ];
 
     it.each(OTHER_STARTS)('queues a %s start the same way: held, stored, unsent and not refunded', async (_kind, modelId, start) => {
@@ -6238,6 +6560,181 @@ describe('generation services', () => {
     });
   });
 
+  describe('Seedance 2.6 Flash and MAGI-2, added 2026-12-24', () => {
+    // Bodies pinned to docs/model-api-references/{seedance-2-6-flash,magi-2}.md.
+    const PROMPT = 'A slow push-in on a lantern-lit market at dusk.';
+    const start = 'https://cdn.example.com/start.jpg';
+    const end = 'https://cdn.example.com/end.jpg';
+    const clips = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/clip-${index + 1}.mp4`);
+    const tracks = (count: number) => Array.from({ length: count }, (_, index) => `https://cdn.example.com/track-${index + 1}.mp3`);
+
+    async function startRun(params: Partial<Parameters<typeof import('@/lib/generation-services').startVideoGeneration>[0]>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const bodies: Array<{ model?: string; input: Record<string, unknown> }> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-kie-2026-12-24' } }) } as Response;
+      });
+      const { supabase, generations } = createSupabaseMock();
+      const run = startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        duration: 5,
+        aspectRatio: '9:16',
+        resolution: '1080p',
+        ...params,
+      } as Parameters<typeof startVideoGeneration>[0]);
+      return { run, bodies, generations };
+    }
+
+    async function sent(params: Parameters<typeof startRun>[0]) {
+      const { run, bodies, generations } = await startRun(params);
+      await run;
+      return { body: bodies[0]!, generations };
+    }
+
+    /** Refused before anything is held or sent. */
+    async function expectRefused(params: Parameters<typeof startRun>[0], message: string) {
+      vi.mocked(fetch).mockClear();
+      const { run, generations } = await startRun(params);
+      await expect(run).rejects.toThrow(message);
+      expect(generations).toHaveLength(0);
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    }
+
+    it('sends Seedance 2.6 Flash the 2.6 body under its own id, and charges the regular rate', async () => {
+      const { body, generations } = await sent({ model: 'seedance-2-6-flash' });
+
+      expect(body).toEqual({
+        model: 'bytedance/seedance-2-6-flash',
+        callBackUrl: expect.any(String),
+        input: {
+          prompt: PROMPT,
+          resolution: '1080p',
+          aspect_ratio: '9:16',
+          duration: 5,
+          generate_audio: expect.any(Boolean),
+          web_search: false,
+          return_last_frame: false,
+        },
+      });
+      expect(generations[0].cost).toBe(283);
+    });
+
+    it('sends a Seedance 2.6 Flash frame pair at the ratio picked, which Kie holds to adaptive only on 2.5 Flash', async () => {
+      const { body } = await sent({ model: 'seedance-2-6-flash', referenceMode: 'frames', startImageUrl: start, endImageUrl: end });
+
+      expect(body.input).toMatchObject({ aspect_ratio: '9:16', first_frame_url: start, last_frame_url: end });
+    });
+
+    it('lets Seedance 2.6 Flash send five clips and five tracks, and refuses a sixth of either', async () => {
+      const { body } = await sent({
+        model: 'seedance-2-6-flash',
+        referenceMode: 'elements',
+        referenceVideoUrls: clips(5),
+        referenceAudioUrls: tracks(5),
+      });
+      expect(body.input).toMatchObject({ reference_video_urls: clips(5), reference_audio_urls: tracks(5) });
+
+      await expectRefused(
+        { model: 'seedance-2-6-flash', referenceMode: 'elements', referenceVideoUrls: clips(6) },
+        'Seedance 2.6 Flash supports up to 5 reference videos per run.',
+      );
+      await expectRefused(
+        { model: 'seedance-2-6-flash', referenceMode: 'elements', referenceAudioUrls: tracks(6) },
+        'Seedance 2.6 Flash supports up to 5 reference audio files per run.',
+      );
+    });
+
+    it('sends MAGI-2 text to text-to-video with the ratio, the length and the sound switch', async () => {
+      const { body, generations } = await sent({ model: 'magi-2', duration: 12, aspectRatio: '21:9', sound: true });
+
+      expect(body).toEqual({
+        model: 'magi-2/text-to-video',
+        callBackUrl: expect.any(String),
+        input: { prompt: PROMPT, duration: 12, resolution: '1080p', generate_audio: true, aspect_ratio: '21:9' },
+      });
+      // 12 s at 17.6 credits a second, rounded up.
+      expect(generations[0].cost).toBe(212);
+
+      const silent = await sent({ model: 'magi-2', duration: 12, sound: false });
+      expect(silent.body.input.generate_audio).toBe(false);
+      expect(silent.generations[0].cost).toBe(212);
+    });
+
+    it('sends a MAGI-2 start frame, and an end frame beside it, to image-to-video with no ratio', async () => {
+      const one = await sent({ model: 'magi-2', sound: false, startImageUrl: start });
+      expect(one.body).toEqual({
+        model: 'magi-2/image-to-video',
+        callBackUrl: expect.any(String),
+        input: { prompt: PROMPT, duration: 5, resolution: '1080p', generate_audio: false, first_frame_url: start },
+      });
+
+      const pair = await sent({ model: 'magi-2', sound: false, startImageUrl: start, endImageUrl: end });
+      expect(pair.body.input).toEqual({
+        prompt: PROMPT, duration: 5, resolution: '1080p', generate_audio: false, first_frame_url: start, last_frame_url: end,
+      });
+
+      await expectRefused({ model: 'magi-2', endImageUrl: end }, 'Add a start frame to use an end frame with this model.');
+    });
+
+    it('sends MAGI-2 pictures, clips and tracks to reference-to-video, at no charge for the clips', async () => {
+      const { body, generations } = await sent({
+        model: 'magi-2',
+        sound: true,
+        referenceMode: 'elements',
+        elements: [{ id: 'element-1', displayName: 'The chef', handle: '@chef', storagePath: null, sourceGenerationId: null }],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg'],
+        prompt: '@chef plates the dish.',
+        referenceVideoUrls: clips(5),
+        referenceAudioUrls: tracks(5),
+      });
+
+      expect(body).toEqual({
+        model: 'magi-2/reference-to-video',
+        callBackUrl: expect.any(String),
+        input: {
+          // The app's usual legend says which picture each @name is.
+          prompt: expect.stringContaining('@chef = attached reference image 1'),
+          duration: 5,
+          resolution: '1080p',
+          generate_audio: true,
+          aspect_ratio: '9:16',
+          reference_image_urls: ['https://cdn.example.com/chef.jpg'],
+          reference_video_urls: clips(5),
+          reference_audio_urls: tracks(5),
+        },
+      });
+      expect(generations[0].cost).toBe(88);
+    });
+
+    it('routes a MAGI-2 run whose only reference is a track to reference-to-video', async () => {
+      const { body } = await sent({ model: 'magi-2', referenceMode: 'elements', referenceAudioUrls: tracks(1) });
+
+      expect(body).toMatchObject({ model: 'magi-2/reference-to-video', input: { aspect_ratio: '9:16', reference_audio_urls: tracks(1) } });
+    });
+
+    it('refuses MAGI-2 a sixth clip or track, and clips beside a frame, before anything is held', async () => {
+      await expectRefused({ model: 'magi-2', referenceVideoUrls: clips(6) }, 'MAGI-2 supports up to 5 reference videos per run.');
+      await expectRefused({ model: 'magi-2', referenceAudioUrls: tracks(6) }, 'MAGI-2 supports up to 5 reference audio files per run.');
+      await expectRefused(
+        { model: 'magi-2', startImageUrl: start, referenceVideoUrls: clips(1) },
+        'MAGI-2 takes reference clips or frames, not both in one run.',
+      );
+    });
+
+    it('holds a MAGI-2 prompt to Kie\'s 15,000 characters', async () => {
+      const { body } = await sent({ model: 'magi-2', prompt: 'a'.repeat(15_000) });
+      expect(String(body.input.prompt)).toHaveLength(15_000);
+      vi.mocked(fetch).mockClear();
+      const { run } = await startRun({ model: 'magi-2', prompt: 'a'.repeat(15_001) });
+      await expect(run).rejects.toMatchObject({ status: 400 });
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a Seedance 2.5 preview (Kie draft mode, docs/model-api-references/seedance-2-5-draft-2026-12-16.md)', () => {
     async function startSeedance25(resolution: string) {
       const { startVideoGeneration } = await import('@/lib/generation-services');
@@ -6317,6 +6814,7 @@ describe('generation services', () => {
       const result = startSeedancePreviewFinishGeneration({
         creditSupabase: created.supabase,
         userId: 'user-1',
+        model: 'seedance-2-5',
         preview,
         providerModelId: 'bytedance/seedance-2-5-draft',
         resolution: '4k',
@@ -6384,6 +6882,7 @@ describe('generation services', () => {
         const result = withGenerationSafetySurface(surface, () => startSeedancePreviewFinishGeneration({
           creditSupabase: created.supabase,
           userId: 'user-1',
+          model: 'seedance-2-5',
           preview: { ...preview, prompt: 'Make it more seductive' },
           providerModelId: 'bytedance/seedance-2-5-draft',
           resolution: '1080p',
@@ -6992,6 +7491,136 @@ describe('generation services', () => {
     });
   });
 
+  // A clip or a track goes by an @handle in the creators, as a picture does (owner, 2026-12-28).
+  // No provider knows it, so the prompt sent names the file as the model reads it.
+  describe('a reference clip or track that carries a handle', () => {
+    type VideoStart = Parameters<typeof import('@/lib/generation-services')['startVideoGeneration']>[0];
+    const DANCE = 'https://signed.example.com/uploads/user-1/dance.mp4';
+    const STREET = 'https://signed.example.com/uploads/user-1/street.mp4';
+    const SONG = 'https://signed.example.com/uploads/user-1/song.mp3';
+    const clip = (label: string, file: string, handle?: string) => (
+      { kind: 'video' as const, label, storagePath: `uploads/user-1/${file}`, sourceGenerationId: null, durationSeconds: 4, ...(handle ? { handle } : {}) }
+    );
+    const SONG_TRACK = { kind: 'audio' as const, label: 'Song', storagePath: 'uploads/user-1/song.mp3', sourceGenerationId: null, durationSeconds: 4, handle: '@song' };
+
+    async function startRun(model: VideoStart['model'], settings: Partial<VideoStart>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const requests: Array<{ input: Record<string, unknown> }> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === 'string') requests.push(JSON.parse(init.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: `task-named-clip-${requests.length}` } }) } as Response;
+      });
+      const client = createSupabaseMock();
+      await startVideoGeneration({
+        supabase: client.supabase,
+        creditSupabase: client.supabase,
+        userId: 'user-1',
+        prompt: 'Make @dance 2D anime.',
+        model,
+        duration: 5,
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        referenceVideoUrls: [DANCE],
+        referenceVideos: [clip('Dance', 'dance.mp4', '@dance')],
+        ...settings,
+      });
+      return { input: requests[0]?.input, ...client };
+    }
+
+    it.each<[VideoStart['model'], string, string]>([
+      ['happywan', '720P', 'Make Video1 2D anime.'],
+      ['wan-3.0', '720P', 'Make Video1 2D anime.'],
+      ['wan-3.0-prime', '720P', 'Make Video1 2D anime.'],
+      ['seedance-2', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-fast', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-mini', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-5', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-6', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-6-flash', '720p', 'Make Video 1 2D anime.'],
+      ['magi-2', '1080p', 'Make Video 1 2D anime.'],
+      ['minimax-h3', '768P', 'Make Video 1 2D anime.'],
+      ['wan-2.7', '1080p', 'Make video 1 2D anime.'],
+      ['gemini-omni-video', '720p', 'Make the reference video 2D anime.'],
+      ['gemini-omni-1.1-flash', '720p', 'Make the reference video 2D anime.'],
+    ])('tells %s which file it is in the words that model reads', async (model, resolution, prompt) => {
+      const { input, generations } = await startRun(model, { resolution, ...(model.startsWith('gemini') ? { duration: 4 } : {}) });
+      expect(input.prompt).toBe(prompt);
+      // The run keeps the words as they were typed, which a remix restores.
+      expect(generations[0].prompt).toBe('Make @dance 2D anime.');
+      expect(generations[0].workflow_settings).toMatchObject({ compiledPrompt: prompt });
+    });
+
+    it.each<[VideoStart['model'], string, string]>([
+      ['happywan-prime', '720P', 'She sings to Audio1.'],
+      ['happywan', '720P', 'She sings to Audio1.'],
+      ['seedance-2-5', '720p', 'She sings to Audio 1.'],
+      ['seedance-2-5-flash', '480p', 'She sings to Audio 1.'],
+    ])('names a track for %s, with or without a clip', async (model, resolution, prompt) => {
+      const { input } = await startRun(model, {
+        resolution,
+        prompt: 'She sings to @song.',
+        referenceVideoUrls: [],
+        referenceVideos: [],
+        referenceAudioUrls: [SONG],
+        referenceAudios: [SONG_TRACK],
+      });
+      expect(input.prompt).toBe(prompt);
+    });
+
+    it('counts the files as the model is sent them, and leaves the pictures their legend', async () => {
+      const { input, inputMediaRows, generations } = await startRun('happywan', {
+        resolution: '720P',
+        prompt: '@lead dances like @dance on @street, to @song.',
+        elements: [{ id: 'imageReferences-1', displayName: 'Lead', handle: '@lead', storagePath: 'uploads/user-1/lead.png', sourceGenerationId: null }],
+        elementImageUrls: ['https://signed.example.com/uploads/user-1/lead.png'],
+        referenceVideoUrls: ['https://signed.example.com/uploads/user-1/plain.mp4', STREET, DANCE],
+        referenceVideos: [clip('Plain', 'plain.mp4'), clip('Street', 'street.mp4', '@street'), clip('Dance', 'dance.mp4', '@dance')],
+        referenceAudioUrls: [SONG],
+        referenceAudios: [SONG_TRACK],
+      });
+      expect(input.prompt).toContain('@lead = attached reference image 1 (Lead)');
+      expect(input.prompt).toContain('@lead dances like Video3 on Video2, to Audio1.');
+      // A remix hands each file back under the handle its words mention.
+      expect(inputMediaRows.map((row) => [row.role, (row.metadata as Record<string, unknown>).handle ?? null])).toEqual([
+        ['reference_image', '@lead'],
+        ['reference_video', null],
+        ['reference_video', '@street'],
+        ['reference_video', '@dance'],
+        ['reference_audio', '@song'],
+      ]);
+      // And from the settings, by the same places, where the copy of its files failed.
+      expect(generations[0].workflow_settings).toMatchObject({
+        referenceVideoHandles: [null, '@street', '@dance'],
+        referenceAudioHandles: ['@song'],
+      });
+    });
+
+    it('keeps no handles for a run whose files have none', async () => {
+      const { generations } = await startRun('happywan', { resolution: '720P', prompt: 'Make it 2D anime.', referenceVideos: [clip('Dance', 'dance.mp4')] });
+      expect(generations[0].workflow_settings).not.toHaveProperty('referenceVideoHandles');
+      expect(generations[0].workflow_settings).not.toHaveProperty('referenceAudioHandles');
+    });
+
+    it('refuses a mention of a clip the run does not have, before anything is held', async () => {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const client = createSupabaseMock();
+      await expect(startVideoGeneration({
+        supabase: client.supabase,
+        creditSupabase: client.supabase,
+        userId: 'user-1',
+        prompt: 'Make @walk 2D anime.',
+        model: 'happywan',
+        duration: 5,
+        resolution: '720P',
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        referenceVideoUrls: [DANCE],
+        referenceVideos: [clip('Dance', 'dance.mp4', '@dance')],
+      })).rejects.toMatchObject({ message: 'Unknown element mention: @walk', status: 400 });
+      expect(client.generations).toEqual([]);
+    });
+  });
+
   // The page and the app give every reference picture an @handle, and the unified start
   // hands the video start those pictures as `elements` with `elementImageUrls`, leaving
   // `imageUrls` empty. Four models read only `imageUrls`: the run described the picture
@@ -7079,6 +7708,18 @@ describe('generation services', () => {
         model: 'seedance-2-5-flash',
         settings: { duration: 5, resolution: '480p' },
         request: { model: 'bytedance/seedance-2-5-flash', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'Seedance 2.6 Flash',
+        model: 'seedance-2-6-flash',
+        settings: { duration: 5, resolution: '720p' },
+        request: { model: 'bytedance/seedance-2-6-flash', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'MAGI-2',
+        model: 'magi-2',
+        settings: { duration: 5, resolution: '1080p' },
+        request: { model: 'magi-2/reference-to-video', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
       },
       {
         label: 'Wan 2.7',
@@ -7218,6 +7859,14 @@ describe('generation services', () => {
         settings: { duration: 10, resolution: '720p' },
         request: { model: 'muse/video-2-0', input: { reference_images: [REFERENCE], ratio: '16:9' } },
         promptNames: '@Image1 walks along the harbour at dusk.',
+      },
+      // Added 2026-12-26 (docs/model-api-references/kling-4-5-preview.md): Kling 4.0's names.
+      {
+        label: 'Kling 4.5 Preview',
+        model: 'kling-4.5-preview',
+        settings: { duration: 5, resolution: '480p' },
+        request: { model: 'kling-4.5-preview/reference-to-video', input: { image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+        promptNames: '@image_1 walks along the harbour at dusk.',
       },
     ];
 
@@ -7625,6 +8274,48 @@ describe('generation services', () => {
       },
     });
     expect(rpcCalls.some((call) => call.fn === 'refund_generation')).toBe(false);
+  });
+
+  // docs/model-api-references/suno-sounds.md: a callback with no `state`, sent up to three times, and the
+  // clips in `response.data[]` in place of `resultUrls`.
+  describe('a Suno sound, whose answers have a shape of their own', () => {
+    const TASK = 'task-suno-1';
+    const callback = (callbackType: string, code = 200) => ({ code, msg: 'msg', data: { callbackType, task_id: TASK, data: [{ id: 'a', audio_url: '', stream_audio_url: 'https://cdn.example.com/stream' }] } });
+    const clip = (name: string) => ({ id: name, audio_url: `https://cdn.example.com/${name}.mp3`, stream_audio_url: 'https://cdn.example.com/stream', image_url: 'https://cdn.example.com/cover.jpeg', duration: 6.2 });
+
+    async function sync(task: Record<string, unknown>, providerPayload: Record<string, unknown>) {
+      const { syncGenerationStatusByPredictionId } = await import('@/lib/generation-status-sync');
+      vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ code: 200, data: { taskId: TASK, ...task } }) } as Response);
+      const { supabase: generationsClient, generations, rpcCalls } = createSupabaseMock([{
+        id: 'gen-suno-1', user_id: 'user-1', prediction_id: TASK, status: 'processing', output_url: null, model: 'ai-music-api/sounds', category: 'audio',
+        workflow_settings: { model: 'suno-sounds', loop: false }, created_at: '2026-04-15T10:00:00.000Z',
+      }]);
+      const supabase = withMobileNotificationHistory(generationsClient, createMobileNotificationHistory());
+      const result = await syncGenerationStatusByPredictionId({ supabase, creditSupabase: supabase, predictionId: TASK, providerPayload });
+      return { result, generations, imported: rpcCalls.filter(({ fn }) => fn === 'enqueue_generation_output_import_job').map(({ args }) => args.p_output_urls) };
+    }
+
+    it('goes on waiting at a callback sent before it is finished', async () => {
+      const { result, imported } = await sync({ state: 'generating' }, callback('text'));
+      expect(result.status).toBe('processing');
+      expect(imported).toEqual([]);
+    });
+
+    it.each([
+      ['the answer’s own clips', { response: { data: [clip('one'), clip('two')] } }],
+      ['the same as text', { resultJson: JSON.stringify({ data: [clip('one'), clip('two')] }) }],
+      ['the first clip that has a file', { response: { data: [{ ...clip('late'), audio_url: '' }, clip('one')] } }],
+    ])('keeps the first sound of %s', async (_label, answer) => {
+      const { result, imported } = await sync({ state: 'success', ...answer }, callback('complete'));
+      expect(result.status).toBe('succeeded');
+      expect(imported).toEqual([['https://cdn.example.com/one.mp3']]);
+    });
+
+    it('is failed and paid back when the task says it failed', async () => {
+      const { result, generations } = await sync({ state: 'fail', failMsg: 'Internal error' }, callback('complete', 501));
+      expect(result.status).toBe('failed');
+      expect(generations[0].status).toBe('failed');
+    });
   });
 
   it('applies terminal webhook failure payloads without polling provider status', async () => {
@@ -9698,11 +10389,11 @@ describe('generation services', () => {
     });
 
     // return_last_frame is `deprecated: true` for Seedance 2 and Fast, absent from Mini's
-    // spec, and still listed for 2.5, 2.6 and 2.5 Flash.
-    it('sends return_last_frame to Seedance 2.5, 2.6 and 2.5 Flash only', async () => {
+    // spec, and still listed for 2.5, 2.6, 2.5 Flash and 2.6 Flash.
+    it('sends return_last_frame to Seedance 2.5, 2.6, 2.5 Flash and 2.6 Flash only', async () => {
       const { startVideoGeneration } = await import('@/lib/generation-services');
       const { supabase } = createSupabaseMock();
-      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-6', 'seedance-2-5-flash'] as const) {
+      for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5', 'seedance-2-6', 'seedance-2-5-flash', 'seedance-2-6-flash'] as const) {
         await startVideoGeneration({
           supabase, creditSupabase: supabase, userId: 'user-1', prompt: 'A slow push-in on the stage.', model, duration: 5, aspectRatio: '16:9', resolution: '720p',
         });
@@ -9715,6 +10406,7 @@ describe('generation services', () => {
         ['bytedance/seedance-2-5', false],
         ['bytedance/seedance-2-6', false],
         ['bytedance/seedance-2-5-flash', false],
+        ['bytedance/seedance-2-6-flash', false],
       ]);
       expect(sent.slice(0, 3).every((body) => !Object.hasOwn(body.input ?? {}, 'return_last_frame'))).toBe(true);
     });

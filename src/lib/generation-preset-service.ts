@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { aiMakerForApps, appAsksAboutModelAlone } from '@/lib/app-model-maker-consent';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   GenerationStartIdempotencyError,
@@ -130,6 +131,7 @@ function summaryOf(
   version: PresetVersionRecord,
   staged: boolean,
   quoteModel: typeof quoteGenerationModel,
+  platform: CatalogPlatform,
 ) {
   const descriptor = descriptorFor(snapshot, version);
   return presetPublicSummary(version, {
@@ -137,6 +139,9 @@ function summaryOf(
     price: descriptor ? presetSamplePrice(snapshot, version, descriptor, quoteModel) : null,
     publicMediaUrl: (path) => presetPublicMediaUrl(client, path),
     staged,
+    // The page never says which model it runs, but the app has to name such a maker before a
+    // person's files go to it.
+    aiMaker: platform === 'mobile' && appAsksAboutModelAlone(version.modelId) ? aiMakerForApps(version.modelId) : null,
   });
 }
 
@@ -157,7 +162,7 @@ export async function listPresetsForRoute({
   return {
     presets: versions
       .filter((version) => descriptorFor(snapshot, version) !== null)
-      .map((version) => summaryOf(client, snapshot, version, false, quoteModel)),
+      .map((version) => summaryOf(client, snapshot, version, false, quoteModel, platform)),
   };
 }
 
@@ -179,7 +184,7 @@ export async function getPresetForRoute({
   if (!found) throw notFound();
   const snapshot = await catalogFor(viewer.platform, dependencies);
   if (!descriptorFor(snapshot, found.version) && !found.staged) throw notFound();
-  return { preset: summaryOf(client, snapshot, found.version, found.staged, dependencies.quoteModel ?? quoteGenerationModel) };
+  return { preset: summaryOf(client, snapshot, found.version, found.staged, dependencies.quoteModel ?? quoteGenerationModel, viewer.platform) };
 }
 
 async function presetForRun(

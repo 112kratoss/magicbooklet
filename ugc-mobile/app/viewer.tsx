@@ -136,6 +136,8 @@ import { prefetchCreatorFollowState, useCreatorFollow } from '@/lib/use-creator-
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { isAppForeground } from '@/lib/app-foreground';
 import { createPostViewLook, isReelSlideOnScreen, viewReportPostId, type PostViewLook } from '@/lib/post-view-look';
+import { leadToRemixLink } from '@/lib/remix-link-state';
+import { usePlatformRemixPress } from '@/lib/use-platform-remix-press';
 import { usePostViewLook } from '@/lib/use-post-view-look';
 import {
   buildViewerItems,
@@ -276,7 +278,8 @@ type ImmersiveSlideHandlers = {
   onCreatorOpen: (item: ImmersivePreviewItem) => void;
   onOwnerAction: (action: string, item: ImmersivePreviewItem) => void;
   onPageChange: (itemId: string, pageKey: string) => void;
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  /** `media` is the picture the press was on, where the button knows it. */
+  onRecreate: (item: ImmersivePreviewItem, media?: ShowcaseMediaItem | null) => void;
   onSave: SaveItemHandler;
   onShare: (item: ImmersivePreviewItem) => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;
@@ -509,6 +512,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const [commentsOpenItemId, setCommentsOpenItemId] = useState<string | null>(null);
   const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   const [unlockRemixOpenItemId, setUnlockRemixOpenItemId] = useState<string | null>(null);
+  // The price a press on a remix link has just read, for the sheet it opens on that post.
+  const [remixLinkPrice, setRemixLinkPrice] = useState<{ itemId: string; priceUsdCents: number | null } | null>(null);
   // Remixing is two round trips — this endpoint, then the restore on the
   // create screen — and the tap has to look like it landed for both.
   const [remixingItemId, setRemixingItemId] = useState<string | null>(null);
@@ -1514,7 +1519,36 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     }
   };
 
-  const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false }: { afterUnlock?: boolean } = {}) => {
+  const pressRemixLink = usePlatformRemixPress(activeItem && !onEndSlide
+    ? { id: activeItem.id, media: mediaAtViewerPosition(activeItem, position) }
+    : null);
+  /** The Remix of media made on another platform: its recipe's link, for the picture pressed (owner, 2026-12-24). */
+  const remixElsewhere = (item: ImmersivePreviewItem, media: ShowcaseMediaItem | null, afterUnlock: boolean) => {
+    void pressRemixLink({ item, media, afterUnlock }).then((next) => {
+      if (!next) return;
+      if (next.kind === 'sign-in') {
+        openSignUpSheet(router, returnPathFor(item));
+        return;
+      }
+      if (next.kind === 'locked' && item.platformRemix?.accessMode === 'paid') {
+        setRemixLinkPrice({ itemId: item.id, priceUsdCents: next.priceUsdCents });
+        setUnlockRemixOpenItemId(item.id);
+        return;
+      }
+      // The link is at an address the app will not name, or a recipe the list says is free has a
+      // price by now: the Details page, which reads the recipe, leads to it.
+      leadToRemixLink(item.id);
+      // Beside the panel, its thread makes way for that page.
+      closePanelThread();
+      if (detailsPage) activeSlideRef.current?.openDetails();
+    });
+  };
+
+  const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false, media }: { afterUnlock?: boolean; media?: ShowcaseMediaItem | null } = {}) => {
+    if (item.platformRemix) {
+      remixElsewhere(item, media ?? mediaAtViewerPosition(item, position), afterUnlock);
+      return;
+    }
     // Opened from a creator's remix row: Remix goes back to that creator rather than
     // stacking a second one on the same remix draft.
     if (backToRemixCreator(item, { afterUnlock })) return;
@@ -1876,7 +1910,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       onCreatorOpen: openCreatorProfile,
       onOwnerAction: runOwnerAction,
       onPageChange: changePage,
-      onRecreate: (item) => void recreateItem(item),
+      onRecreate: (item, media) => void recreateItem(item, { media }),
       onSave: saveItem,
       onShare: (item) => void shareItem(item),
       onUnlockRemix: (nextItem) => setUnlockRemixOpenItemId(nextItem.id),
@@ -1888,7 +1922,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     onCreatorOpen: (item) => slideHandlersRef.current?.onCreatorOpen(item),
     onOwnerAction: (action, item) => slideHandlersRef.current?.onOwnerAction(action, item),
     onPageChange: (itemId, pageKey) => slideHandlersRef.current?.onPageChange(itemId, pageKey),
-    onRecreate: (item) => slideHandlersRef.current?.onRecreate(item),
+    onRecreate: (item, media) => slideHandlersRef.current?.onRecreate(item, media),
     onSave: (item, trigger) => slideHandlersRef.current?.onSave(item, trigger),
     onShare: (item) => slideHandlersRef.current?.onShare(item),
     onUnlockRemix: (item) => slideHandlersRef.current?.onUnlockRemix(item),
@@ -2375,6 +2409,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         item={unlockRemixSheetItem}
         onClose={() => setUnlockRemixOpenItemId(null)}
         onUnlocked={(item) => recreateItem(item, { afterUnlock: true })}
+        priceNow={remixLinkPrice && remixLinkPrice.itemId === unlockRemixSheetItem?.id ? remixLinkPrice.priceUsdCents : null}
         visible={Boolean(unlockRemixOpenItemId)}
       />
       </AppSchemeScope>
@@ -2420,6 +2455,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           deliveryId={activeItem.recommendation?.deliveryId ?? null}
           initialReplyToId={commentsReplyToId}
           initialSection={activeItem.id === openedSection?.itemId ? openedSection.section : undefined}
+          mediaInView={mediaAtViewerPosition(activeItem, position)}
           onCommentCountChange={(commentCount) => applyCommentCount(activeItem, commentCount)}
           onActionsOpen={() => slideHandlers.onActionsOpen(activeItem.id)}
           onCreatorOpen={slideHandlers.onCreatorOpen}
@@ -2775,7 +2811,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   mediaPageKey?: string;
   onPageChange: (itemId: string, pageKey: string) => void;
   onOwnerAction: ImmersiveSlideHandlers['onOwnerAction'];
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  onRecreate: (item: ImmersivePreviewItem, media?: ShowcaseMediaItem | null) => void;
   onSave: SaveItemHandler;
   onShare: (item: ImmersivePreviewItem) => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;
@@ -3166,6 +3202,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             onComments={openComments}
             onCreatorOpen={onCreatorOpen}
             onRecreate={page.type === 'details' ? recreateFromDetails : onRecreate}
+            mediaInView={page.type === 'details' ? rememberedMedia : null}
             remixCreation={page.type === 'details' ? rememberedMedia?.creation ?? null : null}
             onSave={onSave}
             onDoubleTapSave={saveFromDoubleTap}
@@ -3366,6 +3403,7 @@ function MediaSlidePage({
   onCreatorOpen,
   onDoubleTapSave,
   onRecreate,
+  mediaInView = null,
   remixCreation = null,
   onSave,
   onShare,
@@ -3402,6 +3440,8 @@ function MediaSlidePage({
   onCreatorOpen?: (item: ImmersivePreviewItem) => void;
   onDoubleTapSave: (position: DoubleTapSavePosition) => void;
   onRecreate: (item: ImmersivePreviewItem) => void;
+  /** For the details page: the picture the reader came from. */
+  mediaInView?: ShowcaseMediaItem | null;
   /** For the details page of a post of several creations: the creation its Remix starts from. */
   remixCreation?: PostMediaCreation | null;
   onSave: (item: ImmersivePreviewItem) => void;
@@ -3436,6 +3476,7 @@ function MediaSlidePage({
           height={height}
           item={item}
           initialSection={initialSection}
+          mediaInView={mediaInView}
           onActionsOpen={onActionsOpen}
           onBack={onShowMedia}
           onComments={onComments}

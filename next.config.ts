@@ -2,6 +2,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 import { collectBackendEnvironmentHealth } from "./src/lib/backend-environment";
 import { SHOWCASE_PUBLIC_MEDIA_MINIMUM_CACHE_TTL_SECONDS } from "./src/lib/showcase-media-cache";
+import { EDIT_VOICE_SAMPLES_ORIGIN } from "./src/lib/video-edit-made-sounds";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL)
@@ -71,9 +72,12 @@ const contentSecurityPolicyReportOnly = [
   // Google Analytics snippet, the root layout's typed-text capture
   // (src/lib/typed-before-hydration.ts), its sidebar restore
   // (src/lib/app-shell-sidebar-restore.ts), its welcome-promise restore
-  // (src/lib/welcome-promise-restore.ts), its account restore
+  // (src/lib/welcome-promise-restore.ts), its welcome-offer restore
+  // (src/lib/welcome-offer-restore.ts), its account restore
   // (src/lib/app-shell-account-restore.ts), its scrollbar room mark
-  // (src/lib/scrollbar-room-restore.ts) and its reload rule
+  // (src/lib/scrollbar-room-restore.ts), its reel opening
+  // (src/lib/reel-opening-restore.ts), its address restore
+  // (src/lib/address-first-paint.ts) and its reload rule
   // (src/lib/reload-opens-at-top.ts), and the first sign-up intro's cover
   // on /onboarding (src/lib/first-sign-up-intro.ts) until a nonce pipeline exists. Next
   // gives a nonce only to its own scripts: the pipeline has to hand the
@@ -100,6 +104,8 @@ const contentSecurityPolicyReportOnly = [
     "data:",
     ...supabaseCspSources,
     ...mediaImportHostCspSources,
+    // A voice's sample, heard in the video editor before a line is made.
+    EDIT_VOICE_SAMPLES_ORIGIN,
   ]),
   buildCspDirective("font-src", ["'self'", "data:"]),
   buildCspDirective("connect-src", [
@@ -131,6 +137,8 @@ const contentSecurityPolicyReportOnly = [
 // platform package the build installed, so it is correct on both macOS and CI.
 const SHARP_TRACE = ["./node_modules/@img/sharp-libvips-*/**"];
 const FFMPEG_TRACE = ["./node_modules/ffmpeg-static/**"];
+// The canvas a video edit's film is drawn on, with the engine the build installed for its machine.
+const CANVAS_TRACE = ["./node_modules/@napi-rs/canvas/**", "./node_modules/@napi-rs/canvas-*/**"];
 
 // Every route whose trace pulls sharp's native .node, and therefore needs the
 // libvips shared library beside it. Dynamic segments are "*" because a literal
@@ -142,6 +150,11 @@ const SHARP_ROUTES = [
   // same media helpers, which is exactly the kind of entry a hand-maintained
   // list misses -- `build:verify` found this one.
   "/templates",
+  // Manga to anime cuts panels out of the person's pages wherever a run is driven
+  // (manga-panel-cuts.ts): its start, a read that finds it due, and a resume.
+  "/api/anime-studio/*",
+  "/api/anime-studio/*/*",
+  "/api/anime-studio/*/*/*",
   "/api/cron/*",
   "/api/generate-image",
   "/api/generations",
@@ -247,6 +260,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "ffmpeg-static",
     "fs-ext",
+    // Loads its drawing engine by the name of the machine it runs on, which no bundle can carry.
+    "@napi-rs/canvas",
     "@sentry/nextjs",
     "@sentry/node-core",
     "@sentry/server-utils",
@@ -259,7 +274,11 @@ const nextConfig: NextConfig = {
     ...Object.fromEntries(SHARP_ROUTES.map((route) => [route, SHARP_TRACE])),
     "/api/cron/backend-jobs": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/generation-completions": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    // Draws a layout's clip and encodes it with ffmpeg, its two stills with sharp.
+    "/api/cron/layout-export-draw": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/media-preview-repair": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    // Makes a video edit's film: drawn on a canvas, read and written with ffmpeg, its pictures read with sharp.
+    "/api/cron/video-edit-film": [...FFMPEG_TRACE, ...SHARP_TRACE, ...CANVAS_TRACE],
     "/api/generate": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/generate-video": [...FFMPEG_TRACE, ...SHARP_TRACE],
     // The unified start measures reference media lengths with ffmpeg.
@@ -330,6 +349,14 @@ const nextConfig: NextConfig = {
           },
         ]
       : [],
+  },
+  async redirects() {
+    return [
+      // The MCP setup page's first address (`MCP_FORMER_PAGE_PATH`, until 2026-12-31), which the
+      // published plugin and the MCP registry entry print. The posting connector's page under it,
+      // which Claude's directory listing links to, stays where it is.
+      { source: "/developers/mcp", destination: "/mcp", permanent: true },
+    ];
   },
   async headers() {
     return [

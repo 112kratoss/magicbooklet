@@ -193,6 +193,15 @@ describe('the segmented control', () => {
     for (const segment of hugging) expect(segment.props.style.minWidth).toBe(appTheme.touch.default);
   });
 
+  // UIKit's `apportionsSegmentWidthsByContent`: a creator's four tabs with their counts.
+  it('fills the row with each label given the room it needs, where equal parts would cut one', () => {
+    for (const segment of control({ fill: 'by-content' }).segments) {
+      expect(segment.props.style).toMatchObject({ flexGrow: 1, flexShrink: 1 });
+      expect(segment.props.style.flex).toBeUndefined();
+      expect(segment.props.style.minWidth).toBeUndefined();
+    }
+  });
+
   it('dims and refuses every segment while it is unavailable', () => {
     const { track, segments } = control({ disabled: true });
     expect(flatStyle(track.props.style).opacity).toBe(appTheme.opacity.disabled);

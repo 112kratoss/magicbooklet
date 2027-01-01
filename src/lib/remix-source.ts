@@ -17,7 +17,7 @@ export interface RemixResolvedAsset extends RemixMediaAssetDescriptor {
   url: string | null;
   /** A clip or track's length, when the generation kept it. */
   durationSeconds?: number;
-  /** The handle the prompt mentions a clip by (Kling 3.0's video elements), when the generation kept it. */
+  /** The handle the prompt mentions a clip or a track by, when the generation kept it. */
   handle?: string;
   /**
    * A reference clip's place among the clips the run was sent, counted from 0, whichever of them

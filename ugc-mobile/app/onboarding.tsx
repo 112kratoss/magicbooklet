@@ -55,6 +55,7 @@ import { useHardwareBack } from '@/lib/use-hardware-back';
 import { useContentFrame } from '@/lib/use-content-frame';
 import { primeWelcomeCredits } from '@/lib/use-onboarding-destination';
 import { markWelcomeReturn } from '@/lib/welcome-popup';
+import { welcomeFreeCreditsLabel } from '@/lib/welcome-popup-policy/welcome-offer';
 import { AppText, AppTextInput, Card, Kicker, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import {
@@ -683,7 +684,7 @@ function OnboardingFlow() {
                     this step is up. Said here because the credits wait on it. */}
                 {welcome?.status === 'not_eligible' || welcome?.status === 'eligible' ? (
                   <AppText variant="caption" color="muted" style={{ textAlign: 'center' }}>
-                    Your 25 free credits are added once you choose a name.
+                    {`Your ${welcomeFreeCreditsLabel(welcome.amount)} are added once you choose a name.`}
                   </AppText>
                 ) : null}
               </Card>

@@ -12,6 +12,7 @@ import {
 } from '@/lib/layout-projects';
 import { MEDIA_UPLOAD_INTENTS_TABLE, normalizeUploadIntentPath } from '@/lib/media-upload-staging-paths';
 import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
+import { UPLOAD_RESERVATIONS_TABLE } from '@/lib/upload-finalization';
 
 /**
  * The clips exported from a layout (plan decisions 3 and 7). The browser renders a shot, sends the
@@ -28,8 +29,9 @@ import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
  * (`media_upload_intents`), never from Storage.
  *
  * That bookkeeping is looked at when a record is made, too: a record names only files this
- * account signed an upload for and that are still staged, a video for the clip and pictures for
- * the stills, and says of the clip the size and type its upload was signed with. So the first
+ * account signed an upload for, sent (the upload path finalized them against what Storage holds:
+ * a path that was signed for and never sent is no file) and that are still staged, a video for the
+ * clip and pictures for the stills, and says of the clip the size and type its upload was signed with. So the first
  * answer (`clipAvailable: true`) is as true as every later one. What the bookkeeping does not
  * hold, the record still takes on the caller's word (duration, frame count, frame size), so
  * whatever consumes a clip reads those from the file, not from here.
@@ -134,6 +136,37 @@ async function stagedUploads(
     });
   }
   return staged;
+}
+
+/** What the upload path calls an upload whose file it has seen in Storage and checked. */
+const SENT_STATES: ReadonlySet<string> = new Set(['finalized', 'consuming', 'consumed']);
+
+/**
+ * Which of these paths hold a file that was sent. Signing for an upload writes its bookkeeping
+ * row at once, and the file may never follow: only the upload path's own record of it
+ * (`upload_byte_reservations`) says that it arrived, once the upload was finalized against what
+ * Storage holds. Null when that cannot be read: the caller must not guess.
+ */
+async function uploadsThatArrived(serviceClient: SupabaseClient, userId: string, paths: string[]): Promise<Set<string> | null> {
+  const byStoragePath = new Map(paths.map((path) => [normalizeUploadIntentPath(path), path]));
+  const arrived = new Set<string>();
+  if (byStoragePath.size === 0) return arrived;
+  const { data, error } = await serviceClient
+    .from(UPLOAD_RESERVATIONS_TABLE)
+    .select('storage_path, finalization_status, released_at')
+    .eq('user_id', userId)
+    .eq('bucket_id', EXPORT_BUCKETS[0])
+    .in('storage_path', [...byStoragePath.keys()]);
+  if (error) {
+    logBackendError('failed_to_read_layout_export_upload_reservations', { error });
+    return null;
+  }
+  type Reservation = { storage_path: string; finalization_status?: string | null; released_at?: string | null };
+  for (const reservation of (data ?? []) as Reservation[]) {
+    const path = byStoragePath.get(reservation.storage_path);
+    if (path && reservation.released_at == null && SENT_STATES.has(reservation.finalization_status ?? '')) arrived.add(path);
+  }
+  return arrived;
 }
 
 /** Which of these clips are still staged. Null when the bookkeeping cannot be read. */
@@ -303,8 +336,10 @@ export async function recordLayoutExport({
   const stills = [frames.firstFramePath, frames.lastFramePath].filter((path): path is string => path !== null);
   const staged = await stagedUploads(serviceClient, userId, [clipPath, ...stills]);
   if (!staged) return failed('record the export');
+  const arrived = await uploadsThatArrived(serviceClient, userId, [clipPath, ...stills]);
+  if (!arrived) return failed('record the export');
   const clip = staged.get(clipPath);
-  if (!clip || clip.kind !== 'video') return invalid('clipPath', 'is not a video you uploaded, or is no longer stored');
+  if (!clip || clip.kind !== 'video' || !arrived.has(clipPath)) return invalid('clipPath', 'is not a video you uploaded, or is no longer stored');
   if (clip.contentType !== null && baseType(clip.contentType) !== read.input.clipContentType) {
     return invalid('clipContentType', 'is not the type the clip was uploaded as');
   }
@@ -313,7 +348,7 @@ export async function recordLayoutExport({
   }
   for (const field of ['firstFramePath', 'lastFramePath'] as const) {
     const path = frames[field];
-    if (path !== null && staged.get(path)?.kind !== 'image') {
+    if (path !== null && (staged.get(path)?.kind !== 'image' || !arrived.has(path))) {
       return invalid(field, 'is not a picture you uploaded, or is no longer stored');
     }
   }

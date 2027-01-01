@@ -196,12 +196,17 @@ describe('maintainFeedPersonalization', () => {
   });
 
   it.each([
-    ['the account label pass', 'labels'],
-    ['the viewer-grain rollup', 'viewer-daily'],
-  ])('lets every other phase and the prune run when %s fails, then fails the run', async (_label, failing) => {
+    // The heaviest read of the run, over the facts the prune bounds: failing the
+    // run on it would leave them to grow, and the next refresh slower still.
+    ['the engagement refresh', 'engagement', 'Feed maintenance RPC refresh_post_feed_engagement_stats failed: canceling statement due to statement timeout'],
+    ['the account label pass', 'labels', 'Feed maintenance RPC upsert_account_labels failed: boom'],
+    ['the viewer-grain rollup', 'viewer-daily', 'Feed maintenance RPC refresh_feed_viewer_daily failed: relation "feed_viewer_daily" does not exist'],
+  ])('lets every other phase and the prune run when %s fails, then fails the run', async (_label, failing, message) => {
     const db = createRpcClient({
       refresh_post_feed_stats: { data: 0, error: null },
-      refresh_post_feed_engagement_stats: { data: 0, error: null },
+      refresh_post_feed_engagement_stats: failing === 'engagement'
+        ? { data: null, error: { message: 'canceling statement due to statement timeout' } }
+        : { data: 0, error: null },
       refresh_creator_feed_stats: { data: 0, error: null },
       refresh_user_interest_weights: { data: 0, error: null },
       refresh_feed_delivery_fact_daily: { data: {}, error: null },
@@ -218,9 +223,7 @@ describe('maintainFeedPersonalization', () => {
       now: new Date('2026-07-11T07:20:00.000Z'),
       refreshShowcaseFeedsInBackground: vi.fn(),
       refreshAccountLabels,
-    })).rejects.toThrow(failing === 'labels'
-      ? 'Feed maintenance RPC upsert_account_labels failed: boom'
-      : 'Feed maintenance RPC refresh_feed_viewer_daily failed: relation "feed_viewer_daily" does not exist');
+    })).rejects.toThrow(message);
     expect(db.rpc.mock.calls.map(([name]) => name)).toEqual([
       'refresh_post_feed_stats',
       'refresh_post_feed_engagement_stats',
