@@ -1346,7 +1346,8 @@ credit, publishes or deletes an edit.
 - **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
   `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
   further ten, and every look into the library counts as the creator's own do
-  (`OWNER_GENERATIONS_READ_RATE_LIMIT`).
+  (`OWNER_GENERATIONS_READ_RATE_LIMIT`). What a file was measured to be is remembered for as long as that
+  server runs, so an edit at work is measured once and not at every call.
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
   from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 

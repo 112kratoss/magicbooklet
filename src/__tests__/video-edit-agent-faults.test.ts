@@ -143,6 +143,12 @@ describe('a picture held beside a transition, with the sound going on', () => {
     expect(done(doc, { ...hold(doc, 6.5, 2), sound_goes_on: false }).doc.shots).toHaveLength(5);
   });
 
+  it('is not refused in a slow shot for what rounding adds, where no transition is', () => {
+    let doc = editOf(5);
+    doc = made(setShot(doc, doc.shots[0].id, { speed: 0.2 }));
+    for (const seconds of [1, 1.002, 1.337]) expect(videoEditSeconds(done(doc, hold(doc, 2, seconds, 0)).doc), String(seconds)).toBeCloseTo(25, 1);
+  });
+
   it('is accepted only where the film stays as long, and refused for what is so, at any moment and speed', () => {
     let seed = 7;
     const chance = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;

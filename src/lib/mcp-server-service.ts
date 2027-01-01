@@ -111,7 +111,7 @@ import { getPromptEnhancementCost, promptEnhancerDeadlineMsForWait } from '@/lib
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
-import { changeEditWithOps, createEditFromOps, readEditForAgent } from '@/lib/video-edit-agent-service';
+import { changeEditWithOps, createEditFromOps, readEditForAgent, type EditMediaMemory } from '@/lib/video-edit-agent-service';
 import { listVideoEdits } from '@/lib/video-edit-service';
 import { probeMediaFacts } from '@/lib/video-rendition';
 import {
@@ -314,6 +314,8 @@ export type McpToolServices = {
   changeEditWithOps: typeof changeEditWithOps;
   /** How long a clip or a sound is, and how large a picture is, from its file's header. */
   readMediaFacts: (url: string) => Promise<{ seconds: number | null; width: number | null; height: number | null }>;
+  /** What was read of them, for as long as this server runs. */
+  measuredMedia: EditMediaMemory;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -412,6 +414,8 @@ export type McpToolContext = {
   runAfterResponse?: RunAfterResponse;
 };
 
+const MEASURED_MEDIA: EditMediaMemory = new Map();
+
 export function defaultMcpToolServices(): McpToolServices {
   return {
     readModelCatalogCurrent,
@@ -455,6 +459,7 @@ export function defaultMcpToolServices(): McpToolServices {
     createEditFromOps,
     changeEditWithOps,
     readMediaFacts: (url) => probeMediaFacts(url),
+    measuredMedia: MEASURED_MEDIA,
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
