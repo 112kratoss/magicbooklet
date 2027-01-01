@@ -295,8 +295,8 @@ export function splitShotIn(doc: VideoEditDoc, id: string, moment: number): Vide
   return change.ok && joinedSeconds(doc) - joinedSeconds(change.doc) > EDIT_TIME_GRAIN * 2 ? no('joined') : change;
 }
 
-/** How much of an edit lies in the joins of its shots. */
-const joinedSeconds = ({ shots }: VideoEditDoc): number => shots.reduce((sum, shot, index) => sum + joinSeconds(shot, shots[index - 1]), 0);
+/** How much of an edit lies in the joins of its shots. What a cut shortens of it, the film grows by. */
+export const joinedSeconds = ({ shots }: VideoEditDoc): number => shots.reduce((sum, shot, index) => sum + joinSeconds(shot, shots[index - 1]), 0);
 
 /** Splits the shot that is on at a moment of the film. */
 export function splitShotAt(doc: VideoEditDoc, time: number): VideoEditChange {

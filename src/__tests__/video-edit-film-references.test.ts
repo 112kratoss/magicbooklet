@@ -81,8 +81,8 @@ describe('a prepared picture', () => {
 describe('the picture a clip began on', () => {
   it('is said to be gone where it cannot be had, or may not have been kept', () => {
     expect(filmKept(bundle())).toMatchObject({ byPictures: true, start: null, startLost: false });
-    expect(filmKept({ ...bundle({ startFrame: { kind: 'image', url: null } }), restoreIssues: ['video-start-frame'] })).toMatchObject({ start: null, startLost: true });
-    expect(filmKept({ ...bundle({ referenceMode: 'frames', elements: [] }, { referenceMode: 'frames' }), restoreIssues: ['input-media-not-kept:image'] })).toMatchObject({ byPictures: false, lost: 0, startLost: true });
+    expect(filmKept({ ...bundle({ startFrame: { kind: 'image', url: null } }), restoreIssues: ['video-start-frame'] })).toMatchObject({ start: null, startLost: 'surely' });
+    expect(filmKept({ ...bundle({ referenceMode: 'frames', elements: [] }, { referenceMode: 'frames' }), restoreIssues: ['input-media-not-kept:image'] })).toMatchObject({ byPictures: false, lost: 0, startLost: 'maybe' });
   });
 });
 

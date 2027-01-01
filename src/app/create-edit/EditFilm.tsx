@@ -384,9 +384,9 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   useEffect(() => {
     if (offered) readOne(offered);
   }, [offered, readOne]);
-  // Until the clip is here, what it was filmed in tells its shape: not where it began on a picture, whose shape it has.
+  // The clip tells its shape, so it is waited for. Where it cannot be had, what it was filmed in tells it: not where it began on a picture, whose shape it has.
   const measured = useClipShape(shot);
-  const own = measured ?? (kept && !kept.start && !kept.startLost ? aspectOfSides(kept.settings.aspectRatio) : null);
+  const own = measured ?? (kept && !kept.start && !kept.startLost && !canStartOn(starts) ? aspectOfSides(kept.settings.aspectRatio) : null);
 
   const { models: descriptors, revision } = desk;
   const models = useMemo(() => filmModels(descriptors, kind), [descriptors, kind]);
@@ -403,13 +403,14 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const has = useMemo(() => (kept && kind !== 'gap' ? filmReferencesFor(kind, kept.references) : NO_PICTURES), [kept, kind]);
   // Those of them that went with the one that failed. The names are the same, and the shot before may be another by now.
   const went = useMemo(() => has.filter(({ handle }) => wasAsked?.references.some((reference) => reference.handle === handle)), [has, wasAsked]);
-  const without = useMemo(() => draft.without ?? (went.length > 0 ? has.filter((picture) => !went.includes(picture)).map(({ id }) => id) : []), [draft.without, went, has]);
+  // With one of its own gone, what is not among them may be the one that went: none is taken to have been left out.
+  const without = useMemo(() => draft.without ?? (went.length > 0 && wasAsked?.lost === 0 ? has.filter((picture) => !went.includes(picture)).map(({ id }) => id) : []), [draft.without, went, wasAsked, has]);
   const wanted = useMemo(() => has.filter(({ id }) => !without.includes(id)), [has, without]);
   const couldGo = useMemo(() => (model ? filmReferencesOf({ kind, model, seconds, quality, aspect, settings, references: wanted }) : NO_PICTURES), [kind, model, seconds, quality, aspect, settings, wanted]);
   // A take is filmed from them again unless told, and so is a shot that failed and was to go by them: by
   // the model that filmed it, and by any where the words name them, which would be refused without them.
   const namesThem = filmNamesMissing(`${was.words}\n${said}`, []).some((name) => couldGo.some(({ handle }) => handle === name));
-  const wentAlong = went.length > 0 || (!wasAsked?.references.length && (was.toldLast || wasAsked?.byPictures === true));
+  const wentAlong = went.length > 0 || (filmReferencesFor('next', wasAsked?.references ?? []).length === 0 && (was.toldLast || wasAsked?.byPictures === true));
   const offersOwn = kind === 'take' ? kept?.model === model?.id || namesThem : instead !== null && (wentAlong || namesThem);
   const withOwn = couldGo.length > 0 && (draft.from === 'own' || (draft.from === null && offersOwn));
   const references = withOwn ? couldGo : NO_PICTURES;
@@ -548,10 +549,12 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
       ) : null}
       {reading ? <span role="status"><Text as="span" variant="bodySm">{words.ownReading}</Text></span> : null}
       {how?.state === 'unknown' ? <Text variant="bodySm">{kind === 'take' ? words.ownUnknown : words.nextUnknown}</Text> : null}
+      {howAsked?.state === 'unknown' ? <Text variant="bodySm">{words.askedUnknown}</Text> : null}
       {has.length > 0 && model && ask && !filmRoom(ask) && (kind === 'take' || draft.from === 'own') ? <Text variant="bodySm">{words.ownNotBy(model.name)}</Text> : null}
       {withOwn && references.length < wanted.length ? <Text variant="bodySm">{words.ownFewer(references.length, wanted.length)}</Text> : null}
       {startsAlong && kept?.start ? <Text variant="bodySm">{words.ownStart}</Text> : null}
-      {startsAlong && kept?.startLost ? <Text variant="bodySm">{words.ownStartLost}</Text> : null}
+      {startsAlong && kept?.startLost === 'surely' ? <Text variant="bodySm">{words.ownStartLost}</Text> : null}
+      {kind === 'take' && withOwn && !startsAlong && kept?.start && model ? <Text variant="bodySm">{words.ownStartNotBy(model.name)}</Text> : null}
       {told && kept && kept.others > 0 ? <Text variant="bodySm">{words.ownOthers}</Text> : null}
       {told && kept && kept.lost > 0 ? <Text variant="bodySm">{words.ownLost(kept.lost)}</Text> : null}
       {model ? (

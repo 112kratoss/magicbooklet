@@ -18,7 +18,7 @@ import {
 import { nearestAspect } from './video-edit-frame';
 import { addCaptions } from './video-edit-moments';
 import {
-  VIDEO_EDIT_TITLE, addShots, addSound, addText, cutSound, duplicateShot, holdAt, holdOverAt, joinForAll, moveHung, moveShot, reachSound, removeItems, removeShots, replaceShot,
+  VIDEO_EDIT_TITLE, addShots, addSound, addText, cutSound, duplicateShot, holdAt, holdOverAt, joinedSeconds, joinForAll, moveHung, moveShot, reachSound, removeItems, removeShots, replaceShot,
   setAspect, setFinish, setJoin, setRate, setShot, setSound, setText, splitShotIn, trimItem, trimShot, type NewVisual,
 } from './video-edit-ops';
 import { STOCK_SECONDS } from './video-edit-stock';
@@ -131,7 +131,7 @@ export interface EditAgentOpError {
 }
 
 /** A transition takes half of a shot at most, so one beside a shot that was cut may be shorter now, and the film longer. */
-const lengthens = (doc: VideoEditDoc, change: VideoEditChange): boolean => change.ok && videoEditSeconds(change.doc) > videoEditSeconds(doc) + EDIT_TIME_GRAIN;
+const lengthens = (doc: VideoEditDoc, change: VideoEditChange): boolean => change.ok && joinedSeconds(doc) - joinedSeconds(change.doc) > EDIT_TIME_GRAIN;
 
 /** How long the picture can be held there with the sound going on before the film gets longer, in whole hundredths, or null where it cannot at all. */
 function longestHoldUnder(doc: VideoEditDoc, time: number, asked: number): number | null {

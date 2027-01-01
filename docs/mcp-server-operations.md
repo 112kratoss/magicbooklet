@@ -1382,7 +1382,9 @@ credit, publishes or deletes an edit.
 - **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
   `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
   further ten, and every look into the library counts as the creator's own do
-  (`OWNER_GENERATIONS_READ_RATE_LIMIT`). Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
+  (`OWNER_GENERATIONS_READ_RATE_LIMIT`). What a file was measured to be is remembered for as long as that
+  server runs, so an edit at work is measured once and not at every call.
+  Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
   a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost: at most about 2
   dollars of processor, and what the clips cost to read out of Storage, mostly under 2 and at worst some 29, without what a
   run that is given back brings again.

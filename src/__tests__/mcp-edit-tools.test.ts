@@ -77,7 +77,7 @@ function harness({ doc = editOf(5, 6), rpc = {}, version = 4, title = 'Rooftop c
     kieApiKey: undefined,
     createUserSupabase: () => user.client,
     createAdminSupabase: () => service.client,
-    services: { ...defaultMcpToolServices(), enforceBackendRateLimit: enforce as never, listOwnerGenerationsForRoute: library as never, readMediaFacts: measure },
+    services: { ...defaultMcpToolServices(), enforceBackendRateLimit: enforce as never, listOwnerGenerationsForRoute: library as never, readMediaFacts: measure, measuredMedia: new Map() },
     onToolCall: (record) => records.push(record),
   };
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -177,10 +177,37 @@ describe('reading', () => {
       expect(data.sounds).toMatchObject([{ sound_seconds: 6.8 }]);
       expect(data.some_unchecked, String(count)).toBe(unchecked);
       expect(run.measure).toHaveBeenCalledTimes(Math.min(60, count + 1));
-      const changed = await run.call('change_edit', change({ ops: [{ op: 'set_shot', shot_id: doc.shots[0].id, light: 5 }] }));
-      expect(changed.data.sounds).toMatchObject([{ sound_seconds: 6.8 }]);
-      expect(changed.data.some_unchecked, String(count)).toBe(unchecked);
+      const counted = () => run.enforce.mock.calls.filter(([, { scope }]) => scope === AGENT_EDIT_WRITE_RATE_LIMIT.scope).length;
+      // What was measured stays known: the next call measures the rest, and the one after that none, and is counted once.
+      for (const [files, times] of [[count + 1, count > 60 ? 2 : 1], [count + 1, 1]]) {
+        const before = counted();
+        const changed = await run.call('change_edit', change({ ops: [{ op: 'set_shot', shot_id: doc.shots[0].id, light: 5 }] }));
+        expect(changed.data.sounds).toMatchObject([{ sound_seconds: 6.8 }]);
+        expect(changed.data).not.toHaveProperty('some_unchecked');
+        expect(run.measure).toHaveBeenCalledTimes(files);
+        expect(counted() - before).toBe(times);
+      }
     }
+  });
+
+  it('says of a length it names or shows that it may be a guess still', async () => {
+    const trim = (shot: string) => change({ ops: [{ op: 'trim_shot', shot_id: shot, out: 5.5 }] });
+    for (const given of [{ libraryFails: true }, { lengths: { 1: null } }]) {
+      const run = harness(given);
+      const refused = await run.call('change_edit', trim(run.doc.shots[0].id));
+      expect(refused.text).toMatch(/it is 5 s long.*may be a guess/u);
+      expect(refused.data.error).toMatchObject({ code: 'EDIT_OPERATIONS_REFUSED', some_unchecked: true });
+    }
+    const sure = harness({ lengths: { 1: 5.04, 2: 6.04 } });
+    const refused = await sure.call('change_edit', trim(sure.doc.shots[0].id));
+    expect(refused.text).toMatch(/it is 5\.04 s long/u);
+    expect(refused.text).not.toMatch(/guess/u);
+    // One that is still being filmed: a change does not show that, so it says that not all was checked.
+    const filming = harness({ rows: [videoRow(1), videoRow(2, { status: 'processing', output_url: null })], lengths: { 1: 5.04 } });
+    expect((await filming.call('change_edit', change({ ops: [{ op: 'set_shot', shot_id: filming.doc.shots[0].id, light: 5 }] }))).data.some_unchecked).toBe(true);
+    // And clips that stay at their guesses because the film has no room for what they really are.
+    const full = harness({ doc: editOf(299.5, 299.5), lengths: { 1: 301, 2: 301 } });
+    expect((await full.call('get_edit', { edit_id: EDIT })).data).toMatchObject({ length_seconds: 599, some_unchecked: true });
   });
 
   it('gives a long film in parts, and a part that is asked for', async () => {

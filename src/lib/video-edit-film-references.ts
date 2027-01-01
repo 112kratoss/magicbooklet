@@ -36,7 +36,7 @@ export interface FilmKept {
   /** The picture it began on, also beside them for the models that take one there. */
   start: FilmStored | null;
   /** It began on a picture that cannot be had any more, or may have. Its shape is that picture's, whatever its settings say. */
-  startLost: boolean;
+  startLost: false | 'maybe' | 'surely';
   /** Clips, tracks and named people it was filmed with as well: they are not sent from here, and that is said. */
   others: number;
   /** Pictures that are not there any more, or were never kept. */
@@ -97,7 +97,7 @@ export function filmKept({ generation, inputs: { video }, workflowSettings, rest
     references,
     byPictures,
     start: url ? { url, storagePath, sourceGenerationId } : null,
-    startLost: !url && (notKept || restoreIssues.includes('video-start-frame')),
+    startLost: url ? false : restoreIssues.includes('video-start-frame') ? 'surely' : notKept && 'maybe',
     others: (video?.referenceVideos?.length ?? 0) + (video?.referenceAudios?.length ?? 0) + (video?.subjects?.length ?? 0),
     lost: kept.length - references.length + (byPictures && notKept ? 1 : 0),
     settings: Object.fromEntries(Object.entries(workflowSettings).filter((entry): entry is [string, CatalogPrimitive] => ['string', 'number', 'boolean'].includes(typeof entry[1]))),
