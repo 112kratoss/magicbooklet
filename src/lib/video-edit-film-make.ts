@@ -66,6 +66,8 @@ export interface FilmFiles {
   coming?(source: VideoEditSource): void;
   /** How large each is, as far as it has been measured, and how much of what nobody holds is kept here for a shot that comes back to it. */
   weight?: { bytesOf(source: VideoEditSource): number; keeps: number };
+  /** What one was seen to be when it was measured, or null where it was not from afar. */
+  looksOf?(source: VideoEditSource): { points: number; notShownHere: string | null } | null;
   /** Nothing more is asked for: what still lies here may go, and make room for the film. */
   clear(): Promise<void>;
 }
@@ -143,6 +145,23 @@ export function bytesBrought({ plan, heard, weight: { bytesOf, keeps } }: { plan
   for (const source of new Map(soundsOf(heard).map((sound) => [sourceKey(sound.source), sound.source])).values()) brought += bytesOf(source);
   return brought;
 }
+
+/**
+ * Every clip there is to be seen is asked about before the first picture, and not when the film comes to it, which
+ * may be in its fifth run: one that cannot be shown here, and more at once than there is memory for.
+ */
+export function refuseWhatCannotBeShown(plan: VideoEditPlan, looksOf: NonNullable<FilmFiles['looksOf']>): void {
+  const pictures = [...plan.shots.map(({ shot }) => shot), ...plan.layers.map(({ item }) => item)].filter(({ media }) => media === 'clip');
+  for (const { source } of pictures) {
+    const why = looksOf(source)?.notShownHere;
+    if (why) throw new FilmRefusedByFiles('not_made_here', why);
+  }
+  for (const time of new Set([...plan.shots, ...plan.layers].map(({ start }) => start))) {
+    const on = [...screenAt(plan, time).shots.map(({ placed }) => placed.shot), ...itemsAt(plan.layers, time).map(({ item }) => item)].filter(({ media }) => media === 'clip');
+    if (on.reduce((sum, { source }) => sum + memoryOfClip(looksOf(source)?.points ?? 0), 0) > MOST_MEMORY_AT_ONCE) throw new FilmRefusedByFiles('too_heavy', TOO_MUCH_AT_ONCE);
+  }
+}
+const TOO_MUCH_AT_ONCE = 'Too much is on the screen at once.';
 
 /** An ffmpeg that writes one file out of what is written to it, and is never waited for without end. */
 async function writerOf(args: string[], output: string, maxBytes: number, leaseFd: number, waitMs: number) {
@@ -237,6 +256,7 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
   if (from >= size.frames) throw new Error('There is no picture left to make.');
   // Once, before there is anything to lose.
   if (from === 0 && files.weight && bytesBrought({ plan, heard, weight: files.weight }) > MOST_BROUGHT) throw new FilmRefusedByFiles('too_heavy', 'The film would bring too much here.');
+  if (from === 0 && files.looksOf) refuseWhatCannotBeShown(plan, files.looksOf);
   const end = Math.min(size.frames, from + MOST_PICTURES_A_PIECE);
   const maxBytes = roomFor(size.videoBits, (end - from) / size.fps, 1);
   const workspace = await createMediaScratchWorkspace(maxBytes);
@@ -247,7 +267,7 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
     const stills = new Map<string, EditPicture>();
     const makeSureThereIsRoom = () => {
       const taken = [...playing.values()].reduce((sum, { points }) => sum + memoryOfClip(points), 0) + [...stills.values()].reduce((sum, { width, height }) => sum + memoryOfStill(width * height), 0);
-      if (taken > MOST_MEMORY_AT_ONCE) throw new FilmRefusedByFiles('too_heavy', 'Too much is on the screen at once.');
+      if (taken > MOST_MEMORY_AT_ONCE) throw new FilmRefusedByFiles('too_heavy', TOO_MUCH_AT_ONCE);
     };
     const stillOf = async (id: string, source: VideoEditSource): Promise<EditPicture> => {
       const known = stills.get(id);

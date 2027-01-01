@@ -10,6 +10,7 @@ import { BackendRateLimitError, enforceBackendRateLimit } from '@/lib/backend-ra
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
 import type { EditExportRate, EditExportSettings } from '@/lib/video-edit-export-plan';
 import { StagingCapacityError } from '@/lib/staging-workspace';
+import { parseCanonicalStorageLocation } from '@/lib/storage-ownership';
 import { deleteReservedObjectAndConfirm } from '@/lib/upload-finalization';
 import { FilmRefusedByFiles } from '@/lib/video-edit-film-files';
 import { FilmStopped, joinFilm, makeFilmPiece } from '@/lib/video-edit-film-make';
@@ -267,8 +268,10 @@ async function runOnce({
     );
     if (!saved.ok) {
       logBackendError('video_edit_film_not_saved', { requestId, code: saved.body.code });
-      // An upload somebody holds is let go of with its file: else it would keep its place in the account's own.
-      await deleteReservedObjectAndConfirm(serviceClient, 'uploads', staged.descriptor.storagePath).catch((error: unknown) => logBackendWarning('failed_to_clear_upload_of_unsaved_edit_film', { error, requestId }));
+      // An upload somebody holds is let go of with its file: else it would keep its place in the account's own. By its
+      // path within the bucket: Storage says "not there" of any other, which reads as gone.
+      const upload = parseCanonicalStorageLocation(staged.descriptor.storagePath, { allowedBuckets: ['uploads'], ownerUserId: userId });
+      if (upload) await deleteReservedObjectAndConfirm(serviceClient, upload.bucket, upload.filePath).catch((error: unknown) => logBackendWarning('failed_to_clear_upload_of_unsaved_edit_film', { error, requestId }));
       return passes(saved) ? await giveBack('store_failed') : await fail(saved.body.code === 'EDIT_NOT_FOUND' ? 'edit_deleted' : 'store_failed');
     }
     const filmId = saved.body.film.id;
@@ -280,7 +283,8 @@ async function runOnce({
       return await fail('file_missing');
     }
     if (error instanceof FilmRefusedByFiles) return await fail(error.why);
-    if (error instanceof StagingCapacityError) return await fail('too_heavy');
+    // The disk may be another request's for a moment: only where three in a row found no room is the film too heavy for it.
+    if (error instanceof StagingCapacityError) return await giveBack('too_heavy');
     logBackendError('video_edit_film_failed', { error, requestId });
     return error instanceof FilmStorageAway ? await giveBack('storage_away') : await fail('make_failed');
   } finally {

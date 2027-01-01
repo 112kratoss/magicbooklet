@@ -312,8 +312,8 @@ $$;
 
 -- A run hands a request on: with a piece it stored, from and up to which picture that goes, and how many
 -- there are in all. The request waits for the next run. Without a piece it gives the request back as it
--- took it, and the next run is one more try. `handed_on` with it, also for a repeat of the same piece whose
--- first answer was lost; `not_claimed` where this run holds it no longer, or its piece does not begin where
+-- took it, and the next run is one more try. `handed_on` with it, also for a repeat whose first answer
+-- was lost, of the same piece or without one; `not_claimed` where this run holds it no longer, or its piece does not begin where
 -- the last one ends, and the piece is then nobody's; `not_found`.
 create function public.hand_on_video_edit_film(
   p_user_id uuid,
@@ -346,6 +346,10 @@ begin
     return pg_catalog.jsonb_build_object('status', 'not_found');
   end if;
   if p_piece = any (v_request.pieces) then
+    return pg_catalog.jsonb_build_object('status', 'handed_on', 'request', (pg_catalog.to_jsonb(v_request) - 'doc'));
+  end if;
+  -- Given back already, and the answer was lost: it waits for the next run and is held by nobody.
+  if p_piece is null and v_request.status = 'waiting' and v_request.claim_token is null then
     return pg_catalog.jsonb_build_object('status', 'handed_on', 'request', (pg_catalog.to_jsonb(v_request) - 'doc'));
   end if;
   if v_request.status not in ('waiting', 'making') or v_request.claim_token is distinct from p_claim_token

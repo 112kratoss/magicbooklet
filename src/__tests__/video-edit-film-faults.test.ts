@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, closeSync, openSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, openSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -137,7 +137,29 @@ describe('a clip that begins later than its file', () => {
   }, 30_000);
 });
 
+describe('a sound of half a second in', () => {
+  it.each(['click.wav', 'click.mp3', 'click-44.mp3', 'click.m4a', 'click.webm', 'click.flac'])('is heard there from %s, from its beginning and from within', async (name) => {
+    if (!existsSync(at('click.wav'))) ffmpeg('-f', 'lavfi', '-i', "aevalsrc='if(between(t,0.5,0.51),0.9,0)':s=48000:d=2", at('click.wav'));
+    if (!existsSync(at(name))) ffmpeg('-i', at('click.wav'), ...(name === 'click-44.mp3' ? ['-ar', '44100'] : []), ...(name.endsWith('.webm') ? ['-c:a', 'libopus'] : []), at(name));
+    for (const from of [0, 0.3]) {
+      const [side] = (await readSound(held(name), from, 1, 48_000))!;
+      expect(from + side.findIndex((sample) => Math.abs(sample) > 0.4) / 48_000, String(from)).toBeCloseTo(0.5, 2);
+    }
+  }, 30_000);
+});
+
 describe('a clip this server does not show as the page does', () => {
+  it('is known by its header', async () => {
+    for (const [name, why] of [['bright.mp4', /HDR/u], ['glass.webm', /see-through/u]] as const) {
+      const { creations, close } = await storageOf(await readFile(at(name)));
+      try {
+        expect((await creations.measure(id(1))).notShownHere, name).toMatch(why);
+      } finally {
+        close();
+      }
+    }
+  }, 30_000);
+
   it('is refused, and not shown washed out or on black', async () => {
     for (const name of ['bright.mp4', 'glass.webm']) await expect(readClip(held(name), [0]), name).rejects.toMatchObject({ name: 'FilmRefusedByFiles', why: 'not_made_here' });
   });
@@ -189,6 +211,20 @@ describe('a film made here', () => {
     expect((await makeFilmPiece({ doc: two, files: filesOf(names), ...asked })).next).toBe(3);
   }, 30_000);
 
+  it('is refused before its first picture, and not when it comes to what cannot be shown or is too much at once', async () => {
+    const doc = of(addShots(createVideoEditDoc('Late', '16:9'), [clip(1, 2), clip(2, 2), clip(3, 2)], 0));
+    const looks = (given: Record<string, Partial<{ points: number; notShownHere: string }>>): FilmFiles => filesOf({}, {
+      secondsOf: async () => 2, hold: async () => { throw new Error('A file was asked for.'); },
+      looksOf: ({ id: one }) => ({ points: 64 * 64, notShownHere: null, ...given[one] }),
+    });
+    await expect(makeFilmPiece({ doc, files: looks({ [id(3)]: { notShownHere: 'A clip of the film is in HDR.' } }), ...asked })).rejects.toMatchObject({ why: 'not_made_here' });
+    const crowded = of(addLayer(of(addLayer(doc, 5, clip(4, 0.5))), 5, clip(5, 0.5)));
+    const K4 = { points: 3840 * 2160 };
+    await expect(makeFilmPiece({ doc: crowded, files: looks({ [id(3)]: K4, [id(4)]: K4, [id(5)]: K4 }), ...asked })).rejects.toMatchObject({ why: 'too_heavy' });
+    // Three at 4K one after another are never there together.
+    await expect(makeFilmPiece({ doc, files: looks({ [id(1)]: K4, [id(2)]: K4, [id(3)]: K4 }), ...asked })).rejects.toThrow('A file was asked for.');
+  }, 30_000);
+
   it('brings each file once for the sound, however often its clip was cut', async () => {
     const doc = of(addShots(createVideoEditDoc('To and fro', '16:9'), Array.from({ length: 6 }, (_, n) => clip(1 + (n % 2), 1)), 0));
     const names = { [id(1)]: 'moving.mp4', [id(2)]: 'moving.mp4' };
@@ -226,7 +262,7 @@ describe('a film made here', () => {
     const bytes = await readFile(at('moving.mp4'));
     const { creations, close } = await storageOf(bytes);
     try {
-      expect(await creations.measure(id(1))).toEqual({ seconds: expect.closeTo(2, 1), bytes: bytes.length });
+      expect(await creations.measure(id(1))).toEqual({ seconds: expect.closeTo(2, 1), bytes: bytes.length, points: 160 * 90, notShownHere: null });
       expect(await creations.picturesASecondOf(id(1))).toBeCloseTo(30, 0);
     } finally {
       close();

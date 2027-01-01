@@ -11,7 +11,7 @@ import { sourceKey, type VideoEditDoc, type VideoEditSource, type VideoEditStock
 import { clearWorkspace, fileSeconds, type FilmFile } from '@/lib/video-edit-film-files';
 import type { FilmFiles } from '@/lib/video-edit-film-make';
 import { FILM_PIECES_BUCKET } from '@/lib/video-edit-film-pieces';
-import { FILM_CREATION_BUCKETS, FilmFileMissing, FilmStorageAway, creationsOfEdit, readFilmCreations } from '@/lib/video-edit-film-sources';
+import { FILM_CREATION_BUCKETS, FilmFileMissing, FilmStorageAway, creationsOfEdit, readFilmCreations, type FilmFileFacts } from '@/lib/video-edit-film-sources';
 import { wavOf } from '@/lib/video-edit-sound';
 import { makeStock, STOCK_RATE, STOCK_SECONDS } from '@/lib/video-edit-stock';
 
@@ -74,9 +74,16 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
 }): Promise<StoredFilmFiles> {
   const creations = await readFilmCreations({ serviceClient, userId, ids: creationsOfEdit(doc) });
 
+  const measured = new Map<string, Pick<FilmFileFacts, 'seconds' | 'bytes'> & Partial<FilmFileFacts>>();
+  const bytesOf = (source: VideoEditSource): number => (source.kind === 'creation' ? measured.get(sourceKey(source))?.bytes || UNMEASURED_BYTES : 0);
+
   const kept = new Map<string, Kept>();
+  /** What was brought before anybody needed it, and how much it weighs; and which of it is on its way. */
+  const ahead = new Map<string, number>();
+  const arriving = new Set<Promise<void>>();
   const drop = async (key: string, one: Kept) => {
     kept.delete(key);
+    ahead.delete(key);
     // Asked of it once it has come: one that is still on its way has no end yet.
     await one.file.then(() => one.end(), () => {});
   };
@@ -147,21 +154,40 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
     }
   };
 
-  /** Where there is no room for one, what lies here unused makes it. */
-  const hold = (source: VideoEditSource): Promise<Held> => take(source).catch(async (error: unknown) => {
-    if (!(error instanceof StagingCapacityError)) throw error;
-    await makeRoom(-1);
+  /**
+   * Where there is no room for one, what lies here unused makes it. What was asked for ahead of its turn is not
+   * needed yet, but holds its place for as long as it is on its way: where that is the room there is, it is waited
+   * for, and makes it too.
+   */
+  const hold = async (source: VideoEditSource): Promise<Held> => {
+    ahead.delete(sourceKey(source));
+    for (const wait of [async () => {}, () => Promise.all(arriving)]) {
+      try {
+        return await take(source);
+      } catch (error) {
+        if (!(error instanceof StagingCapacityError)) throw error;
+        await wait();
+        await makeRoom(-1);
+      }
+    }
     return take(source);
-  });
+  };
 
   let measuring = 0;
   const waiting: Array<() => void> = [];
-  const measured = new Map<string, { seconds: number; bytes: number }>();
 
   return {
     hold,
-    // Held only until it is here. Where it does not come, whoever needs it asks for it again and is told.
-    coming: (source) => { void take(source).then((file) => file.letGo(), () => {}); },
+    // No more than may lie here unused: a file brought ahead would push out the one that is needed before it. Each is
+    // held only until it is here. Where it does not come, whoever needs it asks for it again and is told.
+    coming(source) {
+      const key = sourceKey(source);
+      const bytes = bytesOf(source);
+      if (!kept.has(key) && [...ahead.values()].reduce((sum, one) => sum + one, bytes) > KEPT_BYTES) return;
+      ahead.set(key, bytes);
+      const arrives: Promise<void> = take(source).then((file) => file.letGo(), () => { ahead.delete(key); }).finally(() => arriving.delete(arrives));
+      arriving.add(arrives);
+    },
     async secondsOf(source) {
       if (source.kind === 'stock') return STOCK_SECONDS[source.id.slice('stock-'.length) as VideoEditStock];
       const key = sourceKey(source);
@@ -185,7 +211,11 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
         waiting.shift()?.();
       }
     },
-    weight: { keeps: KEPT_BYTES, bytesOf: (source) => (source.kind === 'creation' ? measured.get(sourceKey(source))?.bytes || UNMEASURED_BYTES : 0) },
+    weight: { keeps: KEPT_BYTES, bytesOf },
+    looksOf(source) {
+      const { points, notShownHere } = measured.get(sourceKey(source)) ?? {};
+      return points === undefined ? null : { points, notShownHere: notShownHere ?? null };
+    },
     clear: () => makeRoom(-1),
     async close() {
       isClosed = true;

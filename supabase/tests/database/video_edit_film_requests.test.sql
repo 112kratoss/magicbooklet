@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(92);
+select plan(94);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.video_edit_film_requests'::regclass), 'the table has row-level security enabled');
 select has_index('public', 'video_edit_film_requests', 'video_edit_film_requests_open_key', 'the one on its way is found by an index');
@@ -98,6 +98,7 @@ select throws_ok($$ select pg_temp.hand(1, 12, 10, 'back.mp4', 10) $$, 'P0001', 
 
 -- A run that Storage did not answer.
 select is(pg_temp.hand(1, 12, 10, null, null, null), 'handed_on', 'a run gives the request back');
+select is(pg_temp.hand(1, 12, 10, null, null, null), 'handed_on', 'said again, where the answer was lost, it is given back still');
 select is((select status || ' ' || tries || ' ' || pictures_done || ' ' || array_to_string(pieces, ',') from public.video_edit_film_requests where id = pg_temp.id(1)), 'waiting 1 10 one.mp4', 'as it took it');
 select is((pg_temp.claim(1, 12) -> 'request' ->> 'tries'), '2', 'and the next is one more try');
 
@@ -108,6 +109,7 @@ select is(pg_temp.still(1, 12), 'claimed', 'unless it was only slow, and comes b
 select is((select status || ' ' || tries from public.video_edit_film_requests where id = pg_temp.id(1)), 'making 2', 'to the same try');
 update public.video_edit_film_requests set claimed_at = now() - interval '3 minutes' where id = pg_temp.id(1);
 select is(pg_temp.claim(1, 13) ->> 'status', 'claimed', 'another takes it');
+select is(pg_temp.hand(1, 12, 10, null, null, null), 'not_claimed', 'and the one before it gives back nothing');
 select is(pg_temp.still(1, 12), 'taken', 'and then it is that one''s');
 select is(pg_temp.ends(1, 12, '1f300000-0000-4000-8000-000000000001'), 'not_claimed', 'the one that was gone ends nothing');
 update public.video_edit_film_requests set claimed_at = now() - interval '3 minutes', tries = 3 where id = pg_temp.id(1);

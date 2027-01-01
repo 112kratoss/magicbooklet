@@ -1355,8 +1355,8 @@ credit, publishes or deletes an edit.
   in the fonts of the person's own computer; colour looks; voice effects; anything played backwards; a file
   that never left that computer; and a film of more than 9,000 pictures of 1080p, five minutes at 30 a second.
   A creation with no file now is named (`NOT_READY` while it is made or stored, `NOT_FOUND` where it failed or
-  was removed), of those the film shows or lets be heard. What only the files can say ends the request with
-  the same advice: a clip in HDR or see-through (`not_made_here`), and more on the screen at once than there
+  was removed), of those the film shows or lets be heard. What only the files can say is asked of every clip's
+  header before the first picture, and ends the request with the same advice: a clip in HDR or see-through (`not_made_here`), and more on the screen at once than there
   is memory for, or more to bring out of Storage than a film may (`too_heavy`: over seven clips of 1080p at once, or
   over two at 4K; or 8 GB in all, which only large clips cut to and fro come to).
 - **It is cut by its first clip's rate** where the edit does not say one, as the page would cut it: an edit an
@@ -1371,7 +1371,8 @@ credit, publishes or deletes an edit.
   heard of for two minutes is taken to be gone and the next goes on from the last piece, three times over;
   one that was only slow goes on with its own where nobody took its place. A run that Storage or the database
   did not answer, after three tries of its own, gives the request back (`given_back`), and the next is woken
-  twenty seconds later: three in a row end it `storage_away`. A request no run takes in ten minutes ends
+  twenty seconds later: three in a row end it `storage_away`. So does one that finds no room on the function's
+  disk, which another film may hold for a moment: three in a row end it `too_heavy`. A request no run takes in ten minutes ends
   `not_begun`. `get_film` wakes a run again where none came.
   Nothing runs on a clock: what has lapsed is settled by whichever function looks next.
 - **Nothing is left of a film that was not made.** Its pieces are removed by the run that ends it, by
@@ -1383,7 +1384,8 @@ credit, publishes or deletes an edit.
   further ten, and every look into the library counts as the creator's own do
   (`OWNER_GENERATIONS_READ_RATE_LIMIT`). Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
   a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost: at most about 2
-  dollars of processor, and what the clips cost to read out of Storage, mostly under 2 and at worst some 29.
+  dollars of processor, and what the clips cost to read out of Storage, mostly under 2 and at worst some 29, without what a
+  run that is given back brings again.
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
   from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 

@@ -3,12 +3,12 @@ import 'server-only';
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { createCanvas } from '@napi-rs/canvas';
-import { EncodedPacketSink, FilePathSource, Input } from 'mediabunny';
+import { EncodedPacketSink, FilePathSource, Input, MP3 } from 'mediabunny';
 
 import { logBackendWarning } from '@/lib/backend-logger';
 import sharp from '@/lib/image-decoder';
 import { LOCAL_VIDEO_INPUT_OPTIONS, REFERENCE_MEDIA_DEMUXERS, VIDEO_DEMUXERS } from '@/lib/media-demuxers';
-import { FILM_FILE_FORMATS } from '@/lib/video-edit-film-sources';
+import { FILM_FILE_FORMATS, whyNotShownHere } from '@/lib/video-edit-film-sources';
 import type { EditPicture } from '@/lib/video-edit-paint';
 import { createSoundReader, twoChannels } from '@/lib/video-edit-sound';
 import { getFfmpegPath } from '@/lib/video-poster';
@@ -157,9 +157,8 @@ async function clipFacts({ path }: FilmFile): Promise<ClipFacts> {
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error('A clip has no pictures.');
-    // ffmpeg's own decoder leaves out what a see-through clip says of itself, and colours brighter than a screen's come out washed.
-    if (await track.hasHighDynamicRange()) throw new FilmRefusedByFiles('not_made_here', 'A clip of the film is in HDR.');
-    if (await track.canBeTransparent()) throw new FilmRefusedByFiles('not_made_here', 'A clip of the film is see-through.');
+    const notShownHere = await whyNotShownHere(track);
+    if (notShownHere) throw new FilmRefusedByFiles('not_made_here', notShownHere);
     const times: number[] = [];
     for await (const packet of new EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true })) times.push(packet.timestamp);
     if (times.length === 0) throw new Error('A clip has no pictures.');
@@ -247,10 +246,10 @@ export async function readClip(file: FilmFile, moments: readonly number[]): Prom
 /** A part of a file's sound as plain samples at `rate`, a left and a right channel. Null where it has none. */
 export async function readSound(file: FilmFile, from: number, to: number, rate: number): Promise<Float32Array[] | null> {
   const input = open(file.path);
-  let own: { channels: number; rate: number } | null;
+  let own: { channels: number; rate: number; byItsOwnTimes: boolean } | null;
   try {
     const track = await input.getPrimaryAudioTrack();
-    own = track && { channels: track.numberOfChannels, rate: track.sampleRate };
+    own = track && { channels: track.numberOfChannels, rate: track.sampleRate, byItsOwnTimes: (await input.getFormat()) !== MP3 };
   } finally {
     input.dispose();
   }
@@ -258,9 +257,11 @@ export async function readSound(file: FilmFile, from: number, to: number, rate: 
   const { channels } = own;
   // At the same rate every sample is one of the file's: a piece that goes on from another then does so to the sample.
   const samples = createSoundReader({ channels: 2, from: own.rate === rate ? Math.round(from * rate) : from * own.rate, pace: own.rate / rate, length: Math.max(1, Math.round((to - from) * rate)) });
-  // By the file's own times and from 0 on, so that its first sample is the one at 0: a sound that begins later has its silence.
+  // By the file's own times and from 0 on, so that its first sample is the one at 0: a sound that begins later has its
+  // silence. Not for an MP3, which never does: what its encoder put before the sound is left out either way, and its
+  // times count that as silence, a fortieth of a second of it.
   const reader = readerOf([
-    '-copyts', '-protocol_whitelist', 'file', '-format_whitelist', REFERENCE_MEDIA_DEMUXERS, '-i', file.path, '-map', '0:a:0', '-vn',
+    ...(own.byItsOwnTimes ? ['-copyts'] : []), '-protocol_whitelist', 'file', '-format_whitelist', REFERENCE_MEDIA_DEMUXERS, '-i', file.path, '-map', '0:a:0', '-vn',
     '-af', `aresample=async=1:first_pts=0,atrim=end=${(to + 0.1).toFixed(3)}`, '-ac', String(channels), '-ar', String(own.rate), '-f', 'f32le',
   ], file);
   try {

@@ -449,7 +449,8 @@ const getFilmTool = defineTool({
     }
     if (request.status === 'failed') {
       const words = NO_FILM_WORDS[request.errorCode as keyof typeof NO_FILM_WORDS] ?? NO_FILM_WORDS.make_failed;
-      return toolSuccess(`There is no film. ${words(editUrl(context, request.editId ?? ''))}`, { ...facts, reason: request.errorCode });
+      // One whose edit was deleted afterwards has nothing to open, and nothing to ask for again.
+      return toolSuccess(`There is no film. ${request.editId ? words(editUrl(context, request.editId)) : 'Its edit has been deleted.'}`, { ...facts, reason: request.errorCode });
     }
     if (!request.filmId) return toolSuccess('The film was made, and the creator has deleted it since. make_film makes another.', { ...facts, reason: 'film_deleted' });
     return toolSuccess(

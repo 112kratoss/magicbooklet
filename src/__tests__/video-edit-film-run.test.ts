@@ -61,6 +61,7 @@ function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request 
       }),
       hand_on_video_edit_film: answer('hand_on', ({ p_claim_token: token, p_pictures_from: came, p_piece: piece, p_pictures_done: done, p_pictures: pictures }) => {
         if (row.pieces.includes(piece as string)) return { status: 'handed_on' };
+        if (piece === null && row.status === 'waiting' && row.claim_token === null) return { status: 'handed_on' };
         if (row.status !== 'making' || row.claim_token !== token) return { status: 'not_claimed' };
         if (piece === null) { Object.assign(row, { status: 'waiting', claim_token: null }); return { status: 'handed_on' }; }
         expect(came).toBe(row.pictures_done);
@@ -94,7 +95,7 @@ function server({ doc = editOf(5, 6) as VideoEditDoc, msAPicture = 100, request 
   });
   const joined: number[] = [];
   const join = vi.fn<typeof joinFilm>(async ({ pieces }) => { for (const piece of pieces) await piece(); joined.push(pieces.length); clock += 5_000; return { size, film: Buffer.alloc(900) }; });
-  const stageBytes = vi.fn(async () => (stage ?? { ok: true, uploadId: 'u', descriptor: { storagePath: `${USER}/film.mp4` } }) as never);
+  const stageBytes = vi.fn(async () => (stage ?? { ok: true, uploadId: 'u', descriptor: { storagePath: `uploads/${USER}/film.mp4` } }) as never);
   const saveFilm = vi.fn(async () => (save ?? { ok: true, status: 201, body: { film: { id: FILM } } }) as never);
   const woken: string[] = [];
   const enforceRateLimit = vi.fn(async () => {
@@ -123,7 +124,7 @@ describe('one run of a film', () => {
     expect(s.makePiece.mock.calls[0]![0]).toMatchObject({ from: 0, doc: s.row.doc, settings: { side: 1080, fps: 30, captions: true } });
     expect(s.joined).toEqual([1]);
     expect(s.stageBytes).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: USER, kind: 'video', contentType: 'video/mp4' }));
-    expect(s.saveFilm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: USER, editId: EDIT, input: { storagePath: `${USER}/film.mp4`, seconds: 11, saveKey: REQUEST } }));
+    expect(s.saveFilm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: USER, editId: EDIT, input: { storagePath: `uploads/${USER}/film.mp4`, seconds: 11, saveKey: REQUEST } }));
     expect(s.row).toMatchObject({ status: 'done', film_id: FILM });
     // Nothing was put by, nobody was woken, and its files were let go of.
     expect([s.stored.size, s.woken]).toEqual([0, []]);
@@ -187,7 +188,6 @@ describe('one run of a film', () => {
       [{ save: { ok: false, status: 404, body: { code: 'EDIT_NOT_FOUND', error: 'x' } } }, () => {}, 'edit_deleted'],
       [{}, (s) => s.makePiece.mockRejectedValue(new FilmRefusedByFiles('not_made_here', 'HDR')), 'not_made_here'],
       [{}, (s) => s.makePiece.mockRejectedValue(new FilmRefusedByFiles('too_heavy', 'four at 4K')), 'too_heavy'],
-      [{}, (s) => s.makePiece.mockRejectedValue(new StagingCapacityError()), 'too_heavy'],
       [{ save: { ok: false, status: 409, body: { code: 'EDIT_FILM_INVALID', error: 'x' } } }, () => {}, 'store_failed'],
     ];
     for (const [over, break_, failure] of cases) {
@@ -253,6 +253,28 @@ describe('one run of a film', () => {
     expect(held.stored.size).toBe(0);
     const unstaged = server({ stage: { ok: false, code: 'UPLOAD_FAILED' } });
     expect(await unstaged.run()).toEqual({ outcome: 'given_back', failure: 'store_failed' });
+  });
+
+  it('gives the film back where there is no room on the disk for a moment, and calls it too heavy only where that stays so', async () => {
+    const pieces = [`${USER}/one.mp4`];
+    const s = server({ request: { pieces, pictures: FRAMES, pictures_done: 200 } });
+    s.stored.set(pieces[0], 9);
+    s.join.mockRejectedValueOnce(new StagingCapacityError('Staging admission is busy; retry later.'));
+    expect(await s.run()).toEqual({ outcome: 'given_back', failure: 'too_heavy' });
+    expect([s.row.status, s.stored.size, s.woken]).toEqual(['waiting', 1, [REQUEST]]);
+    expect(await s.run()).toMatchObject({ outcome: 'made' });
+
+    const full = server();
+    full.makePiece.mockRejectedValue(new StagingCapacityError());
+    expect([await full.run(), await full.run(), await full.run()].map(({ outcome }) => outcome)).toEqual(['given_back', 'given_back', 'failed']);
+    expect(full.row.error_code).toBe('too_heavy');
+  });
+
+  it('wakes the next run also where the film was given back and the answer to that was lost', async () => {
+    const s = server({ lost: { hand_on: 1 } });
+    s.openFiles.mockRejectedValueOnce(new FilmStorageAway('away'));
+    expect(await s.run()).toEqual({ outcome: 'given_back', failure: 'storage_away' });
+    expect([s.row.status, s.woken]).toEqual(['waiting', [REQUEST]]);
   });
 
   it('finds the film of a run that kept it and died before it said so, and makes no other', async () => {
