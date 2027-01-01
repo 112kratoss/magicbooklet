@@ -10,7 +10,8 @@ import {
   parseUnifiedGenerationRequest,
 } from '@/lib/unified-generation-start-service';
 import { VIDEO_EDIT_ASPECTS, type VideoEditAspect } from '@/lib/video-edit-doc';
-import { filmModels, filmRun, nearestLength, type FilmAsk, type FilmKind } from '@/lib/video-edit-filming';
+import type { FilmReference } from '@/lib/video-edit-film-references';
+import { filmModels, filmNamesLast, filmReferencesOf, filmRoom, filmRun, nearestLength, type FilmAsk, type FilmKind } from '@/lib/video-edit-filming';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 // What the editor sends, through the server's own code as far as the model: read as a request, priced, and
@@ -22,6 +23,8 @@ const END = { url: 'https://media.example.supabase.co/end.png', storagePath: 'up
 const WORDS = 'They leap across.';
 /** The seconds a form is opened on. */
 const OPENS_ON: Record<FilmKind, number> = { gap: 6, next: 5, take: 5 };
+
+const PICTURES = ['hero', 'rival', 'roof'].map((name, at): FilmReference => ({ id: `el-${at}`, name, handle: `@${name}`, url: `https://media.example.supabase.co/${name}.png`, storagePath: `generation_inputs/user-1/${name}.png`, sourceGenerationId: null }));
 
 const snapshot = await loadUnifiedGenerationCatalog(loadPublishedGenerationModelCatalog, 'web');
 
@@ -90,5 +93,29 @@ describe('a shot the editor asks for, on the server', () => {
     // Few enough to be the models' own exceptions, and there are some: the form has to say why.
     expect(refused.size).toBeGreaterThan(0);
     expect(refused.size).toBeLessThan(4);
+  });
+
+  it.each(['next', 'take'] as const)('is filmed with the pictures the clip was filmed with, by every model that takes some (%s)', async (kind) => {
+    const models = filmModels(snapshot.catalog.models, kind).filter((model) => filmRoom({ kind, model, references: PICTURES, seconds: OPENS_ON[kind], quality: model.quality, aspect: '16:9' }) !== null);
+    expect(models.map(({ id }) => id)).toContain('happywan');
+    const named = new Set<string>();
+    for (const model of models) {
+      const ask: FilmAsk = { kind, model, revision: snapshot.catalog.revision, words: `${WORDS} @hero turns.`, seconds: OPENS_ON[kind], quality: model.quality, aspect: '16:9', fromPicture: kind === 'next', references: PICTURES };
+      const { shown, charged, legacy, sent } = await serve(ask);
+      expect(charged, model.id).toBe(shown);
+      const flat = JSON.stringify(legacy ?? sent);
+      const going = filmReferencesOf(ask);
+      expect(going.length, model.id).toBe(Math.min(PICTURES.length, filmRoom(ask)!.most - (filmNamesLast(ask) ? 1 : 0)));
+      for (const { url } of going) expect(flat, `${model.id}: ${url}`).toContain(url);
+      // What comes next begins on the last picture, one way or the other. A take from its own pictures does not.
+      expect(flat.includes(START.url), `${model.id}: the last picture`).toBe(kind === 'next');
+      expect(flat.includes('begins exactly on'), `${model.id}: said`).toBe(filmNamesLast(ask));
+      if (filmNamesLast(ask)) named.add(model.id);
+      if (legacy) expect(legacy, model.id).toMatchObject({ referenceMode: 'elements', startImageUrl: kind === 'next' && !filmNamesLast(ask) ? START.url : null, endImageUrl: null });
+    }
+    if (kind === 'next') {
+      expect(named).toContain('happywan');
+      expect(named).not.toContain('wan-2.7');
+    }
   });
 });

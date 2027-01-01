@@ -113,7 +113,8 @@ export function ShotPanel({ placed, tab, onTab, onReplace }: { placed: PlacedSho
   const next = plan.shots[index + 1];
   const earlier = plan.shots[index - 1];
   const form = filmFormOf(desk.open, placed, plan);
-  if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
+  // Another take of another clip is another form.
+  if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}-${form.place.kind === 'take' && shot.source.kind === 'creation' ? shot.source.id : ''}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
   // A picture has no sound, and a plain colour has nothing in it to go on from.
   const tabs = SHOT_TABS.filter((each) => (each === 'sound' ? isClip : each !== 'ai' || shot.source.kind !== 'card'));
   const here = tabs.includes(tab) ? tab : 'edit';

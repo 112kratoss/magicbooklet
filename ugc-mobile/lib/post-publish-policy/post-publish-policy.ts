@@ -287,6 +287,12 @@ export const GENERIC_SUGGESTED_TITLES: readonly string[] = [
   ...Object.values(RECIPE_TITLE_BY_KIND),
 ].map((title) => title.toLowerCase());
 
+/**
+ * What the video editor says after a person's words for a shot that goes on from another
+ * (`src/lib/video-edit-film-references.ts`, whose test holds the two together). They did not write it.
+ */
+const SAID_BY_THE_EDITOR = /\n\nThe clip begins exactly on @last_picture:[^\n]*$/;
+
 const SUGGESTED_TITLE_MAX_WORDS = 8;
 const SUGGESTED_TITLE_MAX_LENGTH = 60;
 
@@ -331,6 +337,7 @@ function titleFromPrompt(prompt: string | null | undefined): string {
   }
 
   const segments = prompt
+    .replace(SAID_BY_THE_EDITOR, '')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/@[\w.-]+/g, ' ')
     .split(/[.!?](?=\s|$)|[\n\r;:|。！？；：]/)

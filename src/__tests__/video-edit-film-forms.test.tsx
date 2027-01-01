@@ -22,6 +22,8 @@ vi.mock('@/lib/generation-model-client', () => ({
   webCatalogStartRequest: (run: unknown) => run,
   useWebGenerationModelCatalog: () => ({ catalog, summaries: catalog.models, ensureDetails() {}, refetch() {}, error: null }),
 }));
+// How a clip was filmed is not known here: the part between two shots never asks.
+vi.mock('@/lib/use-remix-source-read', () => ({ readRemixSource: async () => { throw new Error('offline'); } }));
 vi.mock('@/lib/use-creator-quote', () => ({
   useCreatorQuote: (request: unknown) => (request ? { status: 'ready', quote: quoteGenerationModel(request as never, catalog as never), error: null } : { status: 'idle', quote: null, error: null }),
 }));

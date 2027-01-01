@@ -362,7 +362,7 @@ describe('filming a shot', () => {
 describe('the words a shot is asked for with', () => {
   it('may be as long as a prompt box takes, as the prompt of the clip a new take opens on may be', () => {
     const form = readFileSync('src/app/create-edit/EditFilm.tsx', 'utf8');
-    expect([...form.matchAll(/maxLength=\{([^}]+)\}/g)].map(([, limit]) => limit)).toEqual(['GENERATION_PROMPT_CEILING']);
+    expect([...form.matchAll(/maxLength=\{([^}]+)\}/g)].map(([, limit]) => limit)).toEqual(['GENERATION_PROMPT_CEILING - (namesLast ? FILM_BEGINS_ON.length + 2 : 0)']);
   });
 });
 
