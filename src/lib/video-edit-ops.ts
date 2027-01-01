@@ -733,8 +733,10 @@ export const settleSource = (doc: VideoEditDoc, key: string, seconds: number): V
 /** The shot under a moment, and how far into it the moment is. */
 function hangAt(doc: VideoEditDoc, time: number): { shotId: string; at: number } | null {
   const plan = planVideoEdit(doc);
-  const placed = shotAt(plan, clamp(time, 0, Math.max(0, plan.length - L.shortestS)));
-  return placed ? { shotId: placed.shot.id, at: editTime(clamp(time, 0, plan.length) < placed.start ? 0 : clamp(time - placed.start, 0, Math.max(0, placed.end - placed.start - L.shortestS))) } : null;
+  // As it was told, to the end of the shot: only past the end of the film would nothing of it be seen.
+  const moment = clamp(time, 0, Math.max(0, plan.length - L.shortestS));
+  const placed = shotAt(plan, moment);
+  return placed ? { shotId: placed.shot.id, at: editTime(Math.max(0, moment - placed.start)) } : null;
 }
 
 /** A sound that begins this near before a cut leads into the shot after it. */

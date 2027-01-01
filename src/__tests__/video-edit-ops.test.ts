@@ -750,6 +750,20 @@ describe('words, things on top and sounds', () => {
     expect(trimLayer(doc, 'gone', { in: 1 })).toEqual({ ok: false, why: 'gone' });
   });
 
+  it('begins at the moment it was told, also just before a cut', () => {
+    // Typed from pictures, where the cut is a hair later than they say: it began a picture early.
+    const doc = made(addLayer(made(addText(editOf(5.59, 6), 1, 'A date')), 1, picture(9)));
+    for (const [id, startOf] of [
+      [doc.texts[0].id, (now: VideoEditDoc) => planVideoEdit(now).texts[0].start],
+      [doc.layers[0].id, (now: VideoEditDoc) => planVideoEdit(now).layers[0].start],
+    ] as const) {
+      for (const time of [0, 4.2, 5.55, 5.562, 5.583, 5.589, 5.59, 5.6, 11.4]) expect(startOf(made(moveHung(doc, id, time))), `${id} at ${time}`).toBe(time);
+      // It is never put where nothing of it would be seen.
+      expect(startOf(made(moveHung(doc, id, 90)))).toBeCloseTo(11.59 - VIDEO_EDIT_LIMITS.shortestS);
+      expect(startOf(made(moveHung(doc, id, -4)))).toBe(0);
+    }
+  });
+
   it('covers a film of any shape with a clip of any shape, and is stored so', () => {
     const sizes = [[1920, 1080], [1080, 1920], [1080, 1080], [2560, 1080], [854, 480]];
     const crops = [undefined, { left: 0, top: 0.125, right: 0, bottom: 0.125 }, { left: 0.4, top: 0, right: 0, bottom: 0.2 }];
