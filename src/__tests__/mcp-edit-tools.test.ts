@@ -2,14 +2,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { agentEditChangedCode } from '@/lib/agent-tool-calls';
+import { AGENT_FILM_RECORD_CODES, agentEditChangedCode } from '@/lib/agent-tool-calls';
 import { AGENT_EDIT_READ_RATE_LIMIT, AGENT_EDIT_WRITE_RATE_LIMIT, BackendRateLimitError, OWNER_GENERATIONS_READ_RATE_LIMIT } from '@/lib/backend-rate-limit';
-import { MCP_EDIT_TOOLS } from '@/lib/mcp-edit-tools';
+import { FILM_WAIT_MAX_SECONDS, MCP_EDIT_TOOLS } from '@/lib/mcp-edit-tools';
 import {
-  MCP_POSTS_SERVER_INSTRUCTIONS, MCP_POSTS_TOOL_NAMES, MCP_SERVER_INSTRUCTIONS, MCP_TOOLS, defaultMcpToolServices, mcpToolsFor, runMcpTool, type McpToolCallRecord, type McpToolContext,
+  MCP_GENERATION_WAIT_MAX_SECONDS, MCP_POSTS_SERVER_INSTRUCTIONS, MCP_POSTS_TOOL_NAMES, MCP_SERVER_INSTRUCTIONS, MCP_TOOLS, defaultMcpToolServices, mcpToolsFor, runMcpTool, type McpToolCallRecord, type McpToolContext,
 } from '@/lib/mcp-server-service';
 import { EDIT_AGENT_OP_NAMES } from '@/lib/video-edit-agent-ops';
 import { VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { planEditExport } from '@/lib/video-edit-export-plan';
+import { FILM_REFUSALS } from '@/lib/video-edit-film-refusals';
+import { FILM_LAPSES, FILM_RUN_FAILURES, type VideoEditFilmAsk, type VideoEditFilmRequest } from '@/lib/video-edit-film-request-service';
 import { addCaptions } from '@/lib/video-edit-moments';
 import { addShots, addSound } from '@/lib/video-edit-ops';
 
@@ -87,7 +90,7 @@ function harness({ doc = editOf(5, 6), rpc = {}, version = 4, title = 'Rooftop c
     };
   };
   const written = () => service.rpcCalls.map(({ name }) => name);
-  return { call, service, user, records, enforce, library, measure, doc, written };
+  return { call, context, service, user, records, enforce, library, measure, doc, written };
 }
 
 const change = (args: Record<string, unknown>) => ({ edit_id: EDIT, doc_version: 4, ...args });
@@ -95,17 +98,18 @@ const change = (args: Record<string, unknown>) => ({ edit_id: EDIT, doc_version:
 describe('the edit tools an agent is offered', () => {
   it('are on the full server only, and the posting server says nothing of edits', () => {
     const names = MCP_EDIT_TOOLS.map((tool) => tool.name);
-    expect(names).toEqual(['list_edits', 'create_edit', 'get_edit', 'change_edit']);
+    expect(names).toEqual(['list_edits', 'create_edit', 'get_edit', 'change_edit', 'make_film', 'get_film']);
     expect(mcpToolsFor('full').map((tool) => tool.name)).toEqual(expect.arrayContaining(names));
     for (const name of names) expect(MCP_POSTS_TOOL_NAMES).not.toContain(name);
     expect(MCP_POSTS_SERVER_INSTRUCTIONS).not.toMatch(/edit_|_edit/u);
-    expect(MCP_SERVER_INSTRUCTIONS).toMatch(/create_edit .* change_edit .* edit_url/u);
+    expect(MCP_SERVER_INSTRUCTIONS).toMatch(/create_edit .* change_edit .* edit_url.* make_film .* get_film .* publish_post/u);
+    expect(MCP_POSTS_SERVER_INSTRUCTIONS).not.toMatch(/_film/u);
   });
 
   it('say that they spend nothing, and take no more room than they must in every conversation', () => {
     for (const tool of MCP_EDIT_TOOLS) expect(tool.description, tool.name).toMatch(/spends no credits/u);
     const listed = JSON.stringify(MCP_EDIT_TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }) })));
-    expect(listed.length).toBeLessThan(11_800);
+    expect(listed.length).toBeLessThan(14_800);
     const { inputSchema } = MCP_EDIT_TOOLS.find((tool) => tool.name === 'change_edit')!;
     for (const op of EDIT_AGENT_OP_NAMES) expect(JSON.stringify(z.toJSONSchema(inputSchema, { io: 'input' }))).toContain(`"${op}"`);
     // An operation's own fields pass the tool's schema untouched and are judged by the server's reader.
@@ -423,5 +427,123 @@ describe('changing an edit', () => {
     const run = harness({ limited: true });
     expect((await run.call('change_edit', change({ ops: trim(run.doc) }))).data.error).toMatchObject({ code: 'RATE_LIMITED', retry_after_seconds: 42 });
     expect(run.user.tableCalls).toEqual([]);
+  });
+});
+
+describe('making a film', () => {
+  const REQUEST = '4d400000-0000-4000-8000-000000000004';
+  const FILM = '7a700000-0000-4000-8000-000000000007';
+  const film = (over: Partial<VideoEditFilmRequest> = {}): VideoEditFilmRequest => ({ id: REQUEST, editId: EDIT, docVersion: 4, status: 'waiting', pictures: null, picturesDone: 0, filmId: null, errorCode: null, createdAt: '2026-12-31T09:00:00Z', waitingSince: '2026-12-31T09:00:00Z', ...over });
+  const OPENS_AT = `${SITE}/create-edit?id=${EDIT}`;
+
+  /** The two tools over a film service that answers as it is told, and a clock the waits move. */
+  function filming({ ask, reads = [] }: { ask?: VideoEditFilmAsk; reads?: Array<VideoEditFilmRequest | 404 | 500> } = {}) {
+    const h = harness();
+    let now = Date.parse('2026-12-31T09:00:30Z');
+    const requestVideoEditFilm = vi.fn(async () => ask!);
+    const readVideoEditFilm = vi.fn(async () => {
+      const next = reads.length > 1 ? reads.shift()! : reads[0]!;
+      return typeof next === 'number' ? { ok: false as const, status: next } : { ok: true as const, request: next };
+    });
+    const wakeFilmRunAfter = vi.fn();
+    const sleep = vi.fn(async (ms: number) => { now += ms; });
+    Object.assign(h.context.services, { requestVideoEditFilm, readVideoEditFilm, wakeFilmRunAfter, sleep, now: () => now });
+    return { ...h, requestVideoEditFilm, readVideoEditFilm, wakeFilmRunAfter, sleep };
+  }
+  const asked = (over: Partial<VideoEditFilmRequest> = {}, replayed = false): VideoEditFilmAsk => (
+    replayed ? { ok: true, request: film(over), replayed: true } : { ok: true, request: film(over), replayed: false, size: planEditExport('16:9', 11, { side: 720, fps: 30 }) }
+  );
+
+  it('asks for the edit’s film as it was told to, wakes a run behind the answer, and says how to wait', async () => {
+    const h = filming({ ask: asked() });
+    const { data, text, failed } = await h.call('make_film', { edit_id: EDIT, size: 720, fps: 30, captions: false, idempotency_key: KEY });
+    expect(failed).toBe(false);
+    expect(data).toMatchObject({ film_request_id: REQUEST, edit_id: EDIT, doc_version: 4, status: 'waiting', settled: false, percent: 0, width: 1280, height: 720, fps: 30, length_seconds: 11, edit_url: OPENS_AT, idempotent_replay: false });
+    expect(text).toMatch(/No credits were spent\.[^]*get_film with film_request_id .* wait_seconds 30/u);
+    expect(h.requestVideoEditFilm).toHaveBeenCalledWith(expect.objectContaining({ userId: USER, editId: EDIT, side: 720, fps: 30, captions: false, requestKey: KEY }));
+    expect(h.wakeFilmRunAfter).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestId: REQUEST }));
+    expect(h.enforce).toHaveBeenCalledWith(expect.anything(), { ...AGENT_EDIT_WRITE_RATE_LIMIT, key: USER });
+    expect(h.records[0]).toMatchObject({ tool: 'make_film', outcome: 'ok', code: AGENT_FILM_RECORD_CODES.REQUESTED, costCredits: null });
+
+    // Answered again, already being made: nobody is woken for it, and its size is not said from an edit that may have changed.
+    const again = filming({ ask: asked({ status: 'making' }, true) });
+    const repeat = await again.call('make_film', { edit_id: EDIT });
+    expect(repeat.data).toMatchObject({ idempotent_replay: true, status: 'making' });
+    expect(repeat.data).not.toHaveProperty('width');
+    expect(again.wakeFilmRunAfter).not.toHaveBeenCalled();
+    expect(again.records[0]).toMatchObject({ code: AGENT_FILM_RECORD_CODES.ALREADY_REQUESTED });
+  });
+
+  it('refuses what only the editor can make by name, with the way that is left', async () => {
+    for (const why of FILM_REFUSALS) {
+      const { data, text, failed } = await filming({ ask: { ok: false, kind: 'refused', why: [why], docVersion: 4 } }).call('make_film', { edit_id: EDIT });
+      expect(failed, why).toBe(true);
+      expect(data, why).toMatchObject({ error: { code: 'FILM_NOT_MADE_HERE', reasons: [why], doc_version: 4, edit_url: OPENS_AT } });
+      // An edit with nothing in it has nothing to export either.
+      expect(text.includes(OPENS_AT), why).toBe(why !== 'nothing');
+    }
+    const cases: Array<[Extract<VideoEditFilmAsk, { ok: false }>, string, RegExp]> = [
+      [{ ok: false, kind: 'off' }, 'FILM_NOT_MADE_HERE', /export it at/u],
+      [{ ok: false, kind: 'busy', request: film({ status: 'making' }) }, 'FILM_BUSY', /one at a time/u],
+      [{ ok: false, kind: 'creation', generationId: FILM, why: 'filming' }, 'NOT_READY', /is not finished yet.*none was asked for/u],
+      [{ ok: false, kind: 'creation', generationId: FILM, why: 'gone' }, 'NOT_FOUND', /has no file any more/u],
+      [{ ok: false, kind: 'keyReused' }, 'INVALID_REQUEST', /another film/u],
+      [{ ok: false, kind: 'moving' }, 'EDIT_VERSION_CONFLICT', /Try again/u],
+      [{ ok: false, kind: 'limit', limit: 20 }, 'RATE_LIMITED', /20 films/u],
+      [{ ok: false, kind: 'service', failure: { ok: false, status: 404, body: { error: 'Edit not found.', code: 'EDIT_NOT_FOUND' } } }, 'NOT_FOUND', /list_edits/u],
+    ];
+    for (const [ask, code, words] of cases) {
+      const h = filming({ ask });
+      const { data, text } = await h.call('make_film', { edit_id: EDIT });
+      expect(data.error.code, ask.kind).toBe(code);
+      expect(text, ask.kind).toMatch(words);
+      expect(h.wakeFilmRunAfter, ask.kind).not.toHaveBeenCalled();
+    }
+    const { inputSchema } = MCP_EDIT_TOOLS.find((tool) => tool.name === 'make_film')!;
+    for (const bad of [{ size: 1440 }, { fps: 29 }, { quality: 'best' }]) expect(inputSchema.safeParse({ edit_id: EDIT, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('waits for it, wakes a run again where none came, and gives the finished creation', async () => {
+    expect(FILM_WAIT_MAX_SECONDS).toBe(MCP_GENERATION_WAIT_MAX_SECONDS);
+    const h = filming({ reads: [film(), film(), film({ status: 'making' }), film({ status: 'waiting', pictures: 300, picturesDone: 126, waitingSince: '2026-12-31T09:00:36Z' }), film({ status: 'done', pictures: 300, picturesDone: 126, filmId: FILM })] });
+    const { data, text } = await h.call('get_film', { film_request_id: REQUEST, wait_seconds: 45 });
+    expect(data).toMatchObject({ status: 'done', settled: true, percent: 100, generation_id: FILM, edit_id: EDIT });
+    expect(text).toMatch(/get_generation gives its file.*ask the person, then publish_post/u);
+    // It had waited 30 seconds unbegun: woken at once, and not at every look after.
+    expect(h.wakeFilmRunAfter.mock.calls).toEqual([[expect.objectContaining({ requestId: REQUEST, atOnce: true })]]);
+    expect(h.sleep).toHaveBeenCalledTimes(4);
+    expect(h.records[0]).toMatchObject({ tool: 'get_film', outcome: 'ok', generationId: FILM });
+
+    const slow = filming({ reads: [film({ status: 'making', pictures: 300, picturesDone: 126 })] });
+    const going = await slow.call('get_film', { film_request_id: REQUEST, wait_seconds: 9 });
+    expect(going.data).toMatchObject({ settled: false, percent: 42 });
+    expect(going.text).toMatch(/42% of its pictures are finished\. Call get_film again/u);
+    expect(slow.sleep).toHaveBeenCalledTimes(3);
+
+    // All its pictures are not all of it.
+    const last = await filming({ reads: [film({ status: 'making', pictures: 300, picturesDone: 300 })] }).call('get_film', { film_request_id: REQUEST });
+    expect(last.data).toMatchObject({ settled: false, percent: 99 });
+    expect(last.text).toMatch(/its sound and the whole of it come last/u);
+  });
+
+  it('says why there is none, for every end a film can have', async () => {
+    const said = new Set<string>();
+    for (const errorCode of [...FILM_RUN_FAILURES, ...FILM_LAPSES]) {
+      const { data, text, failed } = await filming({ reads: [film({ status: 'failed', errorCode })] }).call('get_film', { film_request_id: REQUEST });
+      expect(failed, errorCode).toBe(false);
+      expect(data, errorCode).toMatchObject({ settled: true, reason: errorCode });
+      expect(data, errorCode).not.toHaveProperty('generation_id');
+      expect(text, errorCode).toMatch(/^There is no film\. .{30,}/u);
+      said.add(text);
+    }
+    expect(said.size).toBe(FILM_RUN_FAILURES.length + FILM_LAPSES.length);
+    // Of an edit that was deleted there is no page to send anybody to.
+    const deleted = await filming({ reads: [film({ status: 'failed', errorCode: 'edit_deleted', editId: null })] }).call('get_film', { film_request_id: REQUEST });
+    expect(deleted.data).toMatchObject({ edit_id: null, reason: 'edit_deleted' });
+    expect([JSON.stringify(deleted.data).includes('create-edit'), deleted.text.includes('create-edit')]).toEqual([false, false]);
+    expect((await filming({ reads: [film({ status: 'failed', errorCode: 'a_word_from_a_later_build' })] }).call('get_film', { film_request_id: REQUEST })).text).toMatch(/could not be made/u);
+    expect((await filming({ reads: [film({ status: 'done' })] }).call('get_film', { film_request_id: REQUEST })).data).toMatchObject({ settled: true, reason: 'film_deleted' });
+    expect((await filming({ reads: [404] }).call('get_film', { film_request_id: REQUEST })).data.error.code).toBe('NOT_FOUND');
+    expect((await filming({ reads: [500] }).call('get_film', { film_request_id: REQUEST })).data.error.code).toBe('UNAVAILABLE');
   });
 });

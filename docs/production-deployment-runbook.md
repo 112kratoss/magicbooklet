@@ -106,6 +106,11 @@ agent (`/api/cron/layout-export-draw`): `1` leaves every clip an agent asks for 
 open Layout Studio, and the agent is told to have it opened. Leave it unset; see "The kill switch"
 in `docs/mcp-server-operations.md`.
 
+`EDIT_SERVER_FILMS_DISABLED` is the optional switch for the films of video edits this server makes for an
+agent (`/api/cron/video-edit-film`): `1` refuses new ones and begins no run, and the editor's own Export goes
+on. Leave it unset; see "The kill switch" in `docs/mcp-server-operations.md`. That route alone ships the
+canvas films are drawn on (`@napi-rs/canvas`, some 30 MB), which `npm run build:verify` holds it to.
+
 `PROMPT_ENHANCER_FALLBACK_DISABLED` is the optional kill switch for the prompt enhancer's second
 writer. Enhance asks GPT 6.1 Terra, on Kie's Responses endpoint (the first writer since 2026-12-17,
 when Kie's Gemini endpoint had failed for hours on four days in two weeks); when an ask fails on

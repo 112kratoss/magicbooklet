@@ -112,6 +112,7 @@ import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-serv
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { changeEditWithOps, createEditFromOps, readEditForAgent, type EditMediaMemory } from '@/lib/video-edit-agent-service';
+import { readVideoEditFilm, requestVideoEditFilm, wakeFilmRunAfter } from '@/lib/video-edit-film-request-service';
 import { listVideoEdits } from '@/lib/video-edit-service';
 import { probeMediaFacts } from '@/lib/video-rendition';
 import {
@@ -147,7 +148,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.5.0';
+export const MCP_SERVER_VERSION = '1.6.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -237,7 +238,9 @@ export type McpToolName =
   | 'list_edits'
   | 'create_edit'
   | 'get_edit'
-  | 'change_edit';
+  | 'change_edit'
+  | 'make_film'
+  | 'get_film';
 
 export type McpToolCallRecord = {
   tool: McpToolName;
@@ -312,6 +315,10 @@ export type McpToolServices = {
   readEditForAgent: typeof readEditForAgent;
   createEditFromOps: typeof createEditFromOps;
   changeEditWithOps: typeof changeEditWithOps;
+  /** An edit's film, made by this server (`video-edit-film-request-service.ts`). */
+  requestVideoEditFilm: typeof requestVideoEditFilm;
+  readVideoEditFilm: typeof readVideoEditFilm;
+  wakeFilmRunAfter: typeof wakeFilmRunAfter;
   /** How long a clip or a sound is, and how large a picture is, from its file's header. */
   readMediaFacts: (url: string) => Promise<{ seconds: number | null; width: number | null; height: number | null }>;
   /** What was read of them, for as long as this server runs. */
@@ -458,6 +465,9 @@ export function defaultMcpToolServices(): McpToolServices {
     readEditForAgent,
     createEditFromOps,
     changeEditWithOps,
+    requestVideoEditFilm,
+    readVideoEditFilm,
+    wakeFilmRunAfter,
     readMediaFacts: (url) => probeMediaFacts(url),
     measuredMedia: MEASURED_MEDIA,
     isOwnOrLinkedAccountId,

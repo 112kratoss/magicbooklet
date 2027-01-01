@@ -66,7 +66,7 @@ describe('consent gate', () => {
     // The layout tools (mcp-layout-tools.ts) make, read and change the creator's own, and delete none.
     expect(AGENT_ACCESS[3].detail).toBe('Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.');
     // The edit tools (mcp-edit-tools.ts) likewise.
-    expect(AGENT_ACCESS[4].detail).toBe('Join your clips into films in the video editor, and read and change the edits you have. They stay private to your account, and none of it spends credits.');
+    expect(AGENT_ACCESS[4].detail).toBe('Join your clips into films in the video editor, read and change the edits you have, and make their films, which are kept in your library. They stay private to your account, and none of it spends credits.');
     // Prompt enhancement charges with no price step; the consent screen says so with the service's own cost.
     expect(AGENT_ACCESS[0].detail).toContain(`except prompt enhancement, a fixed ${getPromptEnhancementCost()} credit`);
   });

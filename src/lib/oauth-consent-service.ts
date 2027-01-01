@@ -40,7 +40,7 @@ export const AGENT_ACCESS = [
   },
   {
     title: 'Make and change your video edits',
-    detail: 'Join your clips into films in the video editor, and read and change the edits you have. They stay private to your account, and none of it spends credits.',
+    detail: 'Join your clips into films in the video editor, read and change the edits you have, and make their films, which are kept in your library. They stay private to your account, and none of it spends credits.',
   },
 ] as const;
 

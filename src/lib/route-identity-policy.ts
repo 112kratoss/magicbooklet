@@ -399,6 +399,8 @@ const SERVICE_ROUTES = [
   '/api/cron/showcase-media-revocations',
   // Makes one part of a studio write; only the server's own wakes call it (studio-write-wake.ts).
   '/api/cron/studio-write',
+  // No scheduled job: make_film, get_film and a run that hands its film on wake it for the one film it names.
+  '/api/cron/video-edit-film',
   '/api/cron/workflow-run-steps',
   '/api/ops/backend-alerts',
   '/api/ops/backend-costs',

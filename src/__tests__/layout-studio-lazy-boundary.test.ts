@@ -106,6 +106,8 @@ const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor
 /** The studio's one file that imports the encoder and muxer. The video editor has one of its own (video-edit-lazy-boundary.test.ts). */
 const EXPORTER = 'lib/layout-export.ts';
 const EDITOR_MEDIA = 'lib/video-edit-media.ts';
+/** And two of the server's, which read a film's files: as it is asked for, and where it is made. No page can hold them: they are `server-only`. */
+const EDITOR_FILM_READERS = ['lib/video-edit-film-files.ts', 'lib/video-edit-film-sources.ts'];
 
 const isStudioFile = (file: string): boolean =>
   relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
@@ -116,8 +118,8 @@ const isStudioFile = (file: string): boolean =>
  */
 function heavyInItself(file: string, read: ImportReader): string | null {
   const name = relative(file);
-  // The video editor's own door to the encoder, which its own test holds.
-  if (name === EDITOR_MEDIA) return null;
+  // The video editor's own doors to the encoder, which its own test holds.
+  if (name === EDITOR_MEDIA || EDITOR_FILM_READERS.includes(name)) return null;
   const imports = read(file);
   const heavyPackage = [...imports.runtime, ...imports.dynamic].find(HEAVY_PACKAGE);
   if (heavyPackage) return `${name} -> ${heavyPackage}`;
@@ -265,7 +267,8 @@ describe("the layout studio's lazy boundary", () => {
     const importers = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.includes('mediabunny'))
       .map(relative);
-    expect(importers).toEqual([EXPORTER, EDITOR_MEDIA]);
+    expect(importers).toEqual([EXPORTER, ...EDITOR_FILM_READERS, EDITOR_MEDIA]);
+    for (const file of EDITOR_FILM_READERS) expect(importsOf(path.join(SRC, file)).runtime, file).toContain('server-only');
     const staticImporters = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.some((specifier) => resolveLocal(specifier, file) !== null && relative(resolveLocal(specifier, file)!) === EXPORTER))
       .map(relative);

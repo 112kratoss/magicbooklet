@@ -137,6 +137,8 @@ const contentSecurityPolicyReportOnly = [
 // platform package the build installed, so it is correct on both macOS and CI.
 const SHARP_TRACE = ["./node_modules/@img/sharp-libvips-*/**"];
 const FFMPEG_TRACE = ["./node_modules/ffmpeg-static/**"];
+// The canvas a video edit's film is drawn on, with the engine the build installed for its machine.
+const CANVAS_TRACE = ["./node_modules/@napi-rs/canvas/**", "./node_modules/@napi-rs/canvas-*/**"];
 
 // Every route whose trace pulls sharp's native .node, and therefore needs the
 // libvips shared library beside it. Dynamic segments are "*" because a literal
@@ -258,6 +260,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "ffmpeg-static",
     "fs-ext",
+    // Loads its drawing engine by the name of the machine it runs on, which no bundle can carry.
+    "@napi-rs/canvas",
     "@sentry/nextjs",
     "@sentry/node-core",
     "@sentry/server-utils",
@@ -273,6 +277,8 @@ const nextConfig: NextConfig = {
     // Draws a layout's clip and encodes it with ffmpeg, its two stills with sharp.
     "/api/cron/layout-export-draw": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/media-preview-repair": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    // Makes a video edit's film: drawn on a canvas, read and written with ffmpeg, its pictures read with sharp.
+    "/api/cron/video-edit-film": [...FFMPEG_TRACE, ...SHARP_TRACE, ...CANVAS_TRACE],
     "/api/generate": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/generate-video": [...FFMPEG_TRACE, ...SHARP_TRACE],
     // The unified start measures reference media lengths with ffmpeg.
