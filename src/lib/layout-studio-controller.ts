@@ -44,6 +44,7 @@ import {
   type ViewportGesture,
   type ViewSelection,
 } from './layout-view-host';
+import { samePlainData } from './same-plain-data';
 
 /** What the controller asks of the 3D view. The view is absent in a unit test and before it mounts. */
 export interface LayoutStudioViewPort {
@@ -217,25 +218,6 @@ export function nextEntityId(doc: LayoutDoc, assetId: string, alsoTaken: Iterabl
   }
 }
 
-/** Whether two pieces of a layout read the same: plain data, compared without building anything. */
-export function sameLayoutData(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) {
-    const other = b as unknown[];
-    if (a.length !== other.length) return false;
-    for (let index = 0; index < a.length; index++) if (!sameLayoutData(a[index], other[index])) return false;
-    return true;
-  }
-  const one = a as Record<string, unknown>;
-  const other = b as Record<string, unknown>;
-  const keys = Object.keys(one).filter((key) => one[key] !== undefined);
-  if (keys.length !== Object.keys(other).filter((key) => other[key] !== undefined).length) return false;
-  for (const key of keys) if (!sameLayoutData(one[key], other[key])) return false;
-  return true;
-}
-
 /**
  * The selection held to what a document still has: after an undo or a redo, what was selected may
  * be gone. A group loses its missing members (one left is one subject selected), a mark that is
@@ -379,7 +361,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const after = apply(before, ops);
     if (!after) return false;
     // An edit that changes nothing (the colour it already has) is no undo step and no save.
-    if (sameLayoutData(before, after)) return true;
+    if (samePlainData(before, after)) return true;
     const last = history.past[history.past.length - 1];
     // Only a move of the copies themselves, made from the layout as the copy left it, joins the
     // step before it: anything else is a step of its own.
@@ -403,7 +385,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const after = apply(before, ops);
     if (!after) return false;
     // A step that leaves the layout as it is: nothing to record, and nothing to store.
-    if (sameLayoutData(current, after)) return true;
+    if (samePlainData(current, after)) return true;
     history = starting ? recordLayoutEdit(history, { label, before, after }) : amendLayoutEdit(history, after, label);
     liveEdit = { key, before };
     store.setState(changed(after));
