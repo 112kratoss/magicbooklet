@@ -54,7 +54,7 @@ export default function EditReference({ reference, onClose }: { reference: EditC
       )}
       <div style={EDIT_REFERENCE_FOOT_STYLE}>
         <Button variant="secondary" disabled={!shot || state.state !== 'ready'} pending={busy !== null} onClick={match}>{busy ? words.shot.matching : words.stage.likeIt(here + 1)}</Button>
-        <EditIconButton icon={X} label={words.stage.stopComparing} onClick={onClose} />
+        <EditIconButton icon={X} label={words.bar.stopComparing} onClick={onClose} />
       </div>
     </section>
   );

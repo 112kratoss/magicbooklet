@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import { ChevronDown, X, type LucideIcon } from 'lucide-react';
 
 import { SegmentedControl, Text } from '@/components/DesignSystem';
+import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
 import { EDIT_BETWEEN_STYLE, EDIT_FIELD_STYLE, EDIT_SMALL_ICON_STYLE, EDIT_STACK_STYLE, EDIT_SWITCH_KNOB_STYLE, EDIT_SWITCH_STYLE, EDIT_TIGHT_STACK_STYLE } from './edit-styles';
 
@@ -12,11 +13,28 @@ export const signed = (value: number) => (value > 0 ? `+${Math.round(value)}` : 
 export const times = (value: number) => `${Math.round(value * 100) / 100}×`;
 export const optionsOf = <T extends string>(values: readonly T[], names: Record<T, string>) => values.map((value) => ({ value, label: names[value] }));
 
-export function PanelTitle({ title, about }: { title: string; about?: string }) {
+/** For a button of the panel that takes itself away as it is pressed: whoever pressed it with a key is still in the panel, and does not begin again at the top of the page. */
+export const stayInPanel = (): void => void requestAnimationFrame(() => {
+  if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-edit-side]')?.focus({ preventScroll: true });
+});
+
+/** What the panel is about. `onClose`: chooses nothing, so the panel is about the whole film again. */
+export function PanelTitle({ title, about, onClose }: { title: string; about?: string; onClose?: () => void }) {
   return (
     <div style={EDIT_BETWEEN_STYLE}>
-      <Text as="h2" variant="cardTitle">{title}</Text>
+      <Text as="h2" variant="cardTitle" className="min-w-0 flex-1">{title}</Text>
       {about ? <Text as="span" variant="bodySm">{about}</Text> : null}
+      {onClose ? (
+        <EditIconButton
+          icon={X}
+          label={VIDEO_EDIT_WORDS.panel.close}
+          small
+          onClick={() => {
+            onClose();
+            stayInPanel();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

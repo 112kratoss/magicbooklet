@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Maximize, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
@@ -15,6 +15,7 @@ import {
   duplicateItem, joinForAll, joinShortensFilm, moveHung, removeItems, setJoin, setLayer, setSound, setText, splitSoundAt, textStyleForAll, trimItem, trimLayer, turnSound,
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
+import { sameFilmPlace } from '@/lib/video-edit-filming-run';
 import type { RowPlace } from '@/lib/video-edit-row-place';
 import { asSeen } from '@/lib/video-edit-sources';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
@@ -22,11 +23,11 @@ import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
-import { filmFormOf, filmPlace, FilmForm, Unanswered, useFilmDesk } from './EditFilm';
-import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, times, useEditWork } from './EditFields';
+import { filmFormOf, filmPlace, FilmForm, FilmNews, FilmRow, GapRow, gapFormIsOpen, Unanswered, useFilmDesk } from './EditFilm';
+import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, stayInPanel, times, useEditWork } from './EditFields';
 import EditFilmPanel from './EditFilmPanel';
 import { UnansweredSound } from './EditMake';
-import { OwnSoundPanel, ShotPanel } from './EditShotPanel';
+import { OwnSoundPanel, ShotPanel, type ShotTab } from './EditShotPanel';
 import EditSourceNote from './EditSourceNote';
 import { EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE } from './edit-styles';
 
@@ -35,10 +36,17 @@ const L = VIDEO_EDIT_LIMITS;
 
 /* --------------------------------------------- between two shots --------------------------------------------- */
 
+/** What can come between two shots: a transition, set right here, clips, or a shot filmed with AI, whose form opens in this place once it is asked for. */
 function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: PlacedShot; onAdd: (place: RowPlace) => void }) {
   const { studio, player } = useEditRoom();
+  const { open, setOpen } = useFilmDesk();
+  const { shots } = useEditPlan();
   const { shot } = placed;
   const { join } = shot;
+  const gap = filmPlace('gap', before.shot.id, shot.id);
+  // Left for something else and come back to, it is the choice of three again. The form keeps what was written in it.
+  useEffect(() => () => setOpen((now) => (gapFormIsOpen(now, shot.id) ? null : now)), [setOpen, shot.id]);
+  if (gapFormIsOpen(open, shot.id)) return <FilmForm key={shot.id} place={gap} shot={before.shot} next={shot} />;
   const show = () => {
     // Played from just before it to just after, so the choice is seen at once.
     player.seek(Math.max(0, placed.start - 0.7));
@@ -49,25 +57,27 @@ function JoinPanel({ placed, before, onAdd }: { placed: PlacedShot; before: Plac
   const longFor = (kind: VideoEditJoinKind) => (join.kind === 'cut' || join.seconds === VIDEO_EDIT_JOIN_LONG[join.kind] ? VIDEO_EDIT_JOIN_LONG[kind] : join.seconds);
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="join">
-      <FilmForm key={shot.id} place={filmPlace('gap', before.shot.id, shot.id)} shot={before.shot} next={shot} />
-      <EditSection title={words.join.transition} open>
-        <EditSelect
-          label={words.join.how}
-          value={join.kind}
-          options={optionsOf(VIDEO_EDIT_JOINS, words.join.kinds)}
-          onChange={(kind) => {
-            if (change(kind, longFor(kind)) && kind !== 'cut') show();
-          }}
-        />
-        {join.kind !== 'cut' ? (
-          <>
-            <EditSlider label={words.join.long} value={join.seconds} min={L.joinMinS} max={L.joinMaxS} step={0.01} show={(value) => `${Math.round(value * 100) / 100} s`} onChange={(seconds) => void change(join.kind, seconds, `join-${shot.id}`)} onDone={() => studio.settle()} />
-            {joinShortensFilm(join) ? <Text variant="bodySm">{words.join.shorter}</Text> : null}
-          </>
-        ) : null}
-        <Button variant="secondary" onClick={() => void studio.change((doc) => joinForAll(doc, join), { select: { kind: 'join', id: shot.id } })}>{words.join.everywhere}</Button>
-      </EditSection>
-      <Button variant="secondary" icon={Plus} iconPosition="start" onClick={() => onAdd({ after: before.shot.id, index: before.index })}>{words.join.addHere}</Button>
+      <PanelTitle title={words.join.title(before.index + 1)} onClose={() => studio.select(null)} />
+      <EditSelect
+        label={words.join.transition}
+        value={join.kind}
+        options={optionsOf(VIDEO_EDIT_JOINS, words.join.kinds)}
+        onChange={(kind) => {
+          if (change(kind, longFor(kind)) && kind !== 'cut') show();
+        }}
+      />
+      {join.kind !== 'cut' ? (
+        <>
+          <EditSlider label={words.join.long} value={join.seconds} min={L.joinMinS} max={L.joinMaxS} step={0.01} show={(value) => `${Math.round(value * 100) / 100} s`} onChange={(seconds) => void change(join.kind, seconds, `join-${shot.id}`)} onDone={() => studio.settle()} />
+          {joinShortensFilm(join) ? <Text variant="bodySm">{words.join.shorter}</Text> : null}
+        </>
+      ) : null}
+      {shots.some(({ index, shot: { join: other } }) => index > 0 && (other.kind !== join.kind || other.seconds !== join.seconds)) ? (
+        <Button variant="secondary" onClick={() => { if (studio.change((doc) => joinForAll(doc, join), { select: { kind: 'join', id: shot.id } })) stayInPanel(); }}>{words.join.everywhere}</Button>
+      ) : null}
+      <FilmRow icon={Plus} label={words.join.addHere} about={words.join.addAbout} onOpen={() => onAdd({ after: before.shot.id, index: before.index })} />
+      <GapRow icon={Sparkles} place={gap} shot={before.shot} next={shot} onOpen={() => setOpen(gap)} />
+      <FilmNews isHere={(place) => sameFilmPlace(place, gap)} />
     </div>
   );
 }
@@ -109,7 +119,7 @@ function TextPanel({ placed }: { placed: PlacedItem<VideoEditText> }) {
   });
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="text">
-      <PanelTitle title={words.text.title} about={words.seconds(item.seconds)} />
+      <PanelTitle title={words.text.title} about={words.seconds(item.seconds)} onClose={() => studio.select(null)} />
       <label style={EDIT_TIGHT_STACK_STYLE}>
         <Text as="span" variant="label">{words.text.words}</Text>
         <textarea
@@ -180,7 +190,7 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
   const done = () => studio.settle();
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="layer">
-      <PanelTitle title={words.layer.title} about={words.seconds(item.out - item.in)} />
+      <PanelTitle title={words.layer.title} about={words.seconds(item.out - item.in)} onClose={() => studio.select(null)} />
       <EditSourceNote source={item.source} said={words.stage.states} style={FILM_CARD_STYLE} seen />
       {item.media === 'clip' ? (
         <div style={EDIT_TIGHT_STACK_STYLE}>
@@ -266,7 +276,7 @@ function SoundPanel({ placed, onReplace }: { placed: PlacedItem<VideoEditSound>;
   const done = () => studio.settle();
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="sound">
-      <PanelTitle title={words.sound.title} about={words.seconds(end - start)} />
+      <PanelTitle title={words.sound.title} about={words.seconds(end - start)} onClose={() => studio.select(null)} />
       <EditSourceNote source={item.source} said={words.sound.states} style={FILM_CARD_STYLE} going={words.sound.going} />
       <div>
         <Text variant="bodySm" className="break-words text-[var(--ui-text-primary)]">{item.name}</Text>
@@ -307,16 +317,18 @@ export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd:
   const isJoin = selection?.kind === 'join' && shot !== undefined && shot.index > 0;
   const { open } = useFilmDesk();
   const { trouble } = useEditFilming();
+  // It stays from one shot to the next: whoever sets the sound of one goes on to the sound of another.
+  const [tab, setTab] = useState<ShotTab>('edit');
   // The form for a shot says it itself, where its button is.
-  const inForm = isJoin || (selection?.kind === 'shot' && shot !== undefined && filmFormOf(open, shot, plan) !== null);
+  const inForm = isJoin ? gapFormIsOpen(open, shot.shot.id) : selection?.kind === 'shot' && shot !== undefined && filmFormOf(open, shot, plan) !== null;
   return (
     // Another thing chosen is another panel: it starts at its top.
-    <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} style={EDIT_PANEL_STYLE} data-edit-side>
+    <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} tabIndex={-1} className="ui-focus-ring" style={EDIT_PANEL_STYLE} data-edit-side>
       {trouble?.why === 'unsure' && !inForm ? <div style={{ ...FILM_CARD_STYLE, marginBottom: '0.75rem' }}><Unanswered /></div> : null}
       <UnansweredSound />
       {isJoin ? <JoinPanel placed={shot} before={plan.shots[shot.index - 1]} onAdd={onAdd} />
         : selection?.kind === 'own-sound' && shot ? <OwnSoundPanel placed={shot} />
-          : shot ? <ShotPanel placed={shot} onReplace={onReplace} />
+          : shot ? <ShotPanel placed={shot} tab={tab} onTab={setTab} onReplace={onReplace} />
             : text ? <TextPanel placed={text} />
               : layer ? <LayerPanel placed={layer} />
                 : sound ? <SoundPanel placed={sound} onReplace={onReplaceSound} />
