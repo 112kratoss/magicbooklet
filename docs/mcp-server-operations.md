@@ -1355,7 +1355,8 @@ credit, publishes or deletes an edit.
   A creation with no file now is named (`NOT_READY` while it is made or stored, `NOT_FOUND` where it failed or
   was removed), of those the film shows or lets be heard. What only the files can say ends the request with
   the same advice: a clip in HDR or see-through (`not_made_here`), and more on the screen at once than there
-  is memory for (`too_heavy`: seven clips of 1080p, or two at 4K).
+  is memory for, or more to bring out of Storage than a film may (`too_heavy`: over seven clips of 1080p at once, or
+  over two at 4K; or 8 GB in all, which only large clips cut to and fro come to).
 - **It is cut by its first clip's rate** where the edit does not say one, as the page would cut it: an edit an
   agent made and nobody opened has none yet, and a clip of 24 pictures a second stays at 24.
 - **It is made in runs.** `make_film` writes one row of `video_edit_film_requests`, with a copy of the edit as
@@ -1380,7 +1381,7 @@ credit, publishes or deletes an edit.
   further ten, and every look into the library counts as the creator's own do
   (`OWNER_GENERATIONS_READ_RATE_LIMIT`). Films: one at a time an account, 20 a UTC day (`VIDEO_EDIT_FILM_LIMITS`), and 40
   a day for the whole site (`VIDEO_EDIT_FILM_DAY_LIMIT`), which bounds what they may cost: at most about 2
-  dollars of processor and 4 of reading the clips out of Storage.
+  dollars of processor, and what the clips cost to read out of Storage, mostly under 2 and at worst some 29.
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
   from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 

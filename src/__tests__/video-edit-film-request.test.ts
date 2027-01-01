@@ -28,7 +28,7 @@ const row = (over: Record<string, unknown> = {}) => ({ id: REQUEST, user_id: USE
 const creationsThere = ({ states = {}, rate = 30 }: { states?: Record<string, FilmCreationState>; rate?: number | 'away' } = {}) => vi.fn(async (): Promise<FilmCreations> => ({
   stateOf: (id) => states[id] ?? 'ready',
   fileOf: () => ({ link: 'x', userId: USER, kind: 'video' }),
-  secondsOf: async () => 5,
+  measure: async () => ({ seconds: 5, bytes: 9 }),
   picturesASecondOf: async () => { if (rate === 'away') throw new FilmStorageAway('away'); return rate; },
 }));
 

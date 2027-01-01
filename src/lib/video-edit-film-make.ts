@@ -12,7 +12,7 @@ import { mediaEncoderCommand } from '@/lib/media-encoder-limit';
 import { createMediaScratchWorkspace } from '@/lib/staging-workspace';
 import { cardInk, sourceKey, type VideoEditDoc, type VideoEditSource } from '@/lib/video-edit-doc';
 import { filmReads, filmToWrite, planEditExport, type EditExportPlan, type EditExportSettings } from '@/lib/video-edit-export-plan';
-import { FilmRefusedByFiles, packedPictures, plainColour, readClip, readSound, readStill, type ClipPictures, type FilmFile } from '@/lib/video-edit-film-files';
+import { clearWorkspace, FilmRefusedByFiles, packedPictures, plainColour, readClip, readSound, readStill, type ClipPictures, type FilmFile } from '@/lib/video-edit-film-files';
 import type { EditLookMaker } from '@/lib/video-edit-look';
 import { finishMix, lieOf, SOUND_RATE, soundsOf } from '@/lib/video-edit-mix';
 import { settleSources } from '@/lib/video-edit-ops';
@@ -64,6 +64,8 @@ export interface FilmFiles {
   secondsOf(source: VideoEditSource): Promise<number>;
   /** One will be asked for soon: it may be brought while something else is at work. Nobody waits for it. */
   coming?(source: VideoEditSource): void;
+  /** How large each is, as far as it has been measured, and how much of what nobody holds is kept here for a shot that comes back to it. */
+  weight?: { bytesOf(source: VideoEditSource): number; keeps: number };
   /** Nothing more is asked for: what still lies here may go, and make room for the film. */
   clear(): Promise<void>;
 }
@@ -107,6 +109,39 @@ async function planFilm({ doc: asked, settings, files }: FilmAsked): Promise<{ h
   const plan = planOnPictures(planVideoEdit(filmToWrite(doc, settings.captions !== false)), size.fps);
   if (size.frames < 1 || plan.shots.length === 0) throw new Error('There is no film in this edit.');
   return { heard, size, plan };
+}
+
+/**
+ * What a film may bring here of its files, in all. Each byte is paid for, and a film that goes to and fro between
+ * two clips of 250 MB brings one of them at every cut: some 60 GB for 250 cuts. Two hundred and fifty cuts among ten
+ * clips of 40 MB, in any order, are under this.
+ */
+const MOST_BROUGHT = 8_000_000_000;
+
+/** What a film brings here: for its pictures whenever it comes to a file that no longer lies here, and for its sound each file once. */
+export function bytesBrought({ plan, heard, weight: { bytesOf, keeps } }: { plan: VideoEditPlan; heard: VideoEditPlan; weight: NonNullable<FilmFiles['weight']> }): number {
+  let brought = 0;
+  const here = new Map<string, { bytes: number; until: number; used: number }>();
+  const seen = [...plan.shots.map(({ shot, start, end }) => ({ item: shot, start, end })), ...plan.layers].sort((one, other) => one.start - other.start);
+  seen.forEach(({ item: { source, media }, start, end }, turn) => {
+    const key = sourceKey(source);
+    // A picture is read once and let go of; a clip is held for as long as it is seen.
+    const until = media === 'clip' ? end : start;
+    const known = here.get(key);
+    if (!known) {
+      const idle = [...here].filter(([, one]) => one.until <= start).sort(([, one], [, other]) => one.used - other.used);
+      let lying = idle.reduce((sum, [, { bytes }]) => sum + bytes, 0);
+      for (const [name, { bytes }] of idle) {
+        if (lying <= keeps) break;
+        lying -= bytes;
+        here.delete(name);
+      }
+      brought += bytesOf(source);
+    }
+    here.set(key, { bytes: bytesOf(source), until: Math.max(until, known?.until ?? 0), used: turn });
+  });
+  for (const source of new Map(soundsOf(heard).map((sound) => [sourceKey(sound.source), sound.source])).values()) brought += bytesOf(source);
+  return brought;
 }
 
 /** An ffmpeg that writes one file out of what is written to it, and is never waited for without end. */
@@ -198,8 +233,10 @@ const NO_LOOKS: EditLookMaker = { apply: () => { throw new Error('A colour look 
  */
 export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked }: FilmAsked & { from?: number; isTimeUp?: () => boolean }): Promise<{ size: EditExportPlan; piece: Buffer; next: number }> {
   const { files, mayGoOn, writerWaitMs = WRITER_WAIT_MS } = asked;
-  const { size, plan } = await planFilm(asked);
+  const { size, plan, heard } = await planFilm(asked);
   if (from >= size.frames) throw new Error('There is no picture left to make.');
+  // Once, before there is anything to lose.
+  if (from === 0 && files.weight && bytesBrought({ plan, heard, weight: files.weight }) > MOST_BROUGHT) throw new FilmRefusedByFiles('too_heavy', 'The film would bring too much here.');
   const end = Math.min(size.frames, from + MOST_PICTURES_A_PIECE);
   const maxBytes = roomFor(size.videoBits, (end - from) / size.fps, 1);
   const workspace = await createMediaScratchWorkspace(maxBytes);
@@ -280,14 +317,18 @@ export async function makeFilmPiece({ from = 0, isTimeUp = () => false, ...asked
       clip.letGo();
     }
     painter.dispose();
-    await workspace.cleanup();
+    await clearWorkspace(workspace);
   }
 }
 
-/** Files of sounds that are fetched ahead of their turn. */
+/** Files of sounds that are brought ahead of their turn. */
 const SOUNDS_AHEAD = 4;
 
-/** The film's whole sound, a left and a right channel: each sound where the browser's mixer puts it. Null for a film with none. */
+/**
+ * The film's whole sound, a left and a right channel: each sound where the browser's mixer puts it. Null for a
+ * film with none. File by file and not in the film's order, which makes no difference to a sum: a clip that was cut
+ * into forty shots is brought here once.
+ */
 export async function mixFilm(plan: VideoEditPlan, files: FilmFiles, forTheWeb: boolean, onSound: () => void = () => {}): Promise<Float32Array[] | null> {
   const mix = [0, 1].map(() => new Float32Array(Math.max(1, Math.ceil(plan.length * SOUND_RATE))));
   let heard = false;
@@ -295,13 +336,10 @@ export async function mixFilm(plan: VideoEditPlan, files: FilmFiles, forTheWeb: 
     const lie = lieOf({ start, end, momentAt, volumeAt, pitch });
     return lie ? [{ source, pitch, joined, ...lie }] : [];
   });
-  for (const [index, { source, pitch, joined, first, length, from, to, place, asItIs, volumes }] of laid.entries()) {
-    onSound();
-    // Most of a sound's time is its file's way here: the next ones come while this one is read.
-    for (const { source: next } of laid.slice(index + 1, index + 1 + SOUNDS_AHEAD)) files.coming?.(next);
-    const file = await files.hold(source);
-    const sound = await readSound(file, from, to, SOUND_RATE).finally(file.letGo);
-    if (!sound || sound.every((side) => side.every((sample) => sample === 0))) continue;
+  const byFile = [...Map.groupBy(laid, ({ source }) => sourceKey(source)).values()];
+  const mixIn = async (file: FilmFile, { pitch, joined, first, length, from, to, place, asItIs, volumes }: (typeof laid)[number]) => {
+    const sound = await readSound(file, from, to, SOUND_RATE);
+    if (!sound || sound.every((side) => side.every((sample) => sample === 0))) return;
     const played = asItIs ? sound : playSound(sound, { length, place, pitch }, SOUND_RATE);
     softenEnds(played, SOUND_RATE, { start: !(asItIs && joined?.start), end: !(asItIs && joined?.end) });
     // How loud it is goes in a straight line from each step to the next, as the browser's mixer has it.
@@ -316,6 +354,20 @@ export async function mixFilm(plan: VideoEditPlan, files: FilmFiles, forTheWeb: 
       }
     });
     heard = true;
+  };
+  for (const [index, sounds] of byFile.entries()) {
+    onSound();
+    // Most of a sound's time is its file's way here: the next ones come while this one is read.
+    for (const [{ source: next }] of byFile.slice(index + 1, index + 1 + SOUNDS_AHEAD)) files.coming?.(next);
+    const file = await files.hold(sounds[0].source);
+    try {
+      for (const sound of sounds) {
+        onSound();
+        await mixIn(file, sound);
+      }
+    } finally {
+      file.letGo();
+    }
   }
   if (!heard) return null;
   finishMix(mix, forTheWeb);
@@ -367,6 +419,6 @@ export async function joinFilm({ pieces, ...asked }: FilmAsked & { pieces: Reado
       throw error;
     }
   } finally {
-    await workspace.cleanup();
+    await clearWorkspace(workspace);
   }
 }

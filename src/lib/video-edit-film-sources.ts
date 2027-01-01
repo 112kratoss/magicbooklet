@@ -69,8 +69,8 @@ export interface FilmCreations {
   stateOf(id: string): FilmCreationState;
   /** Where its file is, and the account whose folder holds it. Throws `FilmFileMissing` where there is none to use. */
   fileOf(id: string): { link: string; userId: string; kind: 'video' | 'audio' | 'image' };
-  /** How long it is, by its header alone: a film's clips together are a lot to bring here only to be measured. */
-  secondsOf(id: string): Promise<number>;
+  /** How long it is and how large its file is, by its header alone: a film's clips together are a lot to bring here only to be measured. */
+  measure(id: string): Promise<{ seconds: number; bytes: number }>;
   /** How many pictures a second a clip has, on the average, by its header alone. 0 where it cannot be told. */
   picturesASecondOf(id: string): Promise<number>;
 }
@@ -115,7 +115,7 @@ export async function readFilmCreations({ serviceClient, userId, ids }: { servic
   return {
     stateOf: (id) => stateOfRow(rowOf(id)),
     fileOf,
-    secondsOf: (id) => byHeader(id, (input) => input.computeDuration()),
+    measure: (id) => byHeader(id, async (input) => ({ seconds: await input.computeDuration(), bytes: (await input.source.getSizeOrNull()) ?? 0 })),
     picturesASecondOf: (id) => byHeader(id, async (input) => (await (await input.getPrimaryVideoTrack())?.computePacketStats(100, { metadataOnly: true }))?.averagePacketRate ?? 0),
   };
 }

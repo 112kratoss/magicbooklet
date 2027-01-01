@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, closeSync, openSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -11,9 +12,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { HLS } from 'mediabunny';
 
 import { createVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
-import { FilmRefusedByFiles, fileSeconds, packedPictures, readClip, readSound } from '@/lib/video-edit-film-files';
-import { joinFilm, makeFilmPiece, type FilmFiles } from '@/lib/video-edit-film-make';
+import { createMediaScratchWorkspace } from '@/lib/staging-workspace';
+import { clearWorkspace, FilmRefusedByFiles, fileSeconds, packedPictures, readClip, readSound } from '@/lib/video-edit-film-files';
+import { bytesBrought, joinFilm, makeFilmPiece, type FilmFiles } from '@/lib/video-edit-film-make';
 import { FILM_FILE_FORMATS, readFilmCreations } from '@/lib/video-edit-film-sources';
+import { planVideoEdit } from '@/lib/video-edit-time';
 import { addLayer, addShots, addSound, type NewVisual, type VideoEditChange } from '@/lib/video-edit-ops';
 import { getFfmpegPath } from '@/lib/video-poster';
 
@@ -73,6 +76,21 @@ async function numbersAt(name: string, moments: number[]): Promise<number[]> {
   return got;
 }
 
+/** Storage as one address that gives these bytes, whole or in part, whatever they are. */
+async function storageOf(bytes: Buffer) {
+  const server = createServer((request, response) => {
+    const [, from = '0', to = ''] = /bytes=(\d+)-(\d*)/u.exec(request.headers.range ?? '') ?? [];
+    const end = to ? Math.min(Number(to), bytes.length - 1) : bytes.length - 1;
+    response.writeHead(request.headers.range ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - Number(from) + 1, 'content-range': `bytes ${from}-${end}/${bytes.length}` });
+    response.end(bytes.subarray(Number(from), end + 1));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const rows = [{ id: id(1), user_id: USER, output_url: `generated_videos/${USER}/clip.mp4`, status: 'succeeded', category: 'video', moderation_removed_at: null }];
+  const query = { select: () => query, eq: async () => ({ data: [], error: null }), in: (column: string) => (column === 'id' ? Promise.resolve({ data: rows, error: null }) : query) };
+  const serviceClient = { from: () => query, storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/clip.mp4` }, error: null }) }) } } as never;
+  return { creations: await readFilmCreations({ serviceClient, userId: USER, ids: [id(1)] }), close: () => server.close() };
+}
+
 describe('a file that names other files', () => {
   it('is none a film reads: no address in it is asked for, from afar or from here', async () => {
     expect(FILM_FILE_FORMATS).not.toContain(HLS);
@@ -81,20 +99,10 @@ describe('a file that names other files', () => {
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
     const there = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
     const playlist = Buffer.from(`#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI="${there}/key"\n#EXTINF:2.0,\n${there}/part.ts\n#EXT-X-ENDLIST\n`);
-    const storage = createServer((request, response) => {
-      const [, from = '0', to = ''] = /bytes=(\d+)-(\d*)/u.exec(request.headers.range ?? '') ?? [];
-      const end = to ? Math.min(Number(to), playlist.length - 1) : playlist.length - 1;
-      response.writeHead(request.headers.range ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': end - Number(from) + 1, 'content-range': `bytes ${from}-${end}/${playlist.length}` });
-      response.end(playlist.subarray(Number(from), end + 1));
-    });
-    await new Promise<void>((resolve) => storage.listen(0, '127.0.0.1', resolve));
-    const rows = [{ id: id(1), user_id: USER, output_url: `generated_videos/${USER}/trap.mp4`, status: 'succeeded', category: 'video', moderation_removed_at: null }];
-    const query = { select: () => query, eq: async () => ({ data: [], error: null }), in: (column: string) => (column === 'id' ? Promise.resolve({ data: rows, error: null }) : query) };
-    const serviceClient = { from: () => query, storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: `http://127.0.0.1:${(storage.address() as AddressInfo).port}/trap.mp4` }, error: null }) }) } } as never;
+    const { creations, close } = await storageOf(playlist);
     try {
-      const creations = await readFilmCreations({ serviceClient, userId: USER, ids: [id(1)] });
       expect(creations.stateOf(id(1))).toBe('ready');
-      await expect(creations.secondsOf(id(1))).rejects.toThrow();
+      await expect(creations.measure(id(1))).rejects.toThrow();
       await expect(creations.picturesASecondOf(id(1))).rejects.toThrow();
       // The same file once it lies in the scratch space, where it could name another one of this machine.
       await writeFile(at('trap.mp4'), `#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n${at('moving.mp4')}\n#EXT-X-ENDLIST\n`);
@@ -104,7 +112,7 @@ describe('a file that names other files', () => {
       expect(asked).toEqual([]);
     } finally {
       other.close();
-      storage.close();
+      close();
     }
   }, 30_000);
 });
@@ -181,12 +189,78 @@ describe('a film made here', () => {
     expect((await makeFilmPiece({ doc: two, files: filesOf(names), ...asked })).next).toBe(3);
   }, 30_000);
 
+  it('brings each file once for the sound, however often its clip was cut', async () => {
+    const doc = of(addShots(createVideoEditDoc('To and fro', '16:9'), Array.from({ length: 6 }, (_, n) => clip(1 + (n % 2), 1)), 0));
+    const names = { [id(1)]: 'moving.mp4', [id(2)]: 'moving.mp4' };
+    const files = filesOf(names);
+    const { piece } = await makeFilmPiece({ doc, files, ...asked });
+    const held: string[] = [];
+    const { hold } = files;
+    files.hold = (source) => { held.push(source.id); return hold(source); };
+    await joinFilm({ doc, files, ...asked, pieces: [async () => piece] });
+    expect(held).toEqual([id(1), id(2)]);
+    expect(taken).toBe(0);
+  }, 30_000);
+
+  it('is not begun where it would bring more here than a film may', async () => {
+    const MB = 1_000_000;
+    const cutsOf = (clips: number, cuts = 250) => of(addShots(createVideoEditDoc('Cuts', '16:9'), Array.from({ length: cuts }, (_, n) => clip(1 + ((n * 7) % clips), 1)), 0));
+    const brought = (doc: VideoEditDoc, each: number, keeps = 120 * MB) => bytesBrought({ plan: planVideoEdit(doc), heard: planVideoEdit(doc), weight: { keeps, bytesOf: () => each } }) / MB;
+    // To and fro between two that do not both fit: one of them at every cut, and each once for its sound.
+    expect(brought(cutsOf(2), 250 * MB)).toBe(252 * 250);
+    // Two that do: twice each, in all.
+    expect(brought(cutsOf(2), 50 * MB)).toBe(4 * 50);
+    // One clip in forty parts lies here from the first to the last.
+    expect(brought(cutsOf(1, 40), 250 * MB)).toBe(2 * 250);
+
+    const files = (each: number) => filesOf({}, { secondsOf: async () => 1, weight: { keeps: 120 * MB, bytesOf: () => each } });
+    await expect(makeFilmPiece({ doc: cutsOf(2), files: files(250 * MB), ...asked })).rejects.toMatchObject({ why: 'too_heavy' });
+    // Ten of 40 MB, cut 250 times, is a film as people make them: it is begun, and here finds no files.
+    expect(brought(cutsOf(10), 40 * MB)).toBeGreaterThan(7_000);
+    await expect(makeFilmPiece({ doc: cutsOf(10), files: files(30 * MB), ...asked })).rejects.not.toMatchObject({ why: 'too_heavy' });
+    // A later run does not ask: it has pictures to lose.
+    await expect(makeFilmPiece({ doc: cutsOf(2), files: files(250 * MB), ...asked, from: 30 })).rejects.not.toMatchObject({ why: 'too_heavy' });
+  }, 30_000);
+
+  it('knows what a file weighs from its header', async () => {
+    const bytes = await readFile(at('moving.mp4'));
+    const { creations, close } = await storageOf(bytes);
+    try {
+      expect(await creations.measure(id(1))).toEqual({ seconds: expect.closeTo(2, 1), bytes: bytes.length });
+      expect(await creations.picturesASecondOf(id(1))).toBeCloseTo(30, 0);
+    } finally {
+      close();
+    }
+  }, 30_000);
+
   it('waits for a piece that is long on its way, and does not take its encoder to be stuck', async () => {
     const doc = of(addShots(createVideoEditDoc('Slow', '16:9'), [clip(1, 2)], 0));
     const files = filesOf({ [id(1)]: 'moving.mp4' });
     const { piece } = await makeFilmPiece({ doc, files, ...asked });
     const { film } = await joinFilm({ doc, files, ...asked, writerWaitMs: 200, pieces: [async () => { await new Promise((resolve) => setTimeout(resolve, 900)); return piece; }] });
     expect(film.length).toBeGreaterThan(piece.length);
+  }, 30_000);
+
+  it('is not lost to a workspace that is read for a moment after it was done with', async () => {
+    // A program that was given the lease has it for as long as it runs.
+    const readFor = async (seconds: number) => {
+      const workspace = await createMediaScratchWorkspace(1024);
+      await writeFile(path.join(workspace.mediaDirectory, 'piece.mp4'), 'x');
+      const reader = spawn('sleep', [String(seconds)], { stdio: ['ignore', 'ignore', 'ignore', workspace.readerLeaseFd] });
+      await once(reader, 'spawn');
+      return { workspace, folder: path.dirname(workspace.mediaDirectory), ended: once(reader, 'close') };
+    };
+    const plain = await readFor(0.2);
+    await expect(plain.workspace.cleanup()).rejects.toMatchObject({ code: 'EBUSY' });
+    await plain.ended;
+    await plain.workspace.cleanup();
+    const cleared = await readFor(0.2);
+    await clearWorkspace(cleared.workspace);
+    await expect(stat(cleared.folder)).rejects.toMatchObject({ code: 'ENOENT' });
+    // Anything else that goes wrong is said.
+    await expect(clearWorkspace({ cleanup: async () => { throw new Error('no disk'); } })).rejects.toThrow('no disk');
+    // And one that stays busy is the sweep's.
+    await expect(clearWorkspace({ cleanup: async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } })).resolves.toBeUndefined();
   }, 30_000);
 
   it('fetches the next sounds while it reads one', async () => {

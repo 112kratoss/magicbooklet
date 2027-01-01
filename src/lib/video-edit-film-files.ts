@@ -5,6 +5,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createCanvas } from '@napi-rs/canvas';
 import { EncodedPacketSink, FilePathSource, Input } from 'mediabunny';
 
+import { logBackendWarning } from '@/lib/backend-logger';
 import sharp from '@/lib/image-decoder';
 import { LOCAL_VIDEO_INPUT_OPTIONS, REFERENCE_MEDIA_DEMUXERS, VIDEO_DEMUXERS } from '@/lib/media-demuxers';
 import { FILM_FILE_FORMATS } from '@/lib/video-edit-film-sources';
@@ -26,6 +27,27 @@ export interface FilmFile {
 
 /** ffmpeg takes a few hundredths of a second over a picture. One that is stuck would hold the film until the platform ends the whole function. */
 const READER_WAIT_MS = 30_000;
+
+/** The pauses before a workspace that was busy is cleared again. */
+const CLEAR_AGAIN_MS = [20, 100, 400, 1_000] as const;
+
+/**
+ * Gives a workspace's room back. One is busy for a moment where another that is being made looks at it just as it
+ * is let go of (`outstandingCapacity`, staging-workspace.ts), or where a program still has its lease. What it held
+ * is done with by then, so that is no reason to lose a film. Where it stays busy, the next sweep clears it.
+ */
+export async function clearWorkspace({ cleanup }: { cleanup(): Promise<void> }): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await cleanup();
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'EBUSY') throw error;
+      const wait = CLEAR_AGAIN_MS[tries];
+      if (wait === undefined) return logBackendWarning('film_workspace_left_to_the_sweep', { error });
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
 
 /** Something in the film that only its creator's own computer can make, or that is more than there is room for here: known once its files were opened. */
 export class FilmRefusedByFiles extends Error {

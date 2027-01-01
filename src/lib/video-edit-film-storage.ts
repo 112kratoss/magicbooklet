@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MediaEditInputError, withOwnedStoredMedia } from '@/lib/media-edit';
 import { createMediaScratchWorkspace, StagingCapacityError } from '@/lib/staging-workspace';
 import { sourceKey, type VideoEditDoc, type VideoEditSource, type VideoEditStock } from '@/lib/video-edit-doc';
-import { fileSeconds, type FilmFile } from '@/lib/video-edit-film-files';
+import { clearWorkspace, fileSeconds, type FilmFile } from '@/lib/video-edit-film-files';
 import type { FilmFiles } from '@/lib/video-edit-film-make';
 import { FILM_PIECES_BUCKET } from '@/lib/video-edit-film-pieces';
 import { FILM_CREATION_BUCKETS, FilmFileMissing, FilmStorageAway, creationsOfEdit, readFilmCreations } from '@/lib/video-edit-film-sources';
@@ -23,6 +23,8 @@ import { makeStock, STOCK_RATE, STOCK_SECONDS } from '@/lib/video-edit-stock';
 
 /** What may lie here unused, for a shot that comes back to its clip. The function's disk is 512 MB, with the film on it. */
 const KEPT_BYTES = 120 * 1024 * 1024;
+/** What a file is taken to weigh that nothing has measured: a picture, as its model makes it. */
+const UNMEASURED_BYTES = 10 * 1024 * 1024;
 const MEASURED_AT_ONCE = 8;
 /** The pauses before a file that did not come is asked for again. */
 const AGAIN_MS = [1_000, 4_000] as const;
@@ -37,9 +39,9 @@ async function fileOfBytes(bytes: Uint8Array, name: string): Promise<{ file: Fil
     const to = path.join(workspace.mediaDirectory, name);
     await writeFile(to, bytes);
     await workspace.seal();
-    return { file: { path: to, leaseFd: workspace.readerLeaseFd }, end: workspace.cleanup };
+    return { file: { path: to, leaseFd: workspace.readerLeaseFd }, end: () => clearWorkspace(workspace) };
   } catch (error) {
-    await workspace.cleanup();
+    await clearWorkspace(workspace);
     throw error;
   }
 }
@@ -154,7 +156,7 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
 
   let measuring = 0;
   const waiting: Array<() => void> = [];
-  const measured = new Map<string, number>();
+  const measured = new Map<string, { seconds: number; bytes: number }>();
 
   return {
     hold,
@@ -164,23 +166,26 @@ export async function openFilmFiles({ serviceClient, userId, doc, pause = (ms) =
       if (source.kind === 'stock') return STOCK_SECONDS[source.id.slice('stock-'.length) as VideoEditStock];
       const key = sourceKey(source);
       const before = measured.get(key);
-      if (before !== undefined) return before;
+      if (before) return before.seconds;
       if (measuring >= MEASURED_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
       measuring += 1;
       try {
-        const seconds = await creations.secondsOf(source.id).catch(async (error: unknown) => {
+        const facts = await creations.measure(source.id).catch(async (error: unknown) => {
           if (error instanceof FilmFileMissing) throw error;
           // A file that does not say from afar is brought here and asked.
           const file = await hold(source);
-          return fileSeconds(file).catch(() => { throw new FilmFileMissing(source.id, 'A creation of the film cannot be read.'); }).finally(file.letGo);
+          const bytes = kept.get(key)?.bytes ?? 0;
+          const seconds = await fileSeconds(file).catch(() => { throw new FilmFileMissing(source.id, 'A creation of the film cannot be read.'); }).finally(file.letGo);
+          return { seconds, bytes };
         });
-        measured.set(key, seconds);
-        return seconds;
+        measured.set(key, facts);
+        return facts.seconds;
       } finally {
         measuring -= 1;
         waiting.shift()?.();
       }
     },
+    weight: { keeps: KEPT_BYTES, bytesOf: (source) => (source.kind === 'creation' ? measured.get(sourceKey(source))?.bytes || UNMEASURED_BYTES : 0) },
     clear: () => makeRoom(-1),
     async close() {
       isClosed = true;

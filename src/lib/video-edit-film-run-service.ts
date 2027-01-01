@@ -59,8 +59,10 @@ const GIVEN_BACK_MS = 20_000;
  * (`VIDEO_EDIT_FILM_LIMITS.perDay`), which bounds a creator and not the site. The longest film there may
  * be is about twenty minutes of one processor, so the most a day can come to is some 13 hours of it: about
  * 2 US dollars at Mumbai's published rates of 2026-12-24 (0.14 an hour, 0.0116 a GB-hour, 2 GB). What is read
- * out of Storage comes on top: each run reads the clips it shows, and the last one all of them again for their
- * sound, so the longest film is about a gigabyte, and such a day some 4 dollars more at 0.09 a gigabyte.
+ * out of Storage comes on top, at 0.09 a gigabyte: a clip comes here whenever the film comes back to it and it no
+ * longer lies here, and once more for its sound. A film of ten clips is mostly under half a gigabyte, so a day of
+ * them is under 2 dollars. None may bring more than 8 GB (`MOST_BROUGHT`, video-edit-film-make.ts), which bounds
+ * the worst day at some 29.
  */
 export const VIDEO_EDIT_FILM_DAY_LIMIT = { scope: 'video-edit-film:site', limit: 40, windowSeconds: 24 * 60 * 60 } as const;
 
