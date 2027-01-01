@@ -30,6 +30,8 @@ vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children }: MockProps) => React.createElement('keyboard-area', null, children),
   KeyboardInsetScrollView: ({ children }: MockProps) => React.createElement('scroll', null, children),
 }));
+vi.mock('../assets/images/manga-look-anime.jpg', () => ({ default: {} }));
+vi.mock('../assets/images/manga-look-film-3d.jpg', () => ({ default: {} }));
 vi.mock('@/components/media-preview', () => ({ MediaPreview: () => null }));
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
@@ -54,7 +56,7 @@ vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number)
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 0 }) }));
 
 import { MangaToAnimeScreen } from '../components/manga-to-anime-screen';
-import { MANGA_NOTE_PLACEHOLDER, MANGA_PAGES_HINT } from '../lib/manga-to-anime-policy/manga-to-anime-policy';
+import { MANGA_LANGUAGES, MANGA_NOTE_PLACEHOLDER, MANGA_PAGES_HINT } from '../lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const RUN = { id: 'run-1', template: 'manga-to-anime', aspectRatio: '3:4', status: 'writing', stageLabel: 'Reading your pages', idea: '', settings: { durationSeconds: 10, quality: '480p' }, quotedCredits: 100 };
 const asset = (fileName: string) => ({ uri: `file:///${fileName}`, mimeType: 'image/png', fileName, fileSize: 10 });
@@ -66,7 +68,8 @@ describe('Manga to anime in the app', () => {
   const press = (action: () => unknown) => renderer.act(async () => { await action(); });
   const make = () => hosts('primary-button')[0].props as { label: string; disabled?: boolean; onPress: () => void };
   const says = (words: string) => hosts('text').some((node) => node.props.children === words);
-  const shown = () => hosts('image').map((node) => (node.props.source as { uri: string }).uri);
+  /** The pages' own pictures: the looks' ship with the app and have no address. */
+  const shown = () => hosts('image').flatMap((node) => { const { uri } = node.props.source as { uri?: string }; return uri ? [uri] : []; });
   const addPages = async (...names: string[]) => {
     media.pickMediaList.mockResolvedValueOnce(names.map(asset));
     await press(() => hosts('secondary-button').find((node) => node.props.label === 'Pages')!.props.onPress());
@@ -90,7 +93,7 @@ describe('Manga to anime in the app', () => {
   it('is one box: an optional note, a button for pages and the settings chip', () => {
     expect(hosts('text-input')).toHaveLength(1);
     expect(hosts('text-input')[0].props).toMatchObject({ accessibilityLabel: 'Note', placeholder: MANGA_NOTE_PLACEHOLDER });
-    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['Pages', '10 s · 480p']);
+    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['Pages', '10 s · 480p', 'Japanese']);
     expect(says(MANGA_PAGES_HINT)).toBe(true);
     expect(make()).toMatchObject({ label: 'Make it · 100 credits', disabled: true });
   });
@@ -110,11 +113,34 @@ describe('Manga to anime in the app', () => {
     });
   });
 
+  it('opens on the 3D film, and makes the scene in the look that is picked', async () => {
+    const looks = () => hosts('pressable').filter((node) => node.props.accessibilityRole === 'radio').map(({ props }) => [props.accessibilityLabel, (props.accessibilityState as { checked: boolean }).checked]);
+    expect(looks()).toEqual([['3D film', true], ['Anime', false]]);
+    await press(() => pressable('Anime').props.onPress());
+    expect(looks()).toEqual([['3D film', false], ['Anime', true]]);
+    await addPages('1.png');
+    await press(() => make().onPress());
+    expect(api.startAnimeStudioRun.mock.calls[0][0]).toMatchObject({ look: 'anime' });
+  });
+
+  it('opens on Japanese, and has the scene spoken in the language picked from its menu', async () => {
+    const chip = (label: string) => hosts('secondary-button').find((node) => node.props.accessibilityLabel === `Spoken language, ${label}`)!;
+    await press(() => chip('Japanese').props.onPress());
+    const { title, actions } = sheets.showActionSheet.mock.calls.at(-1)![0] as { title: string; actions: SheetAction[] };
+    expect(title).toBe('Spoken language');
+    expect(actions.map(({ label }) => label.replace(/^✓ /, ''))).toEqual(MANGA_LANGUAGES.map(({ name }) => name));
+    await press(() => actions.find(({ label }) => label === 'Korean')!.onPress!());
+    expect(chip('Korean').props.label).toBe('Korean');
+    await addPages('1.png');
+    await press(() => make().onPress());
+    expect(api.startAnimeStudioRun.mock.calls[0][0]).toMatchObject({ language: 'ko' });
+  });
+
   it('keeps four pages, says which were left out, and stops offering more', async () => {
     await addPages('1.png', '2.png', '3.png', '4.png', '5.png');
     expect(shown()).toHaveLength(4);
     expect(says('A clip takes 4 pages. The last one was left out.')).toBe(true);
-    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['10 s · 480p']);
+    expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['10 s · 480p', 'Japanese']);
   });
 
   // Each page holds 250 MB of the account's 1 GB until it has landed, whatever its own size.

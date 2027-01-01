@@ -7,6 +7,7 @@ import { AppText } from '@/components/ui';
 import {
   studioCreditsLine,
   studioRunClock,
+  studioSceneShape,
   studioStepPrice,
   type AnimeStudioRunView,
   type StudioUpdate,
@@ -17,6 +18,11 @@ import { useAppTheme } from '@/lib/theme-context';
 
 /** The width of a step's time, which what is under its words starts after. */
 const TIME_WIDTH = 40;
+
+/** How tall a scene is drawn: a wide one as a strip, a tall one high enough to be watched where it is. */
+export function studioSceneHeight(aspectRatio: string): number {
+  return studioSceneShape(aspectRatio).tall ? 420 : 200;
+}
 
 /**
  * What a scene's making tells the person, step by step (owner, 2026-12-27): when, what was done, the
@@ -94,7 +100,8 @@ function Step({ update, time, latest, media, sceneHeight, tall }: {
         media.kind === 'video'
           ? <MediaPreview url={media.url} kind="video" height={sceneHeight} />
           // A tall picture cut to fill the card would lose its head and feet: it is drawn whole, as its clip is.
-          : <MediaPreview url={media.url} kind="image" height={sceneHeight} nativeControls={false} letterbox={tall} />
+          // One with a shape of its own, a character's sheet, has somebody at each end of it: whole as well.
+          : <MediaPreview url={media.url} kind="image" height={media.aspectRatio ? studioSceneHeight(media.aspectRatio) : sceneHeight} nativeControls={false} letterbox={tall || media.aspectRatio !== undefined} />
       ) : null}
     </View>
   );

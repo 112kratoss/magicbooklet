@@ -7,7 +7,7 @@ import { Image } from 'expo-image';
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { MediaPreview } from '@/components/media-preview';
 import { NativeMenu } from '@/components/native-menu';
-import { StudioRunSteps } from '@/components/studio-run-steps';
+import { StudioRunSteps, studioSceneHeight } from '@/components/studio-run-steps';
 import {
   AppText,
   Card,
@@ -295,10 +295,6 @@ function RunClock({ startedAt }: { startedAt: string }) {
   );
 }
 
-/** How tall a scene is drawn: a wide one as a strip, a tall one high enough to be watched where it is. */
-const WIDE_SCENE_HEIGHT = 200;
-const TALL_SCENE_HEIGHT = 420;
-
 function RunCard({ run, name, onResume, resuming, resumeError }: {
   run: AnimeStudioRunView;
   name: string;
@@ -309,7 +305,7 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
   const theme = useAppTheme();
   const active = isAnimeStudioRunActive(run.status);
   const { tall } = studioSceneShape(run.aspectRatio);
-  const sceneHeight = tall ? TALL_SCENE_HEIGHT : WIDE_SCENE_HEIGHT;
+  const sceneHeight = studioSceneHeight(run.aspectRatio);
   // Its steps show what each of them made. A run from before they did has its frame on the card.
   const { updates } = run;
   // Android reads the live region of the latest message; VoiceOver is told each new one here.

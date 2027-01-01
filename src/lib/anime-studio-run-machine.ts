@@ -4,8 +4,8 @@
  * what it did; nothing here reads the database, calls a model or spends a credit, so every row of
  * the plan's failure table is a unit test (docs/plans/anime-studio-plan-2026-12-21.md).
  *
- * A run walks writing → drawing (only when it draws its own frame) → filming → succeeded. The first
- * film the provider refuses is sent once more as it is; any other refused try sends the run back to
+ * A run walks writing → drawing (only when it draws its own frame, or its template's pictures) → filming
+ * → succeeded. The first film the provider refuses is sent once more as it is; any other refused try sends the run back to
  * writing with a rewrite, at most twice for the whole run.
  */
 
@@ -27,6 +27,12 @@ export const ANIME_STUDIO_MAX_RESENDS = 2;
  * refused and sent again word for word, four passed.
  */
 export const FILM_JUDGED_AFTER_MS = 60_000;
+
+/**
+ * How often one of the pictures drawn before a film (`StudioRecipe.drawings`) is asked for when the image model
+ * refuses it. It is ours and not the person's, so its words are not written again: the film is made without it.
+ */
+export const MOST_DRAWING_REFUSALS = 2;
 
 export type AnimeStudioStep = 'frame' | 'video';
 
@@ -60,6 +66,11 @@ export type AnimeStudioRunState = Readonly<{
   filmsWithoutRefusedFrame?: boolean;
   /** The frame or the film is made from a photo of a real person (`AnimeStudioScene.photographed`). */
   photographed?: boolean;
+  /**
+   * In a template that draws pictures before its film: how many are still to be made. `frame` is then the
+   * one being drawn, and never the film's first frame.
+   */
+  drawingsLeft?: number;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -89,6 +100,10 @@ export type AnimeStudioAction =
   | { type: 'wait'; step: AnimeStudioStep }
   /** `refused`: a film sent again after a refusal, not after a glitch, which has a count of its own. */
   | { type: 'resend'; step: AnimeStudioStep; refused?: true }
+  /** The picture under way is made, and kept for the film. */
+  | { type: 'keepDrawing' }
+  /** The image model refused the picture under way: it is asked for once more, or left out. */
+  | { type: 'drawingRefused' }
   | { type: 'rewrite'; rewrite: AnimeStudioRewrite }
   | { type: 'advance'; to: 'filming' }
   | { type: 'succeed'; generationId: string }
@@ -217,6 +232,17 @@ function afterFailedTry(
   return rewrite ? { type: 'rewrite', rewrite: { ...rewrite, ...(filmJudged ? { filmJudged } : {}) } } : { type: 'fail', reason: 'refused' };
 }
 
+/** The next thing to do for a run that draws its template's pictures, one after another. */
+function nextDrawingAction(state: AnimeStudioRunState): AnimeStudioAction {
+  const drawing = state.frame;
+  if (!drawing) return state.drawingsLeft ? { type: 'start', step: 'frame' } : { type: 'advance', to: 'filming' };
+  if (drawing.status === 'processing') return { type: 'wait', step: 'frame' };
+  if (drawing.status === 'succeeded') return { type: 'keepDrawing' };
+  const sort = sortGenerationFailure(drawing.errorMessage);
+  if (sort === 'glitch' && state.resendsUsed < ANIME_STUDIO_MAX_RESENDS) return { type: 'resend', step: 'frame' };
+  return sort === 'glitch' || sort === 'final' ? { type: 'fail', reason: 'provider' } : { type: 'drawingRefused' };
+}
+
 /** The next thing to do for a run, from what it holds now. */
 export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAction {
   switch (state.status) {
@@ -224,6 +250,7 @@ export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAc
       // The writer would tell refused words another way, which is the edit this person turned off.
       return state.ideaRefused && state.editIfRefused === false ? { type: 'fail', reason: 'refused' } : { type: 'write' };
     case 'drawing': {
+      if (state.drawingsLeft !== undefined) return nextDrawingAction(state);
       const frame = state.frame;
       if (!frame) return { type: 'start', step: 'frame' };
       if (frame.status === 'processing') return { type: 'wait', step: 'frame' };

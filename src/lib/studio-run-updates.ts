@@ -31,10 +31,15 @@ export function withStudioUpdate(updates: readonly StudioUpdate[], said: string 
 export type StudioScriptTold = Readonly<{
   story: string;
   lines: ReadonlyArray<Readonly<{ speaker: string; words: string; /** The same in English, where it is said in another language. */ meaning?: string }>>;
+  /** What the person gave that is said in it and the clip has no time for. */
+  unsaid?: StudioScriptTold['lines'];
 }>;
 
 /** A picture or a clip a run made, and what it took. */
 export type StudioMade = Readonly<{ generationId: string; credits: number; model: string | null; took: string | null }>;
+
+/** The drawing a step is about: the one under way, or the next to be asked for (`StudioRecipe.drawings`). */
+export type StudioDrawingTold = Readonly<{ told: string; /** Before this step. */ refusals: number; /** Its own shape, where it is not the film's. */ aspectRatio?: string }>;
 
 type StepRow = Pick<AnimeStudioRunRow, 'status' | 'write_try' | 'busy_since' | 'pending_rewrite' | 'duration_seconds'>
   & Partial<Pick<AnimeStudioRunRow, 'frame_try' | 'video_try' | 'unchecked_since'>>;
@@ -43,7 +48,8 @@ type StepRow = Pick<AnimeStudioRunRow, 'status' | 'write_try' | 'busy_since' | '
 export function studioSteps(
   row: StepRow,
   patch: Partial<AnimeStudioRunRow>,
-  made: Readonly<{ script?: StudioScriptTold; frame?: StudioMade; film?: StudioMade }> = {},
+  /** `drawing` is null once a template's drawings are all settled, and not given by a template that draws none. */
+  made: Readonly<{ script?: StudioScriptTold; frame?: StudioMade; film?: StudioMade; drawing?: StudioDrawingTold | null }> = {},
 ): StudioStep[] {
   switch (patch.status) {
     case 'succeeded': return [withMade('Your clip is ready.', 'video', made.film)];
@@ -72,6 +78,8 @@ export function studioSteps(
       ...(patch.writer_charge?.cost ? { credits: patch.writer_charge.cost } : {}),
       ...(details.length ? { details } : {}),
     });
+  } else if (made.drawing && patch.drawings) {
+    said.push(drawingStep(made.drawing, made.frame));
   } else if (patch.video_generation_id === null || patch.frame_generation_id === null) {
     // Sent again as it was: only one the service lost counts against the run's resends.
     const kind = patch.frame_generation_id === null ? 'image' : 'video';
@@ -82,12 +90,20 @@ export function studioSteps(
     });
   }
   if (patch.write_try !== undefined && patch.write_try > row.write_try) said.push({ text: 'The writer did not finish. We are asking again.' });
-  if (row.status === 'drawing' && patch.status === 'filming') said.push(withMade('The first frame is ready.', 'image', made.frame));
-  if (patch.frame_generation_id) said.push({ text: (row.frame_try ?? 0) > 1 ? 'Asking for the first frame again.' : 'Drawing the first frame.' });
+  if (row.status === 'drawing' && patch.status === 'filming' && made.drawing === undefined) said.push(withMade('The first frame is ready.', 'image', made.frame));
+  if (patch.frame_generation_id && made.drawing) said.push({ text: made.drawing.refusals ? `Asking for ${made.drawing.told} again.` : `Drawing ${made.drawing.told}.` });
+  else if (patch.frame_generation_id) said.push({ text: (row.frame_try ?? 0) > 1 ? 'Asking for the first frame again.' : 'Drawing the first frame.' });
   if (patch.video_generation_id) said.push({ text: (row.video_try ?? 0) > 1 ? 'Asking for the film again.' : `Filming all ${row.duration_seconds} seconds. This usually takes a few minutes.` });
   if (patch.busy_since && !row.busy_since) said.push({ text: 'The studio is busy. We are waiting for our turn.' });
   if (patch.unchecked_since && !row.unchecked_since) said.push({ text: 'Our check of the picture did not go through. We are trying it again.' });
   return said;
+}
+
+/** A drawing that is made, with the picture itself, or that the image model turned down. */
+function drawingStep({ told, refusals, aspectRatio }: StudioDrawingTold, made: StudioMade | undefined): StudioStep {
+  if (!made) return { text: refusals ? `The image model turned down ${told} again. We are going on without it.` : `The image model turned down ${told}. We are asking once more.` };
+  const step = withMade(`${told[0].toUpperCase()}${told.slice(1)} is ready.`, 'image', made);
+  return aspectRatio && step.media ? { ...step, media: { ...step.media, aspectRatio } } : step;
 }
 
 function withMade(text: string, kind: 'image' | 'video', made: StudioMade | undefined): StudioStep {
@@ -107,12 +123,14 @@ function withMade(text: string, kind: 'image' | 'video', made: StudioMade | unde
 /** The story, and every line with what it means: the person hears it in a language they may not speak. */
 function scriptDetails(script: StudioScriptTold | undefined): Array<{ label: string; text: string }> {
   if (!script) return [];
-  const lines = script.lines.map(({ speaker, words, meaning }) => (
+  const told = (all: StudioScriptTold['lines']) => all.map(({ speaker, words, meaning }) => (
     `${speaker}: ${words}${meaning && meaning.toLowerCase() !== words.toLowerCase() ? ` (${meaning})` : ''}`
   ));
+  const [lines, unsaid] = [told(script.lines), told(script.unsaid ?? [])];
   return [
     ...(script.story.trim() ? [{ label: 'The story', text: script.story.trim() }] : []),
     ...(lines.length ? [{ label: 'What they say', text: lines.join('\n') }] : []),
+    ...(unsaid.length ? [{ label: 'Not said, for time', text: unsaid.join('\n') }] : []),
   ];
 }
 

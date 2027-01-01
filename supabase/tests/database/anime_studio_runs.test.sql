@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(17);
+select plan(28);
 
 select ok(
   not has_table_privilege('anon', 'public.anime_studio_runs', 'SELECT'),
@@ -131,6 +131,83 @@ select is(
   (select edit_if_refused from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
   true,
   'a refused scene is edited and sent again unless the person says not'
+);
+
+-- The pictures drawn before the film, the look and the language chosen, and the look at the film (20270101214921).
+select is(
+  (select row(drawings, look, language, film_check)::text from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
+  '(,,,)',
+  'a run has drawn nothing and has no look, no language and no look at its film until it says so'
+);
+
+select lives_ok(
+  $$update public.anime_studio_runs
+    set drawings = '[{"handle":"@sheet_1","generationId":null,"refusals":1}]', look = 'film-3d'
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  'the pictures drawn before its film are kept with it, and the look they are drawn in'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set drawings = '{"handle":"@sheet_1"}' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'as a list'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set drawings = '[]' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'which is null, not empty, before the first'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set look = 'Not a name' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'a look is one of a template''s own names'
+);
+
+select lives_ok(
+  $$update public.anime_studio_runs
+    set language = 'ja', film_check = '{"status":"pending","tries":0}'
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  'the language its characters speak is kept with it, and that its film is still to be looked at'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set language = 'Japanese' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'a language is kept by its code'
+);
+
+select lives_ok(
+  $$update public.anime_studio_runs
+    set film_check = '{"status":"checked","tries":1,"moments":[]}'
+    where id = '00000000-0000-4000-8000-00000000a511'$$,
+  'what was found of its film is kept'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set film_check = '{"status":"fine"}' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'under a name the reader knows'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set film_check = '{}' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'and never without one'
+);
+
+select throws_ok(
+  $$update public.anime_studio_runs set film_check = '[]' where id = '00000000-0000-4000-8000-00000000a511'$$,
+  '23514',
+  null,
+  'nor as a list'
 );
 
 select * from finish();

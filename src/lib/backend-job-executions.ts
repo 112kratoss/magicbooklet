@@ -99,6 +99,7 @@ import {
   hasDueAnimeStudioRuns,
   processAnimeStudioRuns,
 } from '@/lib/anime-studio-run-service';
+import { hasStudioFilmsToCheck, startStudioFilmChecks } from '@/lib/studio-film-check';
 import { STUDIO_CRON_PASS_MS } from '@/lib/studio-recipe';
 import {
   findStrandedTemplateRuns,
@@ -1043,6 +1044,7 @@ export function runWorkflowRunStepsBackendJob(options: {
       // Anime Studio runs (anime-studio-run-service.ts) wait on a generation, a writer or a
       // busy provider; the webhook's drain wakes most, and this pass takes the rest.
       || await hasDueAnimeStudioRuns(client, context.startedAtMs)
+      || await hasStudioFilmsToCheck(client, context.startedAtMs)
     ),
     onNoWork: async (client, context) => ({
       pruned: await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs }),
@@ -1068,9 +1070,11 @@ export function runWorkflowRunStepsBackendJob(options: {
         // function's 300 s, counted from the invocation's start, after the work above.
         passEndsAt: Math.min(Date.now() + STUDIO_CRON_PASS_MS, context.startedAtMs + 270_000),
       });
+      // Each is looked at in a call of its own: nothing of this pass's time goes on it.
+      const filmChecks = await startStudioFilmChecks(client);
       const pruned = await maybePruneWorkflowRunStepJobs(client, { nowMs: context.startedAtMs });
       const templatePruned = await pruneTemplateRunJobs(client);
-      return { ...summary, templates, animeStudio, pruned, templatePruned };
+      return { ...summary, templates, animeStudio, filmChecks, pruned, templatePruned };
     },
   });
 }

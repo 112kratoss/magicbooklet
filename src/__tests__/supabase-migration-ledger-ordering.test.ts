@@ -102,7 +102,7 @@ describe('supabase migration ledger ordering', () => {
     const { outOfOrder } = plan({
       migrationFiles: behindByTen,
       appliedMigrations: repairedLedger().map((row: LedgerRow, index: number): LedgerRow =>
-        index < 5 ? { version: `2027010100000${index}`, name: `unknown_${index}` } : row,
+        index < 5 ? { version: `2099010100000${index}`, name: `unknown_${index}` } : row,
       ),
     });
 
@@ -112,7 +112,7 @@ describe('supabase migration ledger ordering', () => {
   it('still applies a genuinely new migration after the repair', () => {
     const withNewMigration: MigrationFile[] = [
       ...repositoryMigrations,
-      { fileName: '20270101000000_new_thing.sql', version: '20270101000000', name: 'new_thing' },
+      { fileName: '20990101000000_new_thing.sql', version: '20990101000000', name: 'new_thing' },
     ];
 
     const { pending, outOfOrder } = plan({
@@ -121,7 +121,7 @@ describe('supabase migration ledger ordering', () => {
     });
 
     expect(pending.map((migration: MigrationFile) => migration.fileName)).toEqual([
-      '20270101000000_new_thing.sql',
+      '20990101000000_new_thing.sql',
     ]);
     expect(outOfOrder).toBeNull();
   });

@@ -43,6 +43,11 @@ vi.mock('@/lib/anime-studio-run-service', () => ({
   processAnimeStudioRuns: async () => ({ driven: 0, ids: [] }),
 }));
 
+vi.mock('@/lib/studio-film-check', () => ({
+  hasStudioFilmsToCheck: async () => false,
+  startStudioFilmChecks: async () => ({ started: 0 }),
+}));
+
 vi.mock('@/lib/workflow-run-jobs-processor', () => ({
   WORKFLOW_RUN_STEP_BATCH_LIMIT: 10,
   processWorkflowRunStepJobs: (...args: unknown[]) => mocks.processWorkflowRunStepJobs(...args),

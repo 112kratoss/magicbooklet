@@ -96,6 +96,24 @@ export type AnimeStudioLine = Readonly<{
 /** What keeps a character's names out of the texts, and their look, which tells a name from a word. */
 type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName' | 'plainNames'> & Partial<Pick<AnimeStudioCastMember, 'look'>>;
 
+/** One picture a scene is drawn before it is filmed: a character's sheet, or a place with nobody in it. */
+export type StudioDrawing = Readonly<{
+  /** The name it goes to the film model under, "@sheet_1". */
+  handle: string;
+  /** Who draws it, by the recipe's name for its kind (`StudioRecipe.drawings`). */
+  kind: string;
+  /** What it is called where the film's pictures are listed: "Character sheet, THE HERON". */
+  label: string;
+  /** What the person reads of it as it is drawn, after "Drawing": "the character sheet of THE HERON". */
+  told: string;
+  prompt: string;
+  /**
+   * Drawn from a drawing of this same run, which is then its first picture, before the person's own: the first of
+   * these, by handle, that was made. It is left out when none was. They stand before it in the scene's list.
+   */
+  from?: readonly string[];
+}>;
+
 export type AnimeStudioScene = Readonly<{
   title: string;
   cast: readonly AnimeStudioCastMember[];
@@ -138,6 +156,8 @@ export type AnimeStudioScene = Readonly<{
   unfinished?: true;
   /** What was looked up of its characters before it was written (`anime-studio-characters.ts`). It holds their names. */
   characters?: readonly CharacterFile[];
+  /** The pictures drawn before it is filmed, in order, in a template that draws some (`StudioRecipe.drawings`). */
+  drawings?: readonly StudioDrawing[];
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
   aspectRatio?: string;
 }>;
@@ -150,6 +170,10 @@ export type AnimeStudioWriteInput = Readonly<{
   givenFrameUrl: string | null;
   /** The same for their end frame, which the clip ends on. Only ever beside a start frame. */
   givenEndFrameUrl?: string | null;
+  /** The look the person chose, in a template with several (`StudioRecipe.looks`). */
+  look?: string;
+  /** The language the person chose for what is said, in a template with several (`StudioRecipe.languages`); null for none. */
+  language?: string | null;
   /** Signed links to the pictures the person gave to write and draw from, in their order. Anime Studio takes none. */
   pictureUrls?: readonly string[];
   /** The prompt check refused the idea: the writer makes a version without sexual content. */

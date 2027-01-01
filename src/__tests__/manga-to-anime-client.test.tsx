@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MangaToAnimeClient from '@/components/templates/MangaToAnimeClient';
-import { MANGA_PAGES_HINT } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
+import { MANGA_LANGUAGE_HINT, MANGA_PAGES_HINT } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 /** What Manga to anime's own box does; the run around it is `studio-template-page.test.tsx`'s. */
 const mocks = vi.hoisted(() => ({ requests: [] as { url: string; body: Record<string, unknown> | null }[] }));
@@ -59,6 +59,8 @@ describe('Manga to anime on the web', () => {
     expect(url).toBe('/api/anime-studio/runs?template=manga-to-anime');
     expect(body).toMatchObject({
       idea: '',
+      look: 'film-3d',
+      language: 'ja',
       pictures: [{ url: 'https://cdn.test/page-2.png', storagePath: 'user-1/page-2.png' }, { url: 'https://cdn.test/page-10.png', storagePath: 'user-1/page-10.png' }],
     });
     // The box is emptied for the next scene, and the pictures' addresses let go of.
@@ -71,6 +73,33 @@ describe('Manga to anime on the web', () => {
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: ' The girl with the sword is the hero. ' } });
     await priced();
     expect((await started()).body).toMatchObject({ idea: 'The girl with the sword is the hero.' });
+  });
+
+  it('opens on the 3D film, shows a picture of each look, and makes the scene in the one picked', async () => {
+    const looks = within(screen.getByRole('radiogroup', { name: 'Choose a style' }));
+    expect(looks.getAllByRole('radio').map((look) => [look.getAttribute('value'), (look as HTMLInputElement).checked])).toEqual([['film-3d', true], ['anime', false]]);
+    expect(screen.getByRole('radiogroup', { name: 'Choose a style' }).querySelectorAll('img')).toHaveLength(2);
+    addPages('one.png');
+    await priced();
+    fireEvent.click(looks.getByRole('radio', { name: 'Anime' }));
+    expect(looks.getByRole('radio', { name: 'Anime' })).toBeChecked();
+    expect((await started()).body).toMatchObject({ look: 'anime' });
+    // The next scene opens on what this one was made in.
+    await waitFor(() => expect(shown()).toEqual([]));
+    expect(looks.getByRole('radio', { name: 'Anime' })).toBeChecked();
+  });
+
+  it('opens on Japanese, and has the scene spoken in the language picked', async () => {
+    const list = screen.getByRole('combobox', { name: 'Spoken language' });
+    expect(list).toHaveDisplayValue('Japanese');
+    expect(list).toHaveAccessibleDescription(MANGA_LANGUAGE_HINT);
+    addPages('one.png');
+    await priced();
+    fireEvent.change(list, { target: { value: 'es' } });
+    expect(list).toHaveDisplayValue('Spanish');
+    expect((await started()).body).toMatchObject({ language: 'es' });
+    await waitFor(() => expect(shown()).toEqual([]));
+    expect(list).toHaveDisplayValue('Spanish');
   });
 
   it('keeps four pages, says which were left out, and stops offering more', () => {

@@ -45,6 +45,8 @@ export const FFMPEG_REQUIRED_ROUTE_MANIFESTS = [
   // A layout's clip, drawn and encoded on the server.
   'app/api/cron/layout-export-draw/route.js.nft.json',
   'app/api/cron/media-preview-repair/route.js.nft.json',
+  // The stills of a finished film that is held against its comic pages.
+  'app/api/cron/studio-write/route.js.nft.json',
   // A video edit's film, read and written on the server.
   'app/api/cron/video-edit-film/route.js.nft.json',
   'app/api/generate/route.js.nft.json',

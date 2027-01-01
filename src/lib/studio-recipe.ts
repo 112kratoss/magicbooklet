@@ -14,6 +14,7 @@
  */
 
 import type { AnimeStudioScene, AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+import type { StudioFilmCheck, StudioFilmCheckInput } from '@/lib/studio-film-check';
 import type { StudioScriptTold } from '@/lib/studio-run-updates';
 import {
   ANIME_STUDIO_FAILURE_WORDS,
@@ -23,6 +24,9 @@ import {
 
 /** How long the cron's pass over the studio's due runs may take: one write, and what is quick beside it. */
 export const STUDIO_CRON_PASS_MS = 200_000;
+
+/** Who draws one kind of picture; its own shape, where it is not the film's. */
+export type StudioDrawingModel = Readonly<{ modelId: string; resolution?: string; aspectRatio?: string }>;
 
 export type StudioRecipe = Readonly<{
   /** The template's name in requests, in its page's address and in a run's row: words joined by hyphens. */
@@ -42,12 +46,48 @@ export type StudioRecipe = Readonly<{
   }>;
   /**
    * The model that draws the film's first frame, given the person's pictures as its references.
-   * Null for a template that draws none: its film opens on the person's first picture as it is.
+   * Null for a template that draws none: its film opens on the person's first picture as it is, or
+   * is made from all of them (`film.fromPictures`).
    */
   frame: Readonly<{ modelId: string; resolution?: string }> | null;
+  /**
+   * Pictures drawn before the film and given to it ahead of the person's own (`film.fromPictures`), in place of a
+   * first frame: its writer plans them (`AnimeStudioScene.drawings`), and the engine draws them one after another,
+   * each a creation of the person's. One the image model refuses twice is left out.
+   */
+  drawings?: Readonly<{
+    kinds: Readonly<Record<string, StudioDrawingModel>>;
+    /** The dearest set one run may draw, by kind: what the price shown holds, and the most that is drawn. */
+    most: readonly string[];
+  }>;
   /** After the image model refuses the frame twice, film from words alone rather than draw it a third time. */
   filmsWithoutRefusedFrame?: boolean;
-  film: Readonly<{ modelId: string }>;
+  film: Readonly<{
+    modelId: string;
+    /** What the model is told beside the shape, the size and the length: whether it makes sound, say. */
+    settings?: Readonly<Record<string, string | boolean>>;
+    /**
+     * The person's pictures go to the film model itself, as its reference pictures, and no start frame does: the
+     * models that take both refuse them together. Its writer names them by `handle`, a picture's place from 1.
+     * The pictures the run drew (`drawings`) go before them, under the names the scene gives them.
+     */
+    fromPictures?: Readonly<{
+      handle: (place: number) => string;
+      label: (place: number) => string;
+    }>;
+    /**
+     * The prompt the film is made from, told which of the scene's drawings go with it, by handle: one that was left
+     * out must not be named in it. The scene's own `brief` where this is not given.
+     */
+    brief?: (scene: AnimeStudioScene, drawn: readonly string[]) => string;
+  }>;
+  /** The looks a person may choose from, by the names the run is asked for with; the first is a run's that names none. */
+  looks?: readonly [string, ...string[]];
+  /**
+   * The languages a person may have its characters speak. A run that names none of them has none: its client is from
+   * before the choice, and its writer goes by the pictures and the note, as it did.
+   */
+  languages?: readonly string[];
   /** Its writer keeps a face the film model refuses out of the film, and is told what was refused lately (`AnimeStudioWriteInput.filmTries`). */
   keepsRefusedFacesAway?: boolean;
   /** The shapes its clips are made in, the usual one first; a scene may name another (`AnimeStudioScene.aspectRatio`). */
@@ -58,6 +98,11 @@ export type StudioRecipe = Readonly<{
    * `StudioPicturesRefusedError` for pictures it will not work from; any other error is tried again.
    */
   write: (input: AnimeStudioWriteInput) => Promise<AnimeStudioScene>;
+  /**
+   * Looks at the finished film against what it was made from and says what is wrong, behind the person's back and at
+   * our cost (`studio-film-check.ts`): it is kept and logged, and nothing is made again. Null where nobody could look.
+   */
+  checksFilm?: (input: StudioFilmCheckInput) => Promise<StudioFilmCheck | null>;
   /** What a written scene tells whoever opens its step, where that is not its story and its lines as they are kept. */
   tells?: (scene: AnimeStudioScene) => StudioScriptTold;
   /**
@@ -108,7 +153,7 @@ export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRe
  */
 export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason, editIfRefused = true): string {
   if (reason === 'refused' && !editIfRefused) return REFUSED_UNEDITED_WORDS;
-  if (reason === STUDIO_FRAME_DELETED) {
+  if (reason === STUDIO_FRAME_DELETED && !recipe.words.pictureRefusals?.[STUDIO_FRAME_DELETED.slice('input:'.length)]) {
     return 'The picture this clip opens on was deleted before it was filmed. Start it again. You were charged only for what was made.';
   }
   if (reason.startsWith('input:')) {

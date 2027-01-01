@@ -231,3 +231,27 @@ describe('a run whose person turned the editing off', () => {
     expect(nextAnimeStudioAction(state({ editIfRefused: false, video: { generationId: 'film-1', status: 'failed', errorMessage: 'Request timed out' } }))).toEqual({ type: 'resend', step: 'video' });
   });
 });
+
+describe('the pictures a template draws before its film', () => {
+  const drawing = (frame: AnimeStudioRunState['frame'], over: Partial<AnimeStudioRunState> = {}) => nextAnimeStudioAction(state({ status: 'drawing', drawsFrame: false, drawingsLeft: 2, frame, ...over }));
+  const failed = (errorMessage: string | null) => ({ generationId: 'picture-1', status: 'failed' as const, errorMessage });
+
+  it('are drawn one after another, each kept, and the film begins after the last', () => {
+    expect(drawing(null)).toEqual({ type: 'start', step: 'frame' });
+    expect(drawing({ generationId: 'picture-1', status: 'processing', errorMessage: null })).toEqual({ type: 'wait', step: 'frame' });
+    expect(drawing({ generationId: 'picture-1', status: 'succeeded', errorMessage: null })).toEqual({ type: 'keepDrawing' });
+    expect(drawing(null, { drawingsLeft: 0 })).toEqual({ type: 'advance', to: 'filming' });
+  });
+
+  it('are asked for again or left out when refused, whatever the tick box says, and never cost the film a rewrite', () => {
+    for (const refusal of [STORED_REFUSAL, STORED_REAL_PERSON, GENERATION_PROMPT_BLOCKED_MESSAGE]) {
+      for (const editIfRefused of [true, false]) expect(drawing(failed(refusal), { editIfRefused, rewritesUsed: 2 })).toEqual({ type: 'drawingRefused' });
+    }
+  });
+
+  it('are sent again after a glitch while the run has sends left, and end it otherwise', () => {
+    expect(drawing(failed('Request timed out'))).toEqual({ type: 'resend', step: 'frame' });
+    expect(drawing(failed('Request timed out'), { resendsUsed: ANIME_STUDIO_MAX_RESENDS })).toEqual({ type: 'fail', reason: 'provider' });
+    expect(drawing(failed('Image dimensions are too small'))).toEqual({ type: 'fail', reason: 'provider' });
+  });
+});

@@ -16,6 +16,8 @@ import {
   type MangaBox,
   type MangaPage,
   type MangaPanel,
+  mangaLinesLeftOut,
+  mangaShapeOfPageFilm,
 } from '@/lib/manga-page-reading';
 
 const ROWS: MangaPage = { shape: 'portrait', layout: 'rows' };
@@ -292,7 +294,7 @@ describe('the moments of a plan', () => {
   });
 
   it('are never more than there is time for, and the last one is how the story ends', () => {
-    expect([5, 10, 15, 30, 45].map(mangaMostMoments)).toEqual([2, 4, 6, 12, 18]);
+    expect([5, 10, 15, 30, 45].map((seconds) => mangaMostMoments(seconds))).toEqual([2, 4, 6, 12, 18]);
     const long = Array.from({ length: 9 }, (_, index) => panel(String(index + 1), null, { weight: index === 8 ? 1 : 3 }));
     const moments = planMangaMoments(long, long.map((_, index) => ({ panel: index + 1, seconds: 2 })), 10)!;
     expect(moments).toHaveLength(4);
@@ -317,7 +319,7 @@ describe('how long a line takes', () => {
     expect(mangaSpeechSeconds('You came back to us alive')).toBeCloseTo(6 / 3 + 0.3);
     // As long as the lines of the paid clips took: six words 2.4 s, seven 1.6 and eight 2.4 (2026-12-27).
     expect(mangaSpeechSeconds('You\'re going to pay for this bridge.')).toBeLessThan(3.1);
-    expect(mangaSpeechSeconds('遅かったな')).toBeCloseTo(5 / 6.5 + 0.3);
+    expect(mangaSpeechSeconds('遅かったな')).toBeCloseTo(6 / 6.5 + 0.3);
   });
 });
 
@@ -339,5 +341,43 @@ describe('the clip\'s shape', () => {
     expect(mangaShapeOfMoments([panel('a', null)], [ROWS])).toBe('3:4');
     expect(mangaShapeOfPage({ shape: 'strip', layout: 'rows' })).toBe('9:16');
     expect(mangaShapeOfPage(undefined)).toBe('3:4');
+  });
+});
+
+describe('a film made from the pages themselves', () => {
+  const by = (speaker: string, spoken: string, kind: 'speech' | 'narration' = 'speech') => ({ kind, speaker, words: spoken, spoken });
+  const on = (page: number, moment: string, lines: ReturnType<typeof by>[] = [], weight = 3) => ({
+    page, box: { top: 0, left: 0, bottom: 500, right: 1000 }, moment, who: [], camera: '', lines, sounds: [], weight, leaveOut: false,
+  });
+
+  it('lets a fight speak for up to half of it, so that the line its last answer answers is heard', () => {
+    // Pages 136 to 139, of 2026-12-31: the threat was dropped for an exclamation, and nobody was told.
+    const panels = [
+      on(1, 'He falls.'), on(2, 'The door.'), on(2, 'The crouch.'), on(3, 'The tower breaks.', [], 5), on(3, 'The dust.'), on(4, 'They stand.', [], 2),
+      on(4, 'He threatens.', [by('THE WARDEN', 'I am going to pin this on you.')], 5),
+      on(4, 'He grins.', [by('THE COURIER', 'Who are you to say anything?'), by('', 'The whole city is watching this, and it cannot survive two monsters like them!', 'narration'), by('THE CROWD', 'Oh, no!')], 5),
+    ];
+    const heard = (fromPages: boolean) => chooseMangaMoments(panels, 15, true, fromPages).flatMap(({ lines }) => lines.map(({ spoken }) => spoken));
+    expect(heard(true)).toEqual(['I am going to pin this on you.', 'Who are you to say anything?', 'Oh, no!']);
+    // Told in words to another film model, a fight still talks less.
+    expect(heard(false)).not.toContain('I am going to pin this on you.');
+  });
+
+  it('names every line there is no time for, in the order of the pages, and none of a panel that is never filmed', () => {
+    const panels = [
+      on(1, 'One.', [by('THE COURIER', 'Run.')]), on(1, 'Two.', [by('THE WARDEN', 'Stop right there.'), by('THE WARDEN', '...')]),
+      { ...on(1, 'Three.', [by('THE WARDEN', 'Look at me.')]), leaveOut: true },
+    ];
+    expect(mangaLinesLeftOut(panels, [{ ...panels[0], seconds: 2 }]).map(({ spoken }) => spoken)).toEqual(['Stop right there.']);
+    expect(mangaLinesLeftOut(panels, panels.map((panel) => ({ ...panel, seconds: 2 })))).toEqual([]);
+  });
+
+  it('is wide like an anime, tall for a webtoon, and as a single drawing is for that drawing alone', () => {
+    const tall = { top: 0, left: 0, bottom: 1000, right: 500 };
+    const portrait = { shape: 'portrait', layout: 'rows' } as const;
+    // Six wide and tall panels came out 4:3, which is no anime's shape (2026-12-31).
+    expect(mangaShapeOfPageFilm({ direction: 'right-to-left', pages: [portrait, portrait], panels: [{ box: tall }, { box: null }, { box: tall }] })).toBe('16:9');
+    expect(mangaShapeOfPageFilm({ direction: 'top-to-bottom', pages: [{ shape: 'strip', layout: 'rows' }], panels: [{ box: tall }, { box: tall }] })).toBe('9:16');
+    expect(mangaShapeOfPageFilm({ direction: 'right-to-left', pages: [portrait], panels: [{ box: { top: 0, left: 0, bottom: 1000, right: 1000 } }] })).toBe('3:4');
   });
 });

@@ -115,6 +115,13 @@ describe('reading the pages', () => {
     expect(measured.panels.map(({ moment, box: place }) => [moment, place])).toEqual(drawn.panels.map(({ moment, box: place }) => [moment, place]));
   });
 
+  it('reads a page that was counted in hundredths as the page it is', () => {
+    const inHundredths = PAGE.panels.map((panel) => ({ ...panel, box: { ...panel.box, top: panel.box.top / 10, bottom: panel.box.bottom / 10 } }));
+    const measured = parseMangaReading(answer({ panels: inHundredths }), 1);
+    const drawn = parseMangaReading(answer(), 1);
+    expect(measured.panels.map(({ moment, box: place }) => [moment, place])).toEqual(drawn.panels.map(({ moment, box: place }) => [moment, place]));
+  });
+
   it('never films pages that are sexual, or that are not drawn', () => {
     const refusal = (text: string) => {
       try {
@@ -1386,13 +1393,13 @@ describe('the person\'s note', () => {
   });
 });
 
-describe('the recipe\'s write', () => {
+describe('the recipe\'s write, as Kling\'s films were written', () => {
   const run = (change: Partial<AnimeStudioWriteInput> = {}, first = answer()) => {
     const { asks, call, read } = writers(first);
     const written = writeMangaToAnimeScene({
       idea: 'Ren wins.', durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png', 'https://s/2.png'],
       ideaRefused: false, rewrite: null, answerBy: Date.now() + 100_000, ...change,
-    }, { call, read });
+    }, { call, read }, 'panel');
     return { written, asks };
   };
 
