@@ -360,6 +360,7 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     readVideoEditFilm: vi.fn() as unknown as McpToolServices['readVideoEditFilm'],
     wakeFilmRunAfter: vi.fn(),
     readMediaFacts: vi.fn() as unknown as McpToolServices['readMediaFacts'],
+    measuredMedia: new Map(),
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
     drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
