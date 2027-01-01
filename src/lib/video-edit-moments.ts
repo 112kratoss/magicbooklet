@@ -201,7 +201,7 @@ export function putPlace(doc: VideoEditDoc, id: string, time: number, patch: Par
     const now = layerPlaceAt(layer, there);
     const places = put(layer.item.places, {
       at: editTime(there - layer.start),
-      x: within(patch.x, -0.5, 1.5, round(now.x)), y: within(patch.y, -0.5, 1.5, round(now.y)), width: within(patch.width, 0.02, 2, round(now.width)),
+      x: within(patch.x, 0.5 - L.layerOff, 0.5 + L.layerOff, round(now.x)), y: within(patch.y, 0.5 - L.layerOff, 0.5 + L.layerOff, round(now.y)), width: within(patch.width, L.layerWidthMin, L.layerWidthMax, round(now.width)),
       turn: within(patch.turn, -180, 180, round(now.turn)), opacity: within(patch.opacity, 0, 1, round(now.opacity)),
     });
     return full(places) ? no('too_many') : yes({ ...doc, layers: swap(doc.layers, { ...layer.item, places }) }, id);

@@ -61,6 +61,8 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   // What is dragged is the whole of it, though its sides may be cut and the box stand round what is left.
   let whole: { x: number; y: number };
   let size: number;
+  // How far the middle of what is left stands from the middle of the whole, in parts of the film.
+  let off = { x: 0, y: 0 };
   if (isText) {
     const context = measureContext();
     if (!context) return null;
@@ -76,6 +78,10 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
     const seen = placeSeen(placeLayer(stands, source, { width, height }), source, item.crop);
     size = stands.width;
     box = { x: seen.x, y: seen.y, width: seen.width, height: seen.height, turn: stands.turn };
+    // Where it goes past both edges of the film the box stops at them: its corner stays in reach, and it lies over nothing beside the film.
+    if (stands.turn === 0 && seen.x - seen.width / 2 <= 0 && seen.x + seen.width / 2 >= width) box = { ...box, x: width / 2, width };
+    if (stands.turn === 0 && seen.y - seen.height / 2 <= 0 && seen.y + seen.height / 2 >= height) box = { ...box, y: height / 2, height };
+    off = { x: (seen.x - whole.x) / width, y: (seen.y - whole.y) / height };
   }
   const place = (patch: { x?: number; y?: number; size?: number; width?: number }) => studio.change((doc) => {
     if (!isText) return placeAt(doc, item.id, player.getState().time, { layer: { x: patch.x, y: patch.y, width: patch.width } });
@@ -86,6 +92,8 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   }, { gesture: 'held-box' });
   // Near the middle of the film it settles on the middle.
   const settle = (value: number) => (Math.abs(value - 0.5) < 0.012 ? 0.5 : value);
+  // What is seen of it is dragged no further than half a film past the edge, where it can still be taken hold of.
+  const inReach = (value: number, from: number) => Math.min(1.5 - from, Math.max(-0.5 - from, settle(value)));
   return (
     <div
       style={{ ...EDIT_BOX_STYLE, left: box.x - box.width / 2, top: box.y - box.height / 2, width: box.width, height: box.height, transform: box.turn ? `rotate(${box.turn}deg)` : undefined }}
@@ -93,7 +101,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
       data-edit-held={item.id}
       onPointerDown={(event) => {
         event.stopPropagation();
-        followPointer(event, { move: (dx, dy) => place({ x: settle((whole.x + dx) / width), y: settle((whole.y + dy) / height) }), end: () => studio.settle(), slack: 2 });
+        followPointer(event, { move: (dx, dy) => place({ x: inReach((whole.x + dx) / width, off.x), y: inReach((whole.y + dy) / height, off.y) }), end: () => studio.settle(), slack: 2 });
       }}
     >
       <div

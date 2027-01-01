@@ -395,6 +395,7 @@ export const VIDEO_EDIT_WORDS = {
 
   layer: {
     title: 'Over the film',
+    fill: 'Fill the frame',
     width: 'Size',
     across: 'Across',
     down: 'Up and down',

@@ -58,10 +58,10 @@ export const EDIT_DROP_STYLE: CSSProperties = { position: 'fixed', inset: '0.75r
 export const EDIT_TABS_STYLE: CSSProperties = { position: 'sticky', top: 0, zIndex: 2, margin: '-0.25rem -1rem', padding: '0.25rem 1rem', backgroundColor: 'var(--ui-surface-1)' };
 /** The panel at the right, which scrolls by itself. */
 export const EDIT_PANEL_STYLE: CSSProperties = { overflowY: 'auto', padding: '1rem', borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', minHeight: 0 };
-export const EDIT_STAGE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', overflow: 'hidden' };
+export const EDIT_STAGE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', overflow: 'hidden', isolation: 'isolate' };
 /** The film, and beside it what it is compared with. */
 export const EDIT_STAGE_PAIR_STYLE: CSSProperties = { display: 'flex', flex: '1 1 0%', minHeight: 0 };
-export const EDIT_REFERENCE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', flex: '1 1 0%', minWidth: 0, minHeight: 0, gap: '0.5rem', margin: '0.75rem 0.75rem 0 0' };
+export const EDIT_REFERENCE_STYLE: CSSProperties = { position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', flex: '1 1 0%', minWidth: 0, minHeight: 0, gap: '0.5rem', margin: '0.75rem 0.75rem 0 0' };
 export const EDIT_REFERENCE_SEEN_STYLE: CSSProperties = { flex: '1 1 0%', minHeight: 0, width: '100%', objectFit: 'contain' };
 export const EDIT_REFERENCE_FOOT_STYLE: CSSProperties = { display: 'flex', minHeight: '3rem', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' };
 export const EDIT_STAGE_ROOM_STYLE: CSSProperties = { position: 'relative', flex: '1 1 0%', minHeight: 0, margin: '0.75rem 0.75rem 0' };
@@ -70,7 +70,8 @@ export const EDIT_STAGE_ROOM_BESIDE_STYLE: CSSProperties = { ...EDIT_STAGE_ROOM_
 export const EDIT_FILM_STYLE: CSSProperties = { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', backgroundColor: '#000', borderRadius: 'var(--ui-radius-sm)' };
 // The film is cut at its edge; the box around what is held is not, so its corner stays in reach.
 export const EDIT_CANVAS_STYLE: CSSProperties = { display: 'block', width: '100%', height: '100%', borderRadius: 'var(--ui-radius-sm)' };
-export const EDIT_TRANSPORT_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.25rem', height: '3.5rem', padding: '0 0.75rem' };
+// Over the box around what is held, which may be larger than the film: the buttons are pressed, and not the box.
+export const EDIT_TRANSPORT_STYLE: CSSProperties = { position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '0.25rem', height: '3.5rem', padding: '0 0.75rem' };
 /** Both sides are as wide, so the buttons between them stand in the middle. */
 export const EDIT_TRANSPORT_SIDE_STYLE: CSSProperties = { flex: '0 1 11rem', minWidth: 0, display: 'flex', alignItems: 'center' };
 /** Beside a panel on a small laptop there is no room for more than the buttons themselves. */
