@@ -111,9 +111,9 @@ import { getPromptEnhancementCost, promptEnhancerDeadlineMsForWait } from '@/lib
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
-import { changeEditWithOps, createEditFromOps } from '@/lib/video-edit-agent-service';
-import { listVideoEdits, readVideoEdit } from '@/lib/video-edit-service';
-import { probeMediaDurationSeconds } from '@/lib/video-rendition';
+import { changeEditWithOps, createEditFromOps, readEditForAgent } from '@/lib/video-edit-agent-service';
+import { listVideoEdits } from '@/lib/video-edit-service';
+import { probeMediaFacts } from '@/lib/video-rendition';
 import {
   buildUnifiedGenerationQuoteInput,
   MAX_INPUT_ASSETS,
@@ -309,11 +309,11 @@ export type McpToolServices = {
   readRequestedLayoutClip: typeof readRequestedLayoutClip;
   /** The creator's video edits, read and written as the editor's routes do (`mcp-edit-tools.ts`). */
   listVideoEdits: typeof listVideoEdits;
-  readVideoEdit: typeof readVideoEdit;
+  readEditForAgent: typeof readEditForAgent;
   createEditFromOps: typeof createEditFromOps;
   changeEditWithOps: typeof changeEditWithOps;
-  /** How long a clip or a sound is, from its file's header. */
-  measureClipSeconds: (url: string) => Promise<number | null>;
+  /** How long a clip or a sound is, and how large a picture is, from its file's header. */
+  readMediaFacts: (url: string) => Promise<{ seconds: number | null; width: number | null; height: number | null }>;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
   isOwnOrLinkedAccountId: typeof isOwnOrLinkedAccountId;
   promptEnhancementCost: () => number;
@@ -451,10 +451,10 @@ export function defaultMcpToolServices(): McpToolServices {
     readLayoutExportRequest,
     readRequestedLayoutClip,
     listVideoEdits,
-    readVideoEdit,
+    readEditForAgent,
     createEditFromOps,
     changeEditWithOps,
-    measureClipSeconds: (url) => probeMediaDurationSeconds(url),
+    readMediaFacts: (url) => probeMediaFacts(url),
     isOwnOrLinkedAccountId,
     promptEnhancementCost: getPromptEnhancementCost,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

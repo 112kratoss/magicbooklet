@@ -360,8 +360,23 @@ export function buildDurationProbeArgs(input: string): string[] {
 }
 
 export async function probeMediaDurationSeconds(input: string, signal?: AbortSignal): Promise<number | null> {
+  const { durationSeconds } = parseVideoProbeOutput(await readMediaHeader(input, signal));
+  return durationSeconds !== null && durationSeconds > 0 ? durationSeconds : null;
+}
+
+/** How long a file is and, of a picture or a clip, how large it is shown, from its header alone. Null for what the header does not say. */
+export async function probeMediaFacts(input: string, signal?: AbortSignal): Promise<{ seconds: number | null; width: number | null; height: number | null }> {
+  const output = await readMediaHeader(input, signal);
+  const { durationSeconds, width, height } = parseVideoProbeOutput(output);
+  const seconds = durationSeconds !== null && durationSeconds > 0 ? durationSeconds : null;
+  // A phone's clip is stored lying down and says by how much it is to be turned.
+  const isTurned = /rotation of -?(?:90|270)(?:\.0+)? degrees/u.test(output);
+  return isTurned ? { seconds, width: height, height: width } : { seconds, width, height };
+}
+
+async function readMediaHeader(input: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
-  const output = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(getFfmpegPath(), buildDurationProbeArgs(input), {
       stdio: ['ignore', 'ignore', 'pipe'],
       timeout: MEDIA_DURATION_PROBE_TIMEOUT_MS,
@@ -376,8 +391,6 @@ export async function probeMediaDurationSeconds(input: string, signal?: AbortSig
     // With no output named, ffmpeg always exits non-zero once the header is printed.
     child.on('close', () => resolve(Buffer.concat(stderr).toString('utf8')));
   });
-  const { durationSeconds } = parseVideoProbeOutput(output);
-  return durationSeconds !== null && durationSeconds > 0 ? durationSeconds : null;
 }
 
 export async function createVideoRenditionFromFile(

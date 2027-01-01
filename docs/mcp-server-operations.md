@@ -1311,15 +1311,27 @@ credit, publishes or deletes an edit.
   picture move, so what cannot be done as it was asked is refused with the numbers that can. Within one
   batch a `ref` names what an operation makes, so a film can be made in one call.
 - **Seconds are real.** A model asked for five seconds gives 5.04. A creation that comes into an edit is
-  looked up in the creator's own library and its file's header is read (`probeMediaDurationSeconds`, six
-  at a time, 60 new ones a call); one that cannot be read is refused (`UNAVAILABLE`), never guessed.
-  Somebody else's creation is answered as one that is not there.
+  looked up in the creator's own library and its file's header is read (`probeMediaFacts`, six at a time
+  for the whole server, 60 new ones a call); one that cannot be read is refused (`UNAVAILABLE`), never
+  guessed. Somebody else's creation is answered as one that is not there. A voice, an effect or a shot
+  made in the editor stands at a guess until its page has the file and something else is changed, so a
+  length in whole tenths of a second is measured again (12 a call, those the batch names first) and the
+  edit is read and changed with the real one. `get_edit` also says which clips are not there to be played
+  (`state`: `filming`, `failed` or `gone`).
+- **A film too long for one answer comes in parts.** An answer holds 60,000 characters of a film
+  (`fittingEditView`): `shown` says which seconds of it are there and where the next part begins, and
+  `get_edit` takes `from` and `to`. An answer past the 100,000 of every tool keeps what is short in it
+  (the ids, the version, a failure's code), so the audit row is written for a film of any size.
+- **A new edit asks its key and its room first** (`standingAnswerToCreate`), before any clip is looked up:
+  a repeat is answered with its edit whatever has become of the clips since.
 - **What the creator had can be gone back to.** Before a change, the edit as it stands is put by under
   Earlier versions, unless it was an agent that left it so: twenty versions are kept, and an agent at work
   would push out the creator's. Who left it is read from the audit table: a call that wrote an edit records
-  `EDIT_CHANGED:<edit id>` as its `code`, so a row of it no older than the edit's own time is the last
+  `EDIT_CHANGED:<edit id>:<doc_version>` as its `code`, so a row of it at the edit's version is the last
   change. Where that cannot be read, or the row is not there yet, the edit is put by once more than was
-  needed. Where twenty versions the creator named leave no room, the change goes on and the answer says so.
+  needed. Where twenty versions the creator named leave no room, the change goes on, with no copy of what was there, and the answer says so. An agent's own
+  work is not put by before the next agent's change. A change that would be refused is refused before
+  anything is put by.
 - **A change is never applied twice.** It names its version and is refused at any other with the edit as it
   stands (`EDIT_VERSION_CONFLICT`), so a call whose answer was lost is sent again, and the film in the
   answer shows whether the first had landed. Ids of new shots are made anew each time, so a repeat cannot
@@ -1330,9 +1342,11 @@ credit, publishes or deletes an edit.
 - **Not there yet:** what lies over the film, effects, colour swaps, volume along a clip and beats are read
   and not set; the film is exported in the editor.
 - **Limits.** 300 reads and 120 writes in ten minutes an account (`AGENT_EDIT_READ_RATE_LIMIT`,
-  `AGENT_EDIT_WRITE_RATE_LIMIT`).
+  `AGENT_EDIT_WRITE_RATE_LIMIT`); a call that measures more than ten files counts once more for every
+  further ten, and every look into the library counts as the creator's own do
+  (`OWNER_GENERATIONS_READ_RATE_LIMIT`).
 - **Consent.** The full server's access list gained "Make and change your video edits" for grants made
-  from then on; a grant from before has the tools too, as it had the layouts'.
+  from then on; a grant from before has the tools too, as it had the layouts', and Connected apps says so of both.
 
 ### The audit table
 
@@ -1343,7 +1357,7 @@ successful `publish_post`, which answer it was: `PUBLISHED_PUBLIC`, `PUBLISHED_P
 `MADE_PRIVATE` or `ALREADY_PUBLISHED`; for a successful `request_layout_export`, whether it
 asked for a clip or repeated a request: `EXPORT_REQUESTED` or `EXPORT_ALREADY_REQUESTED`, the
 first being what the day's limit counts; for a `create_edit` or `change_edit` that wrote one, which
-edit: `EDIT_CHANGED:<edit id>`), `generation_id` and `post_id` where the call was about
+edit and the version it left: `EDIT_CHANGED:<edit id>:<doc_version>`), `generation_id` and `post_id` where the call was about
 one (an unchanged republish of a creation names no post; a publish of uploads or of a text post
 names no creation, and names its post on a repeat too: "Media made elsewhere"), `cost_credits`
 where the answer

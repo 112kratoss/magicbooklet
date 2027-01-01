@@ -353,10 +353,10 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     listLayoutProjects: vi.fn() as unknown as McpToolServices['listLayoutProjects'],
     readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
     listVideoEdits: vi.fn() as unknown as McpToolServices['listVideoEdits'],
-    readVideoEdit: vi.fn() as unknown as McpToolServices['readVideoEdit'],
+    readEditForAgent: vi.fn() as unknown as McpToolServices['readEditForAgent'],
     createEditFromOps: vi.fn() as unknown as McpToolServices['createEditFromOps'],
     changeEditWithOps: vi.fn() as unknown as McpToolServices['changeEditWithOps'],
-    measureClipSeconds: vi.fn() as unknown as McpToolServices['measureClipSeconds'],
+    readMediaFacts: vi.fn() as unknown as McpToolServices['readMediaFacts'],
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
     drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
@@ -4068,6 +4068,11 @@ describe('tool results', () => {
     expect(block.type === 'text' && block.text.endsWith('ask for a smaller page]')).toBe(true);
     expect(JSON.stringify(result.structuredContent).length).toBeLessThanOrEqual(MCP_RESULT_CHARACTER_CAP);
     expect(result.structuredContent).toMatchObject({ truncated: true });
+
+    // What is short stays, so that the audit and the agent still know what the answer was of.
+    const long = Array.from({ length: 2_000 }, () => 'z'.repeat(80));
+    expect(toolSuccess('ok', { edit_id: 'e1', doc_version: 7, changed: true, rows: long }).structuredContent).toEqual({ edit_id: 'e1', doc_version: 7, changed: true, truncated: true, note: expect.any(String) });
+    expect(toolFailure('EDIT_VERSION_CONFLICT', 'It has moved on.', { doc_version: 8, rows: long }).structuredContent).toMatchObject({ error: { code: 'EDIT_VERSION_CONFLICT', message: 'It has moved on.', doc_version: 8 }, truncated: true });
 
     const small = capToolResult(toolSuccess('ok', { rows: [1, 2, 3] }));
     expect(small.structuredContent).toEqual({ rows: [1, 2, 3] });

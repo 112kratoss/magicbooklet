@@ -4,7 +4,7 @@
   "title": "Magic Booklet",
   "description": "Create AI images and videos with your Magic Booklet credits, each run quoted first, and post them.",
   "version": "1.5.0",
-  "websiteUrl": "https://magicbooklet.com/developers/mcp",
+  "websiteUrl": "https://magicbooklet.com/mcp",
   "repository": {
     "url": "https://github.com/112kratoss/magicbooklet-claude-plugin",
     "source": "github",
