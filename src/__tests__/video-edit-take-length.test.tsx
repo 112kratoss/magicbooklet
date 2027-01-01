@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { Sparkles } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { EditFilmDesk, FilmForm, TakeRow } from '@/app/create-edit/EditFilm';
+import { EditFilmDesk, FilmForm, gapFormIsOpen, GapRow, TakeRow, useFilmDesk } from '@/app/create-edit/EditFilm';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
+import type { VideoEditShot } from '@/lib/video-edit-doc';
 import { trimShot } from '@/lib/video-edit-ops';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
@@ -140,5 +142,38 @@ describe('what comes next', () => {
     expect(screen.getByTitle(words.settings)).toHaveTextContent('HappyWan');
     expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('button', { pressed: true })).toHaveLength(2);
     expect(screen.getByText(words.alongNamed('HappyWan'))).toBeInTheDocument();
+  });
+});
+
+/** What stands between two shots: the row with its price, and the form in its place once it is opened. */
+function Between({ shot, next }: { shot: VideoEditShot; next: VideoEditShot }) {
+  const desk = useFilmDesk();
+  const place = { kind: 'gap', shotId: shot.id, nextId: next.id } as const;
+  return gapFormIsOpen(desk.open, next.id)
+    ? <FilmForm place={place} shot={shot} next={next} />
+    : <GapRow icon={Sparkles} place={place} shot={shot} next={next} onOpen={() => desk.setOpen(place)} />;
+}
+
+describe('the price of the part between two shots', () => {
+  const priceIn = (said: string | null) => /\d+ credits/u.exec(said ?? '')?.[0];
+
+  it('is the same before its form is opened and in it, also once something else was chosen there', () => {
+    Object.assign(site, { madeBy: 'happywan', long: 8 });
+    const [shot, next] = editOf(8, 6).shots;
+    render(<EditFilmDesk><Between shot={shot} next={next} /></EditFilmDesk>);
+    const row = () => screen.getByRole('button', { name: new RegExp(`^${VIDEO_EDIT_WORDS.shot.film}`, 'u') });
+    const press = () => screen.getByRole('button', { name: /^Fill the gap/u });
+    const first = priceIn(row().textContent);
+    expect(first).toBeDefined();
+    fireEvent.click(row());
+    expect(priceIn(press().textContent)).toBe(first);
+    // Another length is another price, and the row says that one when the form is put away.
+    fireEvent.click(screen.getByTitle(words.settings));
+    const lengths = screen.getByLabelText<HTMLSelectElement>(words.longFor);
+    fireEvent.change(lengths, { target: { value: lengths.options[lengths.options.length - 1].value } });
+    const later = priceIn(press().textContent);
+    expect(later).not.toBe(first);
+    fireEvent.click(screen.getByRole('button', { name: words.cancel }));
+    expect(priceIn(row().textContent)).toBe(later);
   });
 });
