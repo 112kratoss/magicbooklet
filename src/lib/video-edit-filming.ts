@@ -5,12 +5,13 @@
  * Every one of them starts on a picture of the film as it is seen, so the cut to it holds. Which
  * models can do that is read from the site's own list, so a model added there is here the same day.
  */
+import { isSeedance2VideoModelId } from '../../ugc-mobile/lib/model-catalog/seedance-assets';
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
-import type { GenerationModelDescriptor } from './generation-model-catalog';
+import type { CatalogPrimitive, GenerationModelDescriptor } from './generation-model-catalog';
 import { lean } from './video-edit-change';
 import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_CUT, forwards, type VideoEditAspect, type VideoEditDoc, type VideoEditShot } from './video-edit-doc';
 import { nearestAspect } from './video-edit-frame';
-import { FILM_BEGINS_ON, FILM_LAST_PICTURE, filmReferenceRoom, filmReferencesSent, type FilmReference, type FilmReferenceRoom } from './video-edit-film-references';
+import { FILM_LAST_PICTURE, filmNamesMissing, filmReferenceRoom, filmReferencesSent, filmWordsTold, type FilmReference, type FilmReferenceRoom, type FilmStored } from './video-edit-film-references';
 import { makeShot, type FilmSkip } from './video-edit-ops';
 
 /** `take`: a shot again, from its first picture. `next`: what comes after one, from its last. `gap`: from one shot's last to the next one's first. */
@@ -26,8 +27,6 @@ export interface FilmModel {
   takesEnd: boolean;
   /** It films from words alone as well. */
   needsNoPicture: boolean;
-  /** What it does with pictures to go by. Null where it takes none. */
-  references: FilmReferenceRoom | null;
   descriptor: GenerationModelDescriptor;
 }
 
@@ -63,7 +62,6 @@ export function filmModels(models: readonly GenerationModelDescriptor[], kind: F
       quality: quality?.type === 'choice' && qualities.some(({ value }) => value === quality.defaultValue) ? String(quality.defaultValue) : qualities[0]?.value ?? '',
       takesEnd: Boolean(descriptor.inputs.endFrame),
       needsNoPicture: !(descriptor.inputModes ?? []).some((mode) => mode.slots.some((slot) => slot.role === 'startFrame' && slot.min > 0)),
-      references: filmReferenceRoom(descriptor),
       descriptor,
     }];
   });
@@ -101,8 +99,18 @@ function settingNow(control: Control | undefined, value: string | number | boole
   return control.type === 'integer' && typeof value === 'number' && Number.isInteger(value) && value >= control.min && value <= control.max ? value : null;
 }
 
-/** The quality a clip has, where the model still films it. */
-export const qualityKept = (model: FilmModel, settings: FilmAsk['settings']): string => choiceOf(model.qualities, settings?.resolution ?? settings?.mode)?.value ?? model.quality;
+/** The quality asked for, by this model's own name for it, or undefined where it films in none like that. */
+export const qualityOf = (model: FilmModel, wanted: unknown): string | undefined => choiceOf(model.qualities, wanted)?.value;
+
+/** The quality a clip has, where the model still films it. Some keep a resolution beside the mode it came from. */
+export const qualityKept = (model: FilmModel, settings: FilmAsk['settings']): string => qualityOf(model, settings?.resolution) ?? qualityOf(model, settings?.mode) ?? model.quality;
+
+const SIDES = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u;
+/** The shape of the film that is nearest to one written as its two sides, or null for anything else. */
+export function aspectOfSides(written: unknown): VideoEditAspect | null {
+  const sides = typeof written === 'string' ? SIDES.exec(written) : null;
+  return sides ? nearestAspect({ width: Number(sides[1]), height: Number(sides[2]) }) : null;
+}
 
 /** The shape a model films in that is nearest to the film's. */
 function shapeOf(descriptor: GenerationModelDescriptor, aspect: VideoEditAspect): string | null {
@@ -112,7 +120,7 @@ function shapeOf(descriptor: GenerationModelDescriptor, aspect: VideoEditAspect)
   const wanted = Math.log(VIDEO_EDIT_ASPECTS[aspect]);
   let best: { value: string; away: number } | null = null;
   for (const { value } of control.options) {
-    const parts = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u.exec(value);
+    const parts = SIDES.exec(value);
     if (!parts) continue;
     const away = Math.abs(Math.log(Number(parts[1]) / Number(parts[2])) - wanted);
     if (!best || away < best.away) best = { value, away };
@@ -132,8 +140,12 @@ export interface FilmAsk {
   fromPicture: boolean;
   /** The pictures the clip was filmed with, where they go along. Never for a gap, which goes from one picture to another. */
   references?: readonly FilmReference[];
+  /** The picture the clip began on beside them, for a take by a model that keeps one there. */
+  start?: FilmStored | null;
   /** How the clip was filmed, for a take by the same model: what the form does not ask is as it was. */
   settings?: Readonly<Record<string, string | number | boolean>>;
+  /** The creation this is made from, as Recreate names it: a remix stays one, with its credit and its terms. */
+  from?: string | null;
 }
 
 /** An uploaded picture. Before it is uploaded a run is priced with none of this: a price counts inputs by their kind. */
@@ -142,52 +154,78 @@ export interface FilmPicture {
   storagePath: string;
 }
 
+/** All that is set for a run, but for what it goes by. */
+function filmSettings({ model, settings: kept = {}, seconds, quality, aspect }: Pick<FilmAsk, 'model' | 'settings' | 'seconds' | 'quality' | 'aspect'>): Record<string, CatalogPrimitive> {
+  const { descriptor } = model;
+  const settings: Record<string, CatalogPrimitive> = Object.fromEntries(descriptor.controls.map((control) => [control.key, control.defaultValue]));
+  const put = (key: string, value: CatalogPrimitive | null) => {
+    if (value !== null && value !== '' && controlOf(descriptor, key)) settings[key] = value;
+  };
+  for (const [key, value] of Object.entries(kept)) put(key, settingNow(controlOf(descriptor, key), value));
+  const length = controlOf(descriptor, 'duration');
+  put('duration', length?.type === 'choice' ? String(nearestLength(model, seconds)) : nearestLength(model, seconds));
+  // A clip that began on a picture has the picture's shape, whatever was asked: what was asked stands only where the clip is so.
+  if (aspectOfSides(settingNow(controlOf(descriptor, 'aspectRatio'), kept.aspectRatio)) !== aspect) put('aspectRatio', shapeOf(descriptor, aspect));
+  put(controlOf(descriptor, 'resolution') ? 'resolution' : 'mode', quality);
+  put('isMultiShot', false);
+  return settings;
+}
+
+type FilmGoesBy = Pick<FilmAsk, 'kind' | 'model' | 'references' | 'settings' | 'seconds' | 'quality' | 'aspect'>;
+
+/** What the model does with pictures as it is asked here. Null where it takes none. */
+export const filmRoom = (ask: FilmGoesBy): FilmReferenceRoom | null => (ask.kind === 'gap' ? null : filmReferenceRoom(ask.model.descriptor, filmSettings(ask)));
+
 /** The pictures of it that go along with an ask: none for a gap, or by a model that takes none. */
-export const filmReferencesOf = ({ kind, model, references = [] }: Pick<FilmAsk, 'kind' | 'model' | 'references'>): FilmReference[] => (
-  kind === 'gap' || !model.references ? [] : filmReferencesSent(model.references, kind, references)
-);
+export function filmReferencesOf(ask: FilmGoesBy): FilmReference[] {
+  const room = ask.references?.length ? filmRoom(ask) : null;
+  return room && ask.kind !== 'gap' ? filmReferencesSent(room, ask.kind, ask.references ?? []) : [];
+}
 
 /** Whether the shot's last picture goes as one of the references, since the model takes no first picture beside them. */
-export const filmNamesLast = (ask: Pick<FilmAsk, 'kind' | 'model' | 'references'>): boolean => (
-  ask.kind === 'next' && filmReferencesOf(ask).length > 0 && !ask.model.references?.keepsStart
+export const filmNamesLast = (ask: FilmGoesBy): boolean => (
+  ask.kind === 'next' && filmReferencesOf(ask).length > 0 && !filmRoom(ask)?.keepsStart
 );
+
+/** The words of a run as they are sent. Words that are only to be priced are none, and stay so. */
+export function filmPrompt(ask: FilmGoesBy & Pick<FilmAsk, 'words'>): string {
+  const words = ask.words.trim();
+  // A shot that was gone on from another is filmed again on the same last picture.
+  const toldLast = filmNamesLast(ask) || filmReferencesOf(ask).some(({ handle }) => handle === FILM_LAST_PICTURE);
+  return toldLast && words ? filmWordsTold(words) : words;
+}
+
+/** The names in the words of a run that nothing it sends goes by. */
+export const filmNamesUnsent = (ask: FilmGoesBy & Pick<FilmAsk, 'words'>): string[] => filmNamesMissing(ask.words, filmReferencesOf(ask));
 
 export function filmRun(ask: FilmAsk, start: FilmPicture | null, end: FilmPicture | null): CatalogGenerationRequestPayload {
   const { descriptor } = ask.model;
-  const settings: Record<string, string | number | boolean> = Object.fromEntries(descriptor.controls.map((control) => [control.key, control.defaultValue]));
-  const put = (key: string, value: string | number | boolean | null) => {
-    if (value !== null && value !== '' && controlOf(descriptor, key)) settings[key] = value;
+  const settings = filmSettings(ask);
+  const goesBy = (mode: 'elements' | 'frames') => {
+    if (controlOf(descriptor, 'referenceMode')) settings.referenceMode = mode;
   };
-  for (const [key, value] of Object.entries(ask.settings ?? {})) put(key, settingNow(controlOf(descriptor, key), value));
-  const length = controlOf(descriptor, 'duration');
-  put('duration', length?.type === 'choice' ? String(nearestLength(ask.model, ask.seconds)) : nearestLength(ask.model, ask.seconds));
-  // A clip's own shape is what it was filmed in, where that is known.
-  if (settingNow(controlOf(descriptor, 'aspectRatio'), ask.settings?.aspectRatio) === null) put('aspectRatio', shapeOf(descriptor, ask.aspect));
-  put(controlOf(descriptor, 'resolution') ? 'resolution' : 'mode', ask.quality);
-  put('isMultiShot', false);
-  const picture = (slot: 'startFrame' | 'endFrame', label: string, given: FilmPicture | null) => (
-    { slot, kind: 'image' as const, label, ...(given ? { url: given.url, storagePath: given.storagePath } : {}) }
-  );
-  const base = { kind: 'video' as const, modelId: ask.model.id, catalogRevision: ask.revision, shots: [], settings };
-  const words = ask.words.trim();
+  const picture = (slot: 'startFrame' | 'endFrame', label: string, given: FilmPicture | FilmStored | null) => ({ slot, kind: 'image' as const, label, ...given });
+  const base = { kind: 'video' as const, modelId: ask.model.id, catalogRevision: ask.revision, shots: [], settings, prompt: filmPrompt(ask), ...(ask.from ? { sourceGenerationId: ask.from } : {}) };
   const references = filmReferencesOf(ask);
   if (references.length > 0) {
-    put('referenceMode', 'elements');
-    const namesLast = filmNamesLast(ask);
+    goesBy('elements');
+    const began = ask.kind === 'take' && filmRoom(ask)?.keepsStart ? ask.start ?? null : null;
+    const prepared = isSeedance2VideoModelId(ask.model.id);
     return {
       ...base,
-      prompt: namesLast && words ? `${FILM_BEGINS_ON}\n\n${words}` : words,
       inputs: [
-        ...(namesLast ? [{ ...picture('startFrame', 'Last picture', start), slot: 'imageReferences', handle: FILM_LAST_PICTURE }] : []),
-        ...(ask.kind === 'next' && !namesLast ? [picture('startFrame', 'Start frame', start)] : []),
-        ...references.map(({ id, name, handle, url, storagePath, sourceGenerationId }) => ({ slot: 'imageReferences', kind: 'image' as const, label: name, handle, elementId: id, url, storagePath, sourceGenerationId })),
+        ...(filmNamesLast(ask) ? [{ ...picture('startFrame', 'Last picture', start), slot: 'imageReferences', handle: FILM_LAST_PICTURE }] : []),
+        ...(ask.kind === 'next' && !filmNamesLast(ask) ? [picture('startFrame', 'Start frame', start)] : []),
+        ...(began ? [picture('startFrame', 'Start frame', began)] : []),
+        ...references.map(({ id, name, handle, url, storagePath, sourceGenerationId, assetId }) => ({
+          slot: 'imageReferences', kind: 'image' as const, label: name, handle, elementId: id, url, storagePath, sourceGenerationId, ...(prepared && assetId ? { assetId } : {}),
+        })),
       ],
     };
   }
-  put('referenceMode', 'frames');
+  goesBy('frames');
   return {
     ...base,
-    prompt: words,
     inputs: [...(ask.fromPicture ? [picture('startFrame', 'Start frame', start)] : []), ...(ask.kind === 'gap' ? [picture('endFrame', 'End frame', end)] : [])],
   };
 }

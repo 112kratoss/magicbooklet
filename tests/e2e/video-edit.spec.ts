@@ -257,7 +257,7 @@ test('films the part missing between two shots from the pictures at its edges, a
 test('films a shot again from the pictures it was filmed with, and goes on from it with them', async ({ page }, info) => {
   Object.assign(server.creations.find(({ id }) => id === FIRST)!, {
     model: 'happywan', prompt: '@hero runs along the roof.',
-    filmedWith: { pictures: [{ name: 'hero', of: PICTURE }, { name: 'roof', of: PICTURE }], settings: { resolution: '720p', aspectRatio: '9:16', sound: true } },
+    filmedWith: { pictures: [{ name: 'hero', of: PICTURE }, { name: 'roof', of: PICTURE }], settings: { resolution: '720p', aspectRatio: '16:9', sound: true } },
   });
   await openWith(page, FIRST);
   await shots(page).first().click();
@@ -267,11 +267,17 @@ test('films a shot again from the pictures it was filmed with, and goes on from 
   await expect(take.locator('[data-edit-along="2"] img')).toHaveCount(2);
   await expect.poll(() => take.locator('[data-edit-along] img').evaluateAll((images: HTMLImageElement[]) => images.every(({ complete, naturalWidth }) => complete && naturalWidth > 0))).toBe(true);
   await info.attach('take', { body: await page.screenshot(), contentType: 'image/png' });
+  // One of them can stay out, and comes back. Its name in the words would have nothing to go by meanwhile.
+  await take.getByRole('button', { name: 'hero', exact: true }).click();
+  await expect(take.getByText('Your words name @hero, and that is not sent.', { exact: false })).toBeVisible();
+  await expect(take.getByRole('button', { name: /^Film it/u })).toBeDisabled();
+  await info.attach('left-out', { body: await page.screenshot(), contentType: 'image/png' });
+  await take.getByRole('button', { name: 'hero', exact: true }).click();
   await take.getByRole('button', { name: 'Film it · 12 credits' }).click();
   await expect.poll(() => server.runs.length).toBe(1);
   expect(server.runs[0]!.body).toMatchObject({
     modelId: 'happywan', prompt: '@hero runs along the roof.', expectedCostCredits: 12,
-    settings: { referenceMode: 'elements', resolution: '720P', aspectRatio: '9:16', sound: true, duration: 8 },
+    settings: { referenceMode: 'elements', resolution: '720P', aspectRatio: '16:9', sound: true, duration: 8 },
     inputs: [
       { slot: 'imageReferences', handle: '@hero', storagePath: 'generation_inputs/workflow-user/hero.png' },
       { slot: 'imageReferences', handle: '@roof', storagePath: 'generation_inputs/workflow-user/roof.png' },
@@ -290,7 +296,7 @@ test('films a shot again from the pictures it was filmed with, and goes on from 
   await expect.poll(() => server.runs.length, { timeout: 30_000 }).toBe(2);
   const { prompt, inputs, modelId } = server.runs[1]!.body as { prompt: string; modelId: string; inputs: Array<{ slot: string; handle: string }> };
   expect(modelId).toBe('happywan');
-  expect(prompt).toMatch(/^The clip begins exactly on @last_picture:.+\n\n@hero lands and turns\.$/u);
+  expect(prompt).toMatch(/^@hero lands and turns\.\n\nThe clip begins exactly on @last_picture:.+$/u);
   expect(inputs.map(({ slot, handle }) => [slot, handle])).toEqual([['imageReferences', '@last_picture'], ['imageReferences', '@hero'], ['imageReferences', '@roof']]);
   expect(server.uploads.map(({ name }) => name)).toEqual(['start.png']);
 });

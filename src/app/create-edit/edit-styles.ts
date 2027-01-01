@@ -112,6 +112,8 @@ export const FILM_EDGE_STYLE: CSSProperties = { aspectRatio: '1', borderRadius: 
 /** The pictures that go along with a run, small enough that ten stand in two lines. */
 export const FILM_ALONG_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' };
 export const FILM_ALONG_PICTURE_STYLE: CSSProperties = { width: '2.75rem', height: '2.75rem', borderRadius: 'var(--ui-radius-md)', objectFit: 'cover', backgroundColor: 'var(--ui-surface-inset)' };
+export const FILM_ALONG_TILE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.125rem', width: '3.75rem', padding: 0, border: 0, background: 'none', borderRadius: 'var(--ui-radius-md)' };
+export const FILM_ALONG_NAME_STYLE: CSSProperties = { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.6875rem', color: 'var(--ui-text-secondary)' };
 export const FILM_NEW_STYLE: CSSProperties = { ...FILM_EDGE_STYLE, border: '1.5px dashed var(--ui-primary)', color: 'var(--ui-primary-strong)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '0.75rem', textAlign: 'center' };
 /** What it costs and the press for it stay in sight however long the form is. */
 export const FILM_PRESS_STYLE: CSSProperties = { position: 'sticky', bottom: '-1rem', zIndex: 2, display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0 -1rem', padding: '0.75rem 1rem 1rem', backgroundColor: 'var(--ui-surface-1)' };

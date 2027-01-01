@@ -108,7 +108,8 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
   const next = plan.shots[index + 1];
   const earlier = plan.shots[index - 1];
   const form = filmFormOf(desk.open, placed, plan);
-  if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
+  // Another take of another clip is another form.
+  if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}-${form.place.kind === 'take' && shot.source.kind === 'creation' ? shot.source.id : ''}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
   // A plain colour has nothing in it to go on from.
   const canFilm = shot.source.kind !== 'card' && (source.state === 'ready' || source.state === 'loading');
   // One that stops short of its clip's end was filmed to meet the shot after it.

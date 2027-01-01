@@ -11,7 +11,7 @@ import {
 } from '@/lib/unified-generation-start-service';
 import { VIDEO_EDIT_ASPECTS, type VideoEditAspect } from '@/lib/video-edit-doc';
 import type { FilmReference } from '@/lib/video-edit-film-references';
-import { filmModels, filmNamesLast, filmReferencesOf, filmRun, nearestLength, type FilmAsk, type FilmKind } from '@/lib/video-edit-filming';
+import { filmModels, filmNamesLast, filmReferencesOf, filmRoom, filmRun, nearestLength, type FilmAsk, type FilmKind } from '@/lib/video-edit-filming';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 // What the editor sends, through the server's own code as far as the model: read as a request, priced, and
@@ -96,7 +96,7 @@ describe('a shot the editor asks for, on the server', () => {
   });
 
   it.each(['next', 'take'] as const)('is filmed with the pictures the clip was filmed with, by every model that takes some (%s)', async (kind) => {
-    const models = filmModels(snapshot.catalog.models, kind).filter(({ references }) => references !== null);
+    const models = filmModels(snapshot.catalog.models, kind).filter((model) => filmRoom({ kind, model, references: PICTURES, seconds: OPENS_ON[kind], quality: model.quality, aspect: '16:9' }) !== null);
     expect(models.map(({ id }) => id)).toContain('happywan');
     const named = new Set<string>();
     for (const model of models) {
@@ -105,7 +105,7 @@ describe('a shot the editor asks for, on the server', () => {
       expect(charged, model.id).toBe(shown);
       const flat = JSON.stringify(legacy ?? sent);
       const going = filmReferencesOf(ask);
-      expect(going.length, model.id).toBe(Math.min(PICTURES.length, model.references!.most - (filmNamesLast(ask) ? 1 : 0)));
+      expect(going.length, model.id).toBe(Math.min(PICTURES.length, filmRoom(ask)!.most - (filmNamesLast(ask) ? 1 : 0)));
       for (const { url } of going) expect(flat, `${model.id}: ${url}`).toContain(url);
       // What comes next begins on the last picture, one way or the other. A take from its own pictures does not.
       expect(flat.includes(START.url), `${model.id}: the last picture`).toBe(kind === 'next');

@@ -12,10 +12,10 @@ import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
 import { useWebGenerationModelCatalog, webCatalogStartRequest } from '@/lib/generation-model-client';
 import { useCreatorQuote } from '@/lib/use-creator-quote';
 import { useEditFilmKept } from '@/lib/use-video-edit-kept';
-import type { VideoEditAspect, VideoEditShot } from '@/lib/video-edit-doc';
+import type { VideoEditAspect, VideoEditDoc, VideoEditShot } from '@/lib/video-edit-doc';
 import type { FilmKeptReads, FilmKeptState } from '@/lib/video-edit-film-kept';
-import { FILM_BEGINS_ON, type FilmKept, type FilmReference } from '@/lib/video-edit-film-references';
-import { FILM_MODEL_FIRST, filmModels, filmNamesLast, filmReferencesOf, filmRun, nearestLength, qualityKept, takeNote, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
+import { FILM_BEGINS_ON, filmNamesMissing, filmReferencesFor, filmWordsOf, type FilmKept, type FilmReference } from '@/lib/video-edit-film-references';
+import { FILM_MODEL_FIRST, aspectOfSides, filmModels, filmNamesLast, filmNamesUnsent, filmPrompt, filmReferencesOf, filmRoom, filmRun, nearestLength, qualityKept, qualityOf, takeNote, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
 import { sameFilmPlace, type FilmPlace } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
 import { chooseTake, dropTake } from '@/lib/video-edit-ops';
@@ -24,9 +24,10 @@ import type { PlacedShot, VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource } from '@/lib/use-video-edit';
 import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { creatorPromptViolation } from '../../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
 import { EditIconButton, EditSelect, EditSwitch, EditTrouble } from './EditFields';
-import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_ALONG_PICTURE_STYLE, FILM_ALONG_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_ALONG_NAME_STYLE, FILM_ALONG_PICTURE_STYLE, FILM_ALONG_STYLE, FILM_ALONG_TILE_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.ai;
 const NEXT_SECONDS = 5;
@@ -41,8 +42,10 @@ interface Draft {
   quality: string | null;
   /** `own`: with the pictures the clip was filmed with. Null is as it is first offered. */
   from: 'own' | 'first' | 'words' | null;
+  /** The pictures it was filmed with that were left out, by their ids. */
+  without: readonly string[];
 }
-const EMPTY_DRAFT: Draft = { words: null, modelId: null, seconds: null, quality: null, from: null };
+const EMPTY_DRAFT: Draft = { words: null, modelId: null, seconds: null, quality: null, from: null, without: [] };
 
 interface FilmDesk {
   models: readonly GenerationModelDescriptor[];
@@ -71,8 +74,17 @@ interface FilmDesk {
   kept: FilmKeptReads;
 }
 
-/** One that is filmed in place of another keeps its words, whatever stands beside it by now. */
-const draftKey = ({ kind, shotId, insteadOf }: FilmPlace): string => insteadOf ?? `${kind}-${shotId}`;
+const creationOf = (shot: VideoEditShot | null | undefined): string | null => (shot?.media === 'clip' && shot.source.kind === 'creation' ? shot.source.id : null);
+
+/**
+ * One that is filmed in place of another keeps its words, whatever stands beside it by now. Words for
+ * another take are for the clip that is filmed again: they do not go with the one that is put in its place.
+ */
+const draftKey = ({ kind, shotId, insteadOf }: FilmPlace, doc: VideoEditDoc): string => (
+  insteadOf ?? (kind === 'take' ? `take-${shotId}-${creationOf(doc.shots.find(({ id }) => id === shotId)) ?? ''}` : `${kind}-${shotId}`)
+);
+
+const placeKey = ({ kind, shotId, insteadOf }: FilmPlace): string => insteadOf ?? `${kind}-${shotId}`;
 
 const DeskContext = createContext<FilmDesk | null>(null);
 export function useFilmDesk(): FilmDesk {
@@ -115,8 +127,9 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
   }, [all, listed, ensureDetails]);
   const [open, setOpen] = useState<FilmPlace | null>(null);
   const [drafts] = useState(() => new Map<string, Draft>());
-  const [sent] = useState(() => new Map<string, Draft | undefined>());
-  const { aspect } = useEditDoc();
+  const [sent] = useState(() => new Map<string, { key: string; draft: Draft | undefined }>());
+  const doc = useEditDoc();
+  const { aspect } = doc;
   const models = useMemo(() => catalog.catalog?.models ?? [], [catalog.catalog]);
   const revision = catalog.catalog?.revision ?? null;
   const first = useMemo<FilmAsk | null>(() => {
@@ -134,10 +147,13 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     retry: catalog.refetch,
     open,
     setOpen,
-    sending: (place) => void sent.set(draftKey(place), drafts.get(draftKey(place))),
+    sending(place) {
+      const key = draftKey(place, doc);
+      sent.set(placeKey(place), { key, draft: drafts.get(key) });
+    },
     done(place, isHandIn = false) {
-      const key = draftKey(place);
-      if (isHandIn || drafts.get(key) !== sent.get(key)) {
+      const { key, draft } = sent.get(placeKey(place)) ?? { key: draftKey(place, doc), draft: undefined };
+      if (isHandIn || drafts.get(key) !== draft) {
         pushToast({ tone: 'success', message: words.goesOn });
         return false;
       }
@@ -145,8 +161,8 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
       setOpen((now) => (sameFilmPlace(now, place) ? null : now));
       return true;
     },
-    draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
-    keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
+    draftOf: (place) => drafts.get(draftKey(place, doc)) ?? EMPTY_DRAFT,
+    keepDraft: (place, draft) => void drafts.set(draftKey(place, doc), draft),
     nextCost: price.status === 'ready' ? price.quote?.costCredits ?? null : null,
     kept,
   };
@@ -159,7 +175,7 @@ const ROW_DWELL_MS = 600;
 /** How a clip was filmed, or undefined until that is known and where nothing keeps it (a file, a picture). */
 function useFilmKept(shot: VideoEditShot | null, by: 'row' | 'form'): FilmKeptState | undefined {
   const { kept } = useFilmDesk();
-  const id = shot?.media === 'clip' && shot.source.kind === 'creation' ? shot.source.id : null;
+  const id = creationOf(shot);
   useEffect(() => {
     if (!id) return undefined;
     if (by === 'form') {
@@ -199,8 +215,8 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
   const desk = useFilmDesk();
   const doc = useEditDoc();
   const creation = useEditListedOf(shot);
-  const aspect = useClipShape(shot, doc.aspect);
   const how = useFilmKept(shot, 'row');
+  const aspect = useClipShape(shot, doc.aspect);
   const madeBy = creation?.model || null;
   const { readOne, models, revision } = desk;
   useEffect(() => {
@@ -210,8 +226,9 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
     const model = creation === undefined ? null : pick(filmModels(models, 'take'), madeBy);
     return model && revision ? { kind: 'take', model, revision, words: '', seconds: shot.long > 0 ? shot.long : NEXT_SECONDS, ...takeAsKept(model, how?.state === 'known' ? how.kept : null), aspect, fromPicture: true } : null;
   }, [creation, models, madeBy, revision, shot.long, aspect, how]);
-  // Its quality is the clip's own: until that is known no price is said, and never another one.
-  const price = useFilmPrice(creation && how?.state !== 'known' ? null : ask, desk.retry);
+  // Its quality is the clip's own: until that is known no price is said. Where nothing tells it, the form
+  // opens on the model's own quality as well.
+  const price = useFilmPrice(creation && (!how || how.state === 'reading') ? null : ask, desk.retry);
   const seconds = ask ? nearestLength(ask.model, ask.seconds) : shot.long;
   const note = ask ? takeNote(shot, seconds) : null;
   const about = note === 'shorter' ? words.newTakeShorter(seconds, shot.long) : note === 'whole' ? words.newTakeWhole(shot.long) : words.newTakeAbout;
@@ -251,7 +268,6 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const { credits: balance } = useAuth();
   const doc = useEditDoc();
   const { starting, trouble } = useEditFilming();
-  const own = useClipShape(shot, doc.aspect);
   // What was asked for before: of this shot, or of the one that was never made.
   const before = kind === 'take' ? shot : instead;
   const creation = useEditListedOf(before ?? shot);
@@ -281,30 +297,43 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   useEffect(() => {
     if (offered) readOne(offered);
   }, [offered, readOne]);
+  // Until the clip is here, what it was filmed in tells its shape.
+  const own = useClipShape(shot, aspectOfSides(kept?.settings.aspectRatio) ?? doc.aspect);
 
   const { models: descriptors, revision } = desk;
   const models = useMemo(() => filmModels(descriptors, kind), [descriptors, kind]);
   const model = pick(models, draft.modelId ?? offered);
-  const said = draft.words ?? (before ? creation?.prompt ?? '' : '');
+  const was = filmWordsOf(before ? creation?.prompt ?? '' : '');
+  const said = draft.words ?? was.words;
   const seconds = model ? nearestLength(model, draft.seconds ?? (before && before.long > 0 ? before.long : kind === 'gap' ? GAP_SECONDS : NEXT_SECONDS)) : NEXT_SECONDS;
-  const first = model ? (kind === 'take' ? takeAsKept(model, kept) : { quality: model.quality }) : { quality: '' };
-  const quality = model?.qualities.some(({ value }) => value === draft.quality) ? draft.quality ?? '' : first.quality;
-  const settings = 'settings' in first ? first.settings : undefined;
-  // The pictures the shot was filmed with. A take by the model that filmed it is filmed from them again unless told.
-  const has = kept?.references ?? NO_PICTURES;
-  const couldGo = useMemo(() => (model ? filmReferencesOf({ kind, model, references: has }) : NO_PICTURES), [kind, model, has]);
-  const withOwn = couldGo.length > 0 && (draft.from === 'own' || (draft.from === null && kind === 'take' && kept?.model === model?.id));
+  // A shot that goes on with the clip's own pictures is as sharp as the clip.
+  const first = model ? (kind === 'take' || along ? takeAsKept(model, kept) : { quality: model.quality }) : { quality: '' };
+  const quality = (model && draft.quality !== null ? qualityOf(model, draft.quality) : undefined) ?? first.quality;
+  const settings = kind === 'take' && 'settings' in first ? first.settings : undefined;
+  const aspect = kind === 'take' ? own : doc.aspect;
+  // The pictures the shot was filmed with, but for those that were left out.
+  const has = useMemo(() => (kept && kind !== 'gap' ? filmReferencesFor(kind, kept.references) : NO_PICTURES), [kept, kind]);
+  const { without } = draft;
+  const wanted = useMemo(() => has.filter(({ id }) => !without.includes(id)), [has, without]);
+  const couldGo = useMemo(() => (model ? filmReferencesOf({ kind, model, seconds, quality, aspect, settings, references: wanted }) : NO_PICTURES), [kind, model, seconds, quality, aspect, settings, wanted]);
+  // A take is filmed from them again unless told, and so is a shot that failed and was to go by them: by
+  // the model that filmed it, and by any where the words name them, which would be refused without them.
+  const namesThem = filmNamesMissing(said, []).some((name) => couldGo.some(({ handle }) => handle === name));
+  const offersOwn = kind === 'take' ? kept?.model === model?.id || namesThem : instead !== null && (was.toldLast || namesThem);
+  const withOwn = couldGo.length > 0 && (draft.from === 'own' || (draft.from === null && offersOwn));
   const references = withOwn ? couldGo : NO_PICTURES;
   const fromPicture = kind !== 'take' || (!withOwn && (draft.from !== 'words' || !model?.needsNoPicture));
   const reading = kind === 'take' && how?.state === 'reading';
-  const aspect = kind === 'take' ? own : doc.aspect;
+  const began = kept?.start;
+  // A take is made from its clip, and so is a shot that goes by the clip's own pictures.
+  const from = kind === 'take' || withOwn ? creationOf(shot) : null;
   const ask = useMemo<FilmAsk | null>(() => (
-    model && revision && !reading ? { kind, model, revision, words: said, seconds, quality, aspect, fromPicture, references, settings } : null
-  ), [kind, model, revision, said, seconds, quality, aspect, fromPicture, references, settings, reading]);
+    model && revision && !reading ? { kind, model, revision, words: said, seconds, quality, aspect, fromPicture, references, start: began, settings, from } : null
+  ), [kind, model, revision, said, seconds, quality, aspect, fromPicture, references, began, settings, from, reading]);
   // The words are no part of a price: typing asks for none.
   const priced = useMemo<FilmAsk | null>(() => (
-    model && revision && !reading ? { kind, model, revision, words: '', seconds, quality, aspect, fromPicture, references, settings } : null
-  ), [kind, model, revision, seconds, quality, aspect, fromPicture, references, settings, reading]);
+    model && revision && !reading ? { kind, model, revision, words: '', seconds, quality, aspect, fromPicture, references, start: began, settings, from } : null
+  ), [kind, model, revision, seconds, quality, aspect, fromPicture, references, began, settings, from, reading]);
   const price = useFilmPrice(priced, desk.retry);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
@@ -315,6 +344,10 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
   const wordless = said.trim() === '';
   const namesLast = ask !== null && filmNamesLast(ask);
+  // What the site would refuse is said before the press, not after it.
+  const unsent = ask ? filmNamesUnsent(ask) : [];
+  const tooLong = ask ? creatorPromptViolation(ask.model.id, ask.model.name, { prompt: filmPrompt(ask), hasReferenceImages: references.length > 0 }) : null;
+  const told = kind === 'take' || withOwn || (how?.state === 'known' && has.length === 0);
   const note = kind === 'take' && model ? takeNote(shot, seconds) : null;
   const longest = model?.lengths[model.lengths.length - 1] ?? 0;
 
@@ -327,9 +360,8 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     }
     let sent: CatalogGenerationRequestPayload | null = null;
     desk.sending(place);
-    // The links to its pictures are signed for an hour, and a form may stand open longer than that.
-    const now = withOwn && shot.source.kind === 'creation' ? await desk.kept.fresh(shot.source.id) : null;
-    const placed = await filming.film(place, now ? { ...ask, references: filmReferencesOf({ ...ask, references: now.references }) } : ask, (run) => (sent = webCatalogStartRequest(run, price)));
+    // What goes is what is shown, at the price that is shown. Its links may be old ones: the site signs them anew.
+    const placed = await filming.film(place, ask, (run) => (sent = webCatalogStartRequest(run, price)));
     if (placed) {
       // A form that stays, between two shots, is empty for the next one.
       if (desk.done(place, field.current !== null && field.current === document.activeElement)) setDraft(EMPTY_DRAFT);
@@ -338,6 +370,13 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     const why = filming.getState().trouble?.why;
     if (why === 'price' && sent) price.costChanged(sent);
     if (why === 'models') desk.retry();
+  };
+
+  /** Leaves one of its pictures out, or puts it back. Without the last of them it is filmed as if it had none. */
+  const turn = (id: string) => {
+    if (without.includes(id)) change({ from: 'own', without: without.filter((other) => other !== id) });
+    else if (wanted.length > 1) change({ from: 'own', without: [...without, id] });
+    else change({ from: 'first', without: [] });
   };
 
   const title = kind === 'gap' ? words.gapTitle : kind === 'next' ? words.nextTitle : words.takeTitle;
@@ -387,21 +426,28 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
       ) : kind === 'take' && model?.needsNoPicture ? (
         <EditSwitch label={words.keepFirst} about={words.keepFirstAbout} value={fromPicture} onChange={(value) => change({ from: value ? 'first' : 'words' })} />
       ) : kind === 'next' && (couldGo.length > 0 || draft.from === 'own') ? (
-        <EditSwitch label={words.along} about={words.alongAbout(couldGo.length || has.length)} value={withOwn} onChange={(value) => change({ from: value ? 'own' : null })} />
+        <EditSwitch label={words.along} about={words.alongAbout(couldGo.length || has.length)} value={withOwn || draft.from === 'own'} onChange={(value) => change({ from: value ? 'own' : 'first' })} />
       ) : null}
       {withOwn ? (
-        <div style={EDIT_TIGHT_STACK_STYLE} data-edit-along={references.length}>
-          <div style={FILM_ALONG_STYLE} role="group" aria-label={words.ownPictures}>
-            {references.map(({ id, name, url }) => (
-              // eslint-disable-next-line @next/next/no-img-element -- a signed link to the creator's own picture, good for an hour
-              <img key={id} src={url} alt={name} title={name} style={FILM_ALONG_PICTURE_STYLE} />
-            ))}
-          </div>
-          {references.length < has.length ? <Text variant="bodySm">{words.ownFewer(references.length, has.length)}</Text> : null}
-          {kept && kept.others > 0 ? <Text variant="bodySm">{words.ownOthers}</Text> : null}
-          {kept && kept.lost > 0 ? <Text variant="bodySm">{words.ownLost(kept.lost)}</Text> : null}
+        <div style={FILM_ALONG_STYLE} role="group" aria-label={words.ownPictures} data-edit-along={references.length}>
+          {has.map(({ id, name, handle, url }) => {
+            const goes = references.some((reference) => reference.id === id);
+            return (
+              <button key={id} type="button" className="ui-focus-ring" style={FILM_ALONG_TILE_STYLE} aria-pressed={goes} aria-label={name} title={goes ? words.leaveOut(name) : words.putBack(name)} disabled={!goes && !without.includes(id)} onClick={() => turn(id)}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- a signed link to the creator's own picture, good for an hour */}
+                <img src={url} alt="" style={{ ...FILM_ALONG_PICTURE_STYLE, opacity: goes ? 1 : 0.35 }} />
+                <span style={{ ...FILM_ALONG_NAME_STYLE, textDecoration: goes ? 'none' : 'line-through' }}>{handle}</span>
+              </button>
+            );
+          })}
         </div>
-      ) : reading ? <span role="status"><Text as="span" variant="bodySm">{words.ownReading}</Text></span> : kind === 'take' && how?.state === 'unknown' ? <Text variant="bodySm">{words.ownUnknown}</Text> : null}
+      ) : null}
+      {reading ? <span role="status"><Text as="span" variant="bodySm">{words.ownReading}</Text></span> : null}
+      {how?.state === 'unknown' ? <Text variant="bodySm">{kind === 'take' ? words.ownUnknown : words.nextUnknown}</Text> : null}
+      {has.length > 0 && model && ask && !filmRoom(ask) && (kind === 'take' || draft.from === 'own') ? <Text variant="bodySm">{words.ownNotBy(model.name)}</Text> : null}
+      {withOwn && references.length < wanted.length ? <Text variant="bodySm">{words.ownFewer(references.length, wanted.length)}</Text> : null}
+      {told && kept && kept.others > 0 ? <Text variant="bodySm">{words.ownOthers}</Text> : null}
+      {told && kept && kept.lost > 0 ? <Text variant="bodySm">{words.ownLost(kept.lost)}</Text> : null}
       {model ? (
         <button
           type="button"
@@ -461,11 +507,13 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
             <Button variant={short ? 'primary' : 'secondary'} onClick={() => openCreditTopUp(cost !== null && balance !== null ? { cost, balance } : null)}>{words.topUp}</Button>
           ) : null}
           {blocked ? <Text variant="bodySm">{words.notReady}</Text> : null}
+          {unsent.length > 0 ? <EditTrouble>{words.unsent(unsent)}</EditTrouble> : null}
+          {tooLong ? <EditTrouble>{tooLong}</EditTrouble> : null}
           {note === 'shorter' ? <Text variant="bodySm">{[words.takeShorter(seconds, shot.long), model && takeNote(shot, longest) === 'shorter' ? words.takeLongest(model.name, longest) : null].filter(Boolean).join(' ')}</Text> : null}
           {note === 'whole' ? <Text variant="bodySm">{words.takeWhole(shot.out - shot.in, shot.long)}</Text> : null}
           {namesLast && model ? <Text variant="bodySm">{words.alongNamed(model.name)}</Text> : null}
           {short ? null : (
-            <Button variant="primary" pending={mine} disabled={cost === null || busy || blocked} onClick={() => void start()}>
+            <Button variant="primary" pending={mine} disabled={cost === null || busy || blocked || unsent.length > 0 || tooLong !== null} onClick={() => void start()}>
               {mine ? words.pictures : cost === null ? words.asking : press(cost)}
             </Button>
           )}

@@ -98,7 +98,7 @@ describe('what a new take is filmed from', () => {
   it('is the pictures its clip was filmed with, at the quality it has, at one price in the row and the form', async () => {
     await draw('happywan', 5, null, { pictures: 3, settings: { resolution: '1080p', aspectRatio: '9:16' } });
     expect(screen.getByLabelText(words.from)).toHaveDisplayValue(words.fromOwn(3));
-    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('img')).toHaveLength(3);
+    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('button', { pressed: true })).toHaveLength(3);
     expect(screen.getByTitle(words.settings)).toHaveTextContent('1080P');
     expect(costIn(/^Film it/u)).toBe(costIn(new RegExp(`^${words.newTake}`, 'u')));
     fireEvent.change(screen.getByLabelText(words.from), { target: { value: 'first' } });
@@ -112,7 +112,7 @@ describe('what a new take is filmed from', () => {
     expect(screen.getByLabelText(words.from)).toHaveDisplayValue(words.fromFirst);
     fireEvent.change(screen.getByLabelText(words.from), { target: { value: 'own' } });
     // That model has room for nine.
-    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('img')).toHaveLength(9);
+    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('button', { pressed: true })).toHaveLength(9);
     expect(screen.getByText(words.ownFewer(9, 12))).toBeInTheDocument();
   });
 
@@ -122,10 +122,10 @@ describe('what a new take is filmed from', () => {
     expect(screen.getByRole('switch', { name: words.keepFirst })).toBeChecked();
   });
 
-  it('says so where it could not be read, and prices nothing beside the shot', async () => {
+  it('says so where it could not be read, and prices what the form then asks for beside the shot', async () => {
     await draw('happywan', 5, null, { unread: true });
     expect(screen.getByText(words.ownUnknown)).toBeInTheDocument();
-    expect(costIn(new RegExp(`^${words.newTake}`, 'u'))).toBeUndefined();
+    expect(costIn(new RegExp(`^${words.newTake}`, 'u'))).toBe(costIn(/^Film it/u));
   });
 });
 
@@ -138,7 +138,7 @@ describe('what comes next', () => {
     fireEvent.click(along);
     // By what filmed the shot, which cannot begin on an exact picture as well: that is said before it is paid for.
     expect(screen.getByTitle(words.settings)).toHaveTextContent('HappyWan');
-    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('img')).toHaveLength(2);
+    expect(within(screen.getByRole('group', { name: words.ownPictures })).getAllByRole('button', { pressed: true })).toHaveLength(2);
     expect(screen.getByText(words.alongNamed('HappyWan'))).toBeInTheDocument();
   });
 });
