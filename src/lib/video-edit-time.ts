@@ -367,10 +367,17 @@ export const layerOpacityAt = (placed: PlacedItem<VideoEditLayer>, time: number)
 
 /* ------------------------------------------ the row, in pixels ------------------------------------------ */
 
-/** The room between two shots, where the button that films or adds something stands. */
+/** The room between two shots, where the button that puts something there stands. */
 export const SEAM_WIDTH = 44;
-/** A shot is never drawn narrower than a finger can press. */
+/** Seen from near, a shot is never drawn narrower than a finger can press. */
 export const LEAST_SHOT_WIDTH = 44;
+
+/** How near the row is looked at: the pixels a second takes, the room between two shots, and the least a shot is drawn. */
+export interface RowView {
+  scale: number;
+  seam: number;
+  least: number;
+}
 
 export interface RowTile {
   placed: PlacedShot;
@@ -379,8 +386,8 @@ export interface RowTile {
 }
 
 /**
- * The row is not one even ruler: there is room between its shots, and a very short shot is drawn wide
- * enough to press. So a moment's place and a place's moment go through the shot they are in.
+ * The row is not one even ruler: there is room between its shots, and a very short shot is drawn wider
+ * than it is long. So a moment's place and a place's moment go through the shot they are in.
  */
 export interface VideoEditRow {
   tiles: RowTile[];
@@ -391,15 +398,18 @@ export interface VideoEditRow {
   endAt(time: number): number;
 }
 
-export function layOutRow(plan: VideoEditPlan, pixelsPerSecond: number, seam: number = SEAM_WIDTH): VideoEditRow {
+export function layOutRow(plan: VideoEditPlan, pixelsPerSecond: number, { seam = SEAM_WIDTH, least = LEAST_SHOT_WIDTH }: Partial<RowView> = {}): VideoEditRow {
   const tiles: RowTile[] = [];
-  let x = 0;
+  let from = 0;
   for (const placed of plan.shots) {
-    const width = Math.max(LEAST_SHOT_WIDTH, Math.round((placed.end - placed.start) * pixelsPerSecond));
-    tiles.push({ placed, x, width });
-    x += width + seam;
+    const to = from + Math.max(least, (placed.end - placed.start) * pixelsPerSecond);
+    // Its ends stand on whole pixels. What is rounded is not handed on, or a hundred shots would be a hundred times out.
+    const x = Math.round(from);
+    tiles.push({ placed, x, width: Math.max(1, Math.round(to) - x) });
+    from = to + seam;
   }
-  const width = tiles.length > 0 ? x - seam : 0;
+  const last = tiles[tiles.length - 1];
+  const width = last ? last.x + last.width : 0;
   const inTile = (tile: RowTile, time: number): number => {
     const { start, end } = tile.placed;
     return tile.x + ((time - start) / Math.max(0.001, end - start)) * tile.width;
@@ -428,11 +438,36 @@ export function layOutRow(plan: VideoEditPlan, pixelsPerSecond: number, seam: nu
   };
 }
 
-/** The scale that shows the whole film in a width, within what is still useful to look at. */
-export function fitPixelsPerSecond(plan: VideoEditPlan, width: number, seam: number = SEAM_WIDTH): number {
-  if (plan.length <= 0) return 40;
-  const drawn = plan.shots.reduce((total, placed) => total + placed.end - placed.start, 0);
-  return Math.min(80, Math.max(4, (width - seam * Math.max(0, plan.shots.length - 1)) / drawn));
+/** As near as a short film is shown by itself, in pixels a second. */
+const NEAREST_FIT = 80;
+/** The most of a width the room between the shots may take when all of them are in it. */
+const SEAMS_PART = 0.25;
+
+/**
+ * The view that has the whole film in a width, however many shots it is made of: once there are too many
+ * for a finger's width each, the room between them shrinks, and with it the least a shot is drawn.
+ */
+export function fitRow({ shots }: VideoEditPlan, width: number): RowView {
+  if (shots.length === 0) return { scale: 40, seam: SEAM_WIDTH, least: LEAST_SHOT_WIDTH };
+  const seam = Math.min(SEAM_WIDTH, (width * SEAMS_PART) / Math.max(1, shots.length - 1));
+  let left = width - seam * (shots.length - 1);
+  // Half of an even share: the shortest can still be seen, and the longer ones still show that they are longer.
+  const least = Math.min(LEAST_SHOT_WIDTH, left / shots.length / 2);
+  let drawn = shots.map(({ start, end }) => end - start);
+  for (;;) {
+    const scale = left / drawn.reduce((total, long) => total + long, 0);
+    const wide = drawn.filter((long) => long * scale >= least);
+    if (wide.length === drawn.length) return { scale: Math.min(NEAREST_FIT, scale), seam, least };
+    // What the short ones are given over their length comes from the others, and may leave another one short.
+    left -= (drawn.length - wide.length) * least;
+    drawn = wide;
+  }
+}
+
+/** The same row from another distance: from nearer there is a finger's room again between two shots, and on each. */
+export function rowFrom(fit: RowView, scale: number): RowView {
+  const nearer = Math.max(1, scale / fit.scale);
+  return { scale, seam: Math.min(SEAM_WIDTH, fit.seam * nearer), least: Math.min(LEAST_SHOT_WIDTH, fit.least * nearer) };
 }
 
 /** "0:07.4". */

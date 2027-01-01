@@ -733,8 +733,10 @@ export const settleSource = (doc: VideoEditDoc, key: string, seconds: number): V
 /** The shot under a moment, and how far into it the moment is. */
 function hangAt(doc: VideoEditDoc, time: number): { shotId: string; at: number } | null {
   const plan = planVideoEdit(doc);
-  const placed = shotAt(plan, clamp(time, 0, Math.max(0, plan.length - L.shortestS)));
-  return placed ? { shotId: placed.shot.id, at: editTime(clamp(time, 0, plan.length) < placed.start ? 0 : clamp(time - placed.start, 0, Math.max(0, placed.end - placed.start - L.shortestS))) } : null;
+  // As it was told, to the end of the shot: only past the end of the film would nothing of it be seen.
+  const moment = clamp(time, 0, Math.max(0, plan.length - L.shortestS));
+  const placed = shotAt(plan, moment);
+  return placed ? { shotId: placed.shot.id, at: editTime(Math.max(0, moment - placed.start)) } : null;
 }
 
 /** A sound that begins this near before a cut leads into the shot after it. */
@@ -836,9 +838,9 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       ...layer,
       volume: within(patch.volume, 0, L.volumeMax, layer.volume),
       muted: patch.muted ?? layer.muted,
-      x: within(patch.x, -0.5, 1.5, layer.x),
-      y: within(patch.y, -0.5, 1.5, layer.y),
-      width: within(patch.width, 0.02, 2, layer.width),
+      x: within(patch.x, 0.5 - L.layerOff, 0.5 + L.layerOff, layer.x),
+      y: within(patch.y, 0.5 - L.layerOff, 0.5 + L.layerOff, layer.y),
+      width: within(patch.width, L.layerWidthMin, L.layerWidthMax, layer.width),
       turn: within(patch.turn, -180, 180, layer.turn),
       opacity: within(patch.opacity, 0, 1, layer.opacity),
       round: within(patch.round, 0, 1, layer.round),
@@ -848,6 +850,14 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       blend: setting(patch.blend, layer.blend),
     })),
   }, id);
+}
+
+/** Shows another part of a clip on top. It comes when it came, and goes when that part has been seen. */
+export function trimLayer(doc: VideoEditDoc, id: string, edge: { in?: number; out?: number }): VideoEditChange {
+  const layer = doc.layers.find((candidate) => candidate.id === id);
+  if (!layer) return no('gone');
+  const next = { ...layer, ...partWithin(layer, edge, L.shortestS) };
+  return next.in === layer.in && next.out === layer.out ? yes(doc, id) : yes({ ...doc, layers: swap(doc.layers, next) }, id);
 }
 
 /** Moves words, or something on top, to a moment of the film: it then hangs from the shot that is there. */

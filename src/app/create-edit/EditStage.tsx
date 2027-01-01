@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { Camera, Columns2, LayoutGrid, Maximize, Minimize, Pause, Play, Plus, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { Maximize, Minimize, Pause, Play, Plus, Repeat, SkipBack, SkipForward } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
-import { pushToast } from '@/components/feedback-state';
 import { VIDEO_EDIT_ASPECTS, type VideoEditArea, type VideoEditLayer, type VideoEditText } from '@/lib/video-edit-doc';
-import { editFileNameOf } from '@/lib/video-edit-export-plan';
 import { placeLayer, placeSeen, placeShot } from '@/lib/video-edit-frame';
 import { placeAt } from '@/lib/video-edit-moments';
 import { setShot, setText } from '@/lib/video-edit-ops';
@@ -15,13 +13,12 @@ import { asSeen } from '@/lib/video-edit-sources';
 import type { EditSelection } from '@/lib/video-edit-studio';
 import { editClock, filmPicture, framePlaceAt, layerPlaceAt, moveTime, partOf, shotAt, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { fileOfRoom, useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
+import { useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
 import { followPointer } from './edit-drag';
-import { EditIconButton, useEditWork } from './EditFields';
+import { EditIconButton } from './EditFields';
 import EditReference, { type EditCompared } from './EditReference';
 import EditSourceNote from './EditSourceNote';
-import { saveFile } from './edit-save-file';
 import { EDIT_AREA_STYLE, EDIT_BOX_CORNER_STYLE, EDIT_BOX_STYLE, EDIT_CANVAS_STYLE, EDIT_CLOCK_STYLE, EDIT_FILM_STYLE, EDIT_STAGE_NOTE_STYLE, EDIT_STAGE_PAIR_STYLE, EDIT_STAGE_ROOM_BESIDE_STYLE, EDIT_STAGE_ROOM_STYLE, EDIT_STAGE_STYLE, EDIT_TRANSPORT_SIDE_STYLE, EDIT_TRANSPORT_STYLE, EDIT_TRANSPORT_TIGHT_SIDE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.stage;
@@ -64,6 +61,8 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   // What is dragged is the whole of it, though its sides may be cut and the box stand round what is left.
   let whole: { x: number; y: number };
   let size: number;
+  // How far the middle of what is left stands from the middle of the whole, in parts of the film.
+  let off = { x: 0, y: 0 };
   if (isText) {
     const context = measureContext();
     if (!context) return null;
@@ -79,6 +78,10 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
     const seen = placeSeen(placeLayer(stands, source, { width, height }), source, item.crop);
     size = stands.width;
     box = { x: seen.x, y: seen.y, width: seen.width, height: seen.height, turn: stands.turn };
+    // Where it goes past both edges of the film the box stops at them: its corner stays in reach, and it lies over nothing beside the film.
+    if (stands.turn === 0 && seen.x - seen.width / 2 <= 0 && seen.x + seen.width / 2 >= width) box = { ...box, x: width / 2, width };
+    if (stands.turn === 0 && seen.y - seen.height / 2 <= 0 && seen.y + seen.height / 2 >= height) box = { ...box, y: height / 2, height };
+    off = { x: (seen.x - whole.x) / width, y: (seen.y - whole.y) / height };
   }
   const place = (patch: { x?: number; y?: number; size?: number; width?: number }) => studio.change((doc) => {
     if (!isText) return placeAt(doc, item.id, player.getState().time, { layer: { x: patch.x, y: patch.y, width: patch.width } });
@@ -89,6 +92,8 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   }, { gesture: 'held-box' });
   // Near the middle of the film it settles on the middle.
   const settle = (value: number) => (Math.abs(value - 0.5) < 0.012 ? 0.5 : value);
+  // What is seen of it is dragged no further than half a film past the edge, where it can still be taken hold of.
+  const inReach = (value: number, from: number) => Math.min(1.5 - from, Math.max(-0.5 - from, settle(value)));
   return (
     <div
       style={{ ...EDIT_BOX_STYLE, left: box.x - box.width / 2, top: box.y - box.height / 2, width: box.width, height: box.height, transform: box.turn ? `rotate(${box.turn}deg)` : undefined }}
@@ -96,7 +101,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
       data-edit-held={item.id}
       onPointerDown={(event) => {
         event.stopPropagation();
-        followPointer(event, { move: (dx, dy) => place({ x: settle((whole.x + dx) / width), y: settle((whole.y + dy) / height) }), end: () => studio.settle(), slack: 2 });
+        followPointer(event, { move: (dx, dy) => place({ x: inReach((whole.x + dx) / width, off.x), y: inReach((whole.y + dy) / height, off.y) }), end: () => studio.settle(), slack: 2 });
       }}
     >
       <div
@@ -180,9 +185,8 @@ function AreaBox({ here, area, width, height }: { here: PlacedShot; area: VideoE
   );
 }
 
-export default function EditStage({ onAdd, onPictures, onCompare, reference }: { onAdd: () => void; onPictures: () => void; onCompare: () => void; reference: EditCompared | null }) {
-  const room = useEditRoom();
-  const { player, studio, media } = room;
+export default function EditStage({ onAdd, reference, onStopComparing }: { onAdd: () => void; reference: EditCompared | null; onStopComparing: () => void }) {
+  const { player, studio } = useEditRoom();
   const doc = useEditDoc();
   const plan = useEditPlan();
   const time = useEditPlayer((state) => state.time);
@@ -197,7 +201,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
   const side = tight ? EDIT_TRANSPORT_TIGHT_SIDE_STYLE : EDIT_TRANSPORT_SIDE_STYLE;
   const [isFull, setFull] = useState(false);
   const [looping, setLooping] = useState(false);
-  const { busy, run } = useEditWork<'keep'>();
   const { rate = 30 } = doc;
 
   useEffect(() => {
@@ -214,14 +217,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
     window.addEventListener('video-edit:loop', turn);
     return () => window.removeEventListener('video-edit:loop', turn);
   }, [player, looping, plan, selection]);
-  const keep = () => run('keep', async () => {
-    player.pause();
-    const at = player.getState().time;
-    const picture = await (await media()).pictureAt(studio.getState().doc, at, fileOfRoom(room), room.siteFamily);
-    if (!picture) throw new Error('Nothing was drawn.');
-    saveFile(picture, editFileNameOf(`${studio.getState().doc.name} ${filmPicture(at, rate)}`, 'png'));
-    pushToast({ tone: 'success', message: words.kept });
-  }, () => pushToast({ tone: 'error', message: words.notKept }));
 
   useEffect(() => {
     player.attach(canvas.current);
@@ -272,7 +267,7 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
           {here ? <ClipNote key={here.shot.id} shotId={here.shot.id} /> : null}
           {waiting && here ? <span className="sr-only" role="status">{words.waiting}</span> : null}
         </div>
-        {reference ? <EditReference key={reference.source.id} reference={reference} onClose={onCompare} /> : null}
+        {reference ? <EditReference key={reference.source.id} reference={reference} onClose={onStopComparing} /> : null}
       </div>
       <div style={EDIT_TRANSPORT_STYLE}>
         <div style={side}><Clock time={time} length={plan.length} rate={rate} tight={tight} /></div>
@@ -289,9 +284,6 @@ export default function EditStage({ onAdd, onPictures, onCompare, reference }: {
           <EditIconButton icon={Repeat} label={words.loop} small={tight} pressed={looping} disabled={empty} onClick={() => window.dispatchEvent(new CustomEvent('video-edit:loop'))} />
         </div>
         <div style={{ ...side, justifyContent: 'flex-end' }}>
-          <EditIconButton icon={Camera} label={words.keep} small={tight} disabled={empty || busy !== null} onClick={keep} />
-          <EditIconButton icon={LayoutGrid} label={words.all} small={tight} disabled={empty} onClick={onPictures} />
-          <EditIconButton icon={Columns2} label={words.compare} small={tight} pressed={reference !== null} disabled={empty} onClick={onCompare} />
           <EditIconButton
             icon={isFull ? Minimize : Maximize}
             label={isFull ? words.leaveFull : words.full}
