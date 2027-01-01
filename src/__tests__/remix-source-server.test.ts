@@ -216,6 +216,13 @@ describe('loadRemixSourceBundle access', () => {
     expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
   });
 
+  it('refuses a film cut in Edit in the words of /api/showcase/remix', async () => {
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: false, reason: 'edited_film' });
+    const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.editedFilm;
+    await expect(loadRemixSourceBundle(request(), 'gen-1')).rejects.toMatchObject({ status: refusal.status, message: refusal.response.error, code: refusal.response.code });
+    expect(mocks.loadGenerationInputMediaMap).not.toHaveBeenCalled();
+  });
+
   it('answers not found when the gate refuses, before any media is signed', async () => {
     mocks.resolveRemixAccess.mockResolvedValue({ allowed: false, reason: 'not_found' });
 

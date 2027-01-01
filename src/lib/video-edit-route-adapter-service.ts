@@ -37,7 +37,19 @@ const DEFAULTS = {
 export type VideoEditRouteAdapterDependencies = Partial<typeof DEFAULTS>;
 type Resolved = typeof DEFAULTS;
 type RateLimit = { scope: string; limit: number; windowSeconds: number };
-type Handled = { auth: AuthResult; serviceClient: ReturnType<typeof createServiceClient> };
+type Handled = {
+  auth: AuthResult;
+  serviceClient: ReturnType<typeof createServiceClient>;
+  /** Counts the caller where only the service knows whether there is anything to count. Past the limit it throws the answer. */
+  count: (rateLimit: RateLimit) => Promise<void>;
+};
+
+/** An answer that ends a request from inside its service. */
+class TurnedAway extends Error {
+  constructor(readonly response: Response) {
+    super('The request was turned away.');
+  }
+}
 
 const toResponse = <Body>(result: VideoEditServiceResult<Body>): Response => NextResponse.json(result.body, { status: result.status });
 
@@ -55,16 +67,22 @@ async function handle(
   const auth = await resolved.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof Response) return respond(auth);
   const serviceClient = resolved.createServiceClient();
-  if (rateLimit) {
+  const count = async (limit: RateLimit) => {
     try {
-      await resolved.enforceBackendRateLimit(serviceClient, { ...rateLimit, key: auth.userId });
+      await resolved.enforceBackendRateLimit(serviceClient, { ...limit, key: auth.userId });
     } catch (error) {
-      if (error instanceof BackendRateLimitError) return respond(createBackendRateLimitResponse(error));
-      logBackendError('failed_to_enforce_video_edit_rate_limit', { error, scope: rateLimit.scope });
-      return respond(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'EDIT_STORAGE_FAILED' }, { status: 500 }));
+      if (error instanceof BackendRateLimitError) throw new TurnedAway(createBackendRateLimitResponse(error));
+      logBackendError('failed_to_enforce_video_edit_rate_limit', { error, scope: limit.scope });
+      throw new TurnedAway(NextResponse.json({ error: 'Something went wrong. Try again.', code: 'EDIT_STORAGE_FAILED' }, { status: 500 }));
     }
+  };
+  try {
+    if (rateLimit) await count(rateLimit);
+    return respond(await run({ auth, serviceClient, count }, resolved));
+  } catch (error) {
+    if (error instanceof TurnedAway) return respond(error.response);
+    throw error;
   }
-  return respond(await run({ auth, serviceClient }, resolved));
 }
 
 type Body = { ok: true; value: Record<string, unknown> } | { ok: false; response: Response };
@@ -155,7 +173,7 @@ export function createVideoEditRouteHandlers({ dependencies }: Options = {}) {
 export function createVideoEditFilmRouteHandlers({ dependencies }: Options = {}) {
   return {
     POST(request: Request, context: EditContext) {
-      return handle(request, dependencies, VIDEO_EDIT_FILM_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
+      return handle(request, dependencies, null, async ({ auth, serviceClient, count }, resolved) => {
         const { id } = await context.params;
         const body = await readBody(request);
         if (!body.ok) return body.response;
@@ -165,6 +183,7 @@ export function createVideoEditFilmRouteHandlers({ dependencies }: Options = {})
           userId: auth.userId,
           editId: id,
           input: { storagePath: body.value.storagePath, seconds: body.value.seconds, saveKey: request.headers.get('Idempotency-Key') ?? undefined },
+          admit: () => count(VIDEO_EDIT_FILM_RATE_LIMIT),
         });
         // Its poster is made by the next pass of the media job, up to ten minutes off. Called now, within one.
         if (result.ok && result.status === 201) {

@@ -130,7 +130,7 @@ export const VIDEO_EDIT_WORDS = {
   dropHere: 'Drop your files to add them',
   leave: {
     unsaved: { title: 'Leave without saving?', message: 'Your last changes are not saved yet. If you leave now, they are lost.', confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' },
-    film: { title: 'Leave without your film?', message: 'The film is only on this page until you download or post it. If you leave now, you have to export it again.', confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' },
+    film: { title: 'Leave without your film?', message: 'The film is only on this page until it is downloaded, saved to Studio or posted. If you leave now, you may have to export it again.', confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' },
   } satisfies Record<string, ConfirmationRequest>,
   conflict: {
     title: 'This edit was changed in another window',
@@ -678,6 +678,9 @@ export const VIDEO_EDIT_WORDS = {
     saved: 'Saved. The film is one of your creations now.',
     seeSaved: 'See it in Studio',
     saveFailed: 'The film was not saved. Try again.',
+    saveGoes: 'The film is still being saved. Try again in a moment.',
+    saveGone: 'This edit was deleted in another window, so its film cannot be saved to Studio. Download it instead.',
+    saveUnheard: 'No answer came, so the film may be in Studio already. Try again: it is saved once.',
     saveLimit: 'That is as many films as a day allows. Download this one, or save it tomorrow.',
     post: 'Post it',
     posting: 'Taking it to the post…',

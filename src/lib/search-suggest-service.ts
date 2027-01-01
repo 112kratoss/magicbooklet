@@ -12,6 +12,7 @@ import {
   type SearchSuggestCreator,
   type SearchSuggestResponse,
 } from '@/lib/search-suggest';
+import { isSearchableEntity } from '@/lib/search-entity-label';
 import { searchThumbnailFromRow } from '@/lib/search-thumbnail';
 
 import { readSearchCatalogModel } from '../../ugc-mobile/lib/public-search-policy/public-search-policy';
@@ -188,7 +189,7 @@ export async function suggestSearch(
     // rests on one side alone.
     creators: data.creators.slice(0, SEARCH_SUGGEST_MAX_CREATORS).map(creatorFromRow),
     entities: withoutRepeatedModels(
-      entityRows.slice(0, SEARCH_SUGGEST_MAX_ENTITIES).map((row) => entityFromRow(client, row)),
+      entityRows.slice(0, SEARCH_SUGGEST_MAX_ENTITIES).map((row) => entityFromRow(client, row)).filter(isSearchableEntity),
     ),
     completions: data.completions.slice(0, SEARCH_SUGGEST_MAX_COMPLETIONS).map(completionFromRow),
   };

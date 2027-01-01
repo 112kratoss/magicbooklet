@@ -16,6 +16,7 @@ import {
   type SearchStarterResponse,
   type SearchStarterSearch,
 } from '@/lib/search-starter';
+import { isSearchableEntity } from '@/lib/search-entity-label';
 import { searchThumbnailFromRow } from '@/lib/search-thumbnail';
 import { createServiceClient } from '@/lib/server-helpers';
 
@@ -177,7 +178,7 @@ export async function getSearchStarter(
     entities: data.entities
       .slice(0, SEARCH_STARTER_ENTITY_LIMIT)
       .map((row) => entityFromRow(client, row))
-      .filter((entity) => isSearchedAsCounted(entity.query)),
+      .filter((entity) => isSearchableEntity(entity) && isSearchedAsCounted(entity.query)),
     creators: data.creators.slice(0, SEARCH_STARTER_CREATOR_LIMIT).map(creatorFromRow),
     searches: data.searches
       .slice(0, SEARCH_STARTER_SEARCH_LIMIT)

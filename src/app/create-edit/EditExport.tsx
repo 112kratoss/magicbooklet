@@ -77,7 +77,8 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
     if (url.current) URL.revokeObjectURL(url.current);
   }, []);
 
-  const hasFilm = making.state === 'making' || (making.state === 'done' && !making.isTaken);
+  // One on its way to Studio is not there yet, though it was downloaded: leaving would end the save unheard.
+  const hasFilm = making.state === 'making' || (making.state === 'done' && (!making.isTaken || saving.state === 'going'));
   useEffect(() => {
     onHasFilm(hasFilm);
     return () => onHasFilm(false);
@@ -179,9 +180,12 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
       }
       // What went up is no use to the next try: it goes up again. Else it is still there, or the film is saved and the next try finds it.
       if (answer.code === 'EDIT_FILM_REFUSED') film.storagePath = null;
-      setSaving({ state: 'no', trouble: answer.status === 429 ? words.saveLimit : words.saveFailed });
-    } catch {
-      if (!controller.signal.aborted) setSaving({ state: 'no', trouble: words.saveFailed });
+      const trouble = answer.status === 429 ? words.saveLimit : answer.code === 'EDIT_FILM_BEING_SAVED' ? words.saveGoes : answer.status === 0 ? words.saveUnheard : answer.code === 'EDIT_NOT_FOUND' ? words.saveGone : words.saveFailed;
+      setSaving({ state: 'no', trouble });
+    } catch (error) {
+      // An upload that is refused says why: the room an account has for uploads is used up, most of all. A lost connection says nothing of use.
+      const why = error instanceof Error && !(error instanceof TypeError) ? error.message : '';
+      if (!controller.signal.aborted) setSaving({ state: 'no', trouble: why || words.saveFailed });
     }
   };
   const post = async (file: File) => {

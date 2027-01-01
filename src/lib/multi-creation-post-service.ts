@@ -6,10 +6,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isOwnOrLinkedAccountId } from '@/lib/account-identity';
 import { logBackendError } from '@/lib/backend-logger';
 import { normalizeGenerationShowcaseCategory } from '@/lib/generation-post-media';
+import { isEditedFilm } from '@/lib/edited-film';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
 import { loadCreationStandingElsewhere } from '@/lib/post-creation-items';
 import { defaultPostMediaKey } from '@/lib/post-media-key';
-import { getPostModelLabel } from '@/lib/post-model-labels';
+import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import type { PostResourceBundleInput, PostResourceItem } from '@/lib/post-resource-bundles';
 import { isPresetResultGeneration } from '@/lib/preset-result';
 import { MAX_SOURCE_TOOL_SELECTIONS, type SourceToolSelection } from '@/lib/source-tools';
@@ -285,7 +286,7 @@ export function buildMultiCreationRecipe(
 
 /** What a creation's own row says against posting it with others (checks 2 to 5), or null. */
 function refusalOfCreation(row: CreationItemRow): MultiCreationCode | null {
-  if (isTemplateResultGeneration(row) || isPresetResultGeneration(row)) return MULTI_CREATION_CODES.recipeLocked;
+  if (isTemplateResultGeneration(row) || isPresetResultGeneration(row) || isEditedFilm(row)) return MULTI_CREATION_CODES.recipeLocked;
   if (row.status !== 'succeeded' || !row.output_url || !row.user_id) return MULTI_CREATION_CODES.notFinished;
   if (row.archived_at || !normalizeGenerationShowcaseCategory(row.category)) return MULTI_CREATION_CODES.notAvailable;
   // A run whose file is still at the provider is not finished for a post: the copy is made inside
@@ -431,7 +432,7 @@ export async function resolveCreationItemsForPost({
     template_run_id: row.template_run_id,
     template_run_step_id: row.template_run_step_id,
   }));
-  const modelLabels = shownModels.map(getPostModelLabel);
+  const modelLabels = shownModels.map((model) => getPostModelDisplayName(model) ?? model);
 
   return {
     ok: true,

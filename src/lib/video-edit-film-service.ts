@@ -28,7 +28,8 @@ import type { SavedVideoEditFilm, VideoEditApiErrorCode } from '@/lib/video-edit
  * file is copied, inside Storage, to where a creation's own file is kept, and a finished creation is
  * written for it: a video no model made (`edited-film.ts`), that cost nothing, named as the edit is.
  * From then on it is a creation: Studio lists it, a post or a run takes it by its id, and deleting it
- * takes its file along. Its poster and its light copy are made by the jobs that make every video's.
+ * takes its file along. Its poster, and its light copy where the file is not too large for one, are made
+ * by the jobs that make every video's.
  *
  * The creation's id is made from the account and the key the page sends with every try of one save,
  * and its file is named by that id. So a save whose answer was lost finds what it made, and two at
@@ -62,7 +63,10 @@ const isThere = (error: unknown): boolean => {
 
 type FilmRow = { id: string; title: string | null };
 
-export async function saveVideoEditFilm({ supabase, serviceClient, userId, editId, input }: {
+/** The longest a request can run. One that holds an upload for longer died holding it. */
+const LONGEST_REQUEST_MS = 5 * 60 * 1000;
+
+export async function saveVideoEditFilm({ supabase, serviceClient, userId, editId, input, admit }: {
   /** The caller's own client: which edit is theirs is row-level security's to say. */
   supabase: SupabaseClient;
   serviceClient: SupabaseClient;
@@ -70,6 +74,8 @@ export async function saveVideoEditFilm({ supabase, serviceClient, userId, editI
   editId: string;
   /** `saveKey`: a UUID the page made once for this film and sends on every try of its save. */
   input: { storagePath?: unknown; seconds?: unknown; saveKey?: unknown };
+  /** Counts a film that is about to be saved, and throws where the day holds no more: one that is saved already is answered all the same. */
+  admit?: () => Promise<void>;
 }): Promise<Saved> {
   const key = typeof input.saveKey === 'string' ? input.saveKey.trim().toLowerCase() : null;
   if (!isVideoEditRowId(key)) return refuse(400, 'EDIT_REQUEST_INVALID', 'The Idempotency-Key of a film must be a UUID.');
@@ -91,8 +97,12 @@ export async function saveVideoEditFilm({ supabase, serviceClient, userId, editI
     logBackendError('failed_to_read_before_saving_edit_film', { error: edit.error ?? before.error });
     return FAILED;
   }
-  if (before.film) return { ok: true, status: 200, body: { film: before.film, replayed: true } };
+  if (before.film) {
+    await clearUploadOfSavedFilm(serviceClient, userId, staged.filePath);
+    return { ok: true, status: 200, body: { film: before.film, replayed: true } };
+  }
   if (!edit.data) return refuse(404, 'EDIT_NOT_FOUND', 'Edit not found.');
+  await admit?.();
 
   const name = (edit.data as { title: string }).title;
   const film: SavedVideoEditFilm = { id: videoEditFilmId(userId, key), title: name === VIDEO_EDIT_WORDS.list.untitled ? null : name };
@@ -101,19 +111,31 @@ export async function saveVideoEditFilm({ supabase, serviceClient, userId, editI
   /** Set before each is made: one whose answer was lost may be there all the same. */
   let mayHaveCopy = false;
   let mayHaveRow = false;
-  /** Only while no row can name the copy. The upload can then be saved again. */
+  /**
+   * Lets the upload go, so the next try of this save can take it. The copy goes first, and only while
+   * no row can name it: every try writes the same file, and the next one may begin once the hold is gone.
+   */
   const undo = async () => {
+    if (mayHaveCopy && !mayHaveRow) {
+      const { error } = await serviceClient.storage.from(FILMS_BUCKET).remove([filePath]);
+      if (error) logBackendWarning('failed_to_remove_unsaved_edit_film', { error, filmId: film.id });
+    }
     await abortNullableUploadByteConsumption(serviceClient, claim);
-    if (!mayHaveCopy) return;
-    const { error } = await serviceClient.storage.from(FILMS_BUCKET).remove([filePath]);
-    if (error) logBackendWarning('failed_to_remove_unsaved_edit_film', { error, filmId: film.id });
   };
 
   try {
     const upload = await finalizeUploadForConsumption(serviceClient, { bucket: UPLOADS_BUCKET, storagePath: staged.filePath, userId, disposition: 'delete' });
     if (!upload.ok) {
-      if (upload.inUseSince) return refuse(409, 'EDIT_FILM_BEING_SAVED', 'This film is being saved. Try again in a moment.');
-      return upload.status === 500 ? FAILED : refuse(400, 'EDIT_FILM_REFUSED', upload.error);
+      if (upload.inUseSince) {
+        if (Date.now() - Date.parse(upload.inUseSince) < LONGEST_REQUEST_MS) return refuse(409, 'EDIT_FILM_BEING_SAVED', 'This film is being saved. Try again in a moment.');
+        // Nobody will let it go. Without its file the nightly reclaim does, and the film goes up again.
+        await deleteReservedObjectAndConfirm(serviceClient, UPLOADS_BUCKET, staged.filePath);
+        return refuse(400, 'EDIT_FILM_REFUSED', 'This film has to be uploaded again.');
+      }
+      if (upload.status === 500) return FAILED;
+      // Used up or gone: another try of this save may have taken it since this one looked for its film.
+      const { film: saved } = await readFilm(serviceClient, userId, film.id);
+      return saved ? { ok: true, status: 200, body: { film: saved, replayed: true } } : refuse(400, 'EDIT_FILM_REFUSED', upload.error);
     }
     claim = upload.consumptionClaim;
     // One with no record of its own can neither be held nor says what it is.
@@ -154,7 +176,8 @@ export async function saveVideoEditFilm({ supabase, serviceClient, userId, editI
       logBackendError('failed_to_save_edit_film', { error: inserted.error });
       // Whether the row was written is known only where the database refused it, and it is not there.
       // Else the copy stays: a row may name it, and the next try of this save finds out.
-      if (!known.error && isDefinitiveSupabaseMutationRejection(inserted)) await undo();
+      if (!known.error && isDefinitiveSupabaseMutationRejection(inserted)) mayHaveRow = false;
+      await undo();
       return FAILED;
     }
 
@@ -162,7 +185,7 @@ export async function saveVideoEditFilm({ supabase, serviceClient, userId, editI
     return { ok: true, status: 201, body: { film } };
   } catch (error) {
     logBackendError('failed_to_save_edit_film', { error });
-    if (!mayHaveRow) await undo();
+    await undo();
     return FAILED;
   }
 }
@@ -171,6 +194,21 @@ async function readFilm(serviceClient: SupabaseClient, userId: string, filmId: s
   const { data, error } = await serviceClient.from('generations').select('id, title').eq('id', filmId).eq('user_id', userId).maybeSingle();
   const row = data as FilmRow | null;
   return { film: row ? { id: row.id, title: row.title } : null, error };
+}
+
+/**
+ * A save sent again finds the film, and maybe the upload too: the try that saved it ended before it
+ * cleared it. One that is held yet keeps its hold, which ends with its file: the nightly reclaim
+ * never deletes an upload whose use it cannot tell, and would count this one against the account for good.
+ */
+async function clearUploadOfSavedFilm(serviceClient: SupabaseClient, userId: string, filePath: string): Promise<void> {
+  try {
+    const upload = await finalizeUploadForConsumption(serviceClient, { bucket: UPLOADS_BUCKET, storagePath: filePath, userId, disposition: 'delete' });
+    if (upload.ok) await letGoOfUpload(serviceClient, userId, upload.canonicalPath, upload.consumptionClaim);
+    else if (upload.inUseSince) await deleteReservedObjectAndConfirm(serviceClient, UPLOADS_BUCKET, filePath);
+  } catch (error) {
+    logBackendWarning('failed_to_clear_upload_of_saved_edit_film', { error });
+  }
 }
 
 /** The film is saved: what is left of its upload is cleared, and what cannot be is the nightly reclaim's. */

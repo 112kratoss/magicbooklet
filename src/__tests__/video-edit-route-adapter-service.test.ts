@@ -128,8 +128,17 @@ describe('/api/edits', () => {
     const { dependencies, films } = setup();
     const saved = await films.POST(request('POST', { storagePath: 'uploads/a/film.mp4', seconds: 12, title: 'x' }, { 'Idempotency-Key': VERSION }), context);
     expect([saved.status, await saved.json()]).toEqual([201, { film: { id: VERSION, title: null } }]);
-    expect(dependencies.saveVideoEditFilm).toHaveBeenCalledWith({ supabase: userClient, serviceClient, userId: USER, editId: EDIT, input: { storagePath: 'uploads/a/film.mp4', seconds: 12, saveKey: VERSION } });
-    expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledWith(serviceClient, { ...VIDEO_EDIT_FILM_RATE_LIMIT, key: USER });
+    expect(dependencies.saveVideoEditFilm).toHaveBeenCalledWith({ supabase: userClient, serviceClient, userId: USER, editId: EDIT, input: { storagePath: 'uploads/a/film.mp4', seconds: 12, saveKey: VERSION }, admit: expect.any(Function) });
+    // The service counts it, once it knows there is a film to save. Past the day's most, that answer is the route's.
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+    const saves = vi.fn(async ({ admit }: { admit: () => Promise<void> }) => (await admit(), { ok: true, status: 201, body: {} }));
+    const counted = setup({ saveVideoEditFilm: saves });
+    expect((await counted.films.POST(request('POST', {}), context)).status).toBe(201);
+    expect(counted.dependencies.enforceBackendRateLimit).toHaveBeenCalledExactlyOnceWith(serviceClient, { ...VIDEO_EDIT_FILM_RATE_LIMIT, key: USER });
+    const full = setup({ saveVideoEditFilm: saves, enforceBackendRateLimit: vi.fn(async () => { throw new BackendRateLimitError({ retryAfterSeconds: 60 } as never); }) });
+    const over = await full.films.POST(request('POST', {}), context);
+    expect([over.status, over.headers.get('retry-after')]).toEqual([429, '60']);
+    expect(full.dependencies.wakeMediaPreviewRepair).not.toHaveBeenCalled();
     expect(dependencies.wakeMediaPreviewRepair).toHaveBeenCalledOnce();
 
     // One it had already, and one that was not saved, need none. One that cannot be sent is the next pass's to make.

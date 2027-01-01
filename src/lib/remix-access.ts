@@ -417,9 +417,9 @@ export async function resolveRemixAccess({
   if (isPresetResultGeneration(generation)) {
     return ownsGeneration || generation.is_public === true ? TEMPLATE_RESULT : NOT_FOUND;
   }
-  // Nor a film cut in Edit: it has no prompt or settings. Its creator's own runs use its file by
-  // its address and never ask here.
-  if (isEditedFilm(generation)) {
+  // Nor a film cut in Edit: it has no prompt or settings. Its creator's own run may take its file,
+  // and asks here once the film is posted, when its address is the public one.
+  if (isEditedFilm(generation) && !(ownsGeneration && purpose === 'reuse')) {
     return ownsGeneration || generation.is_public === true ? EDITED_FILM : NOT_FOUND;
   }
 

@@ -771,6 +771,8 @@ describe('resolveRemixAccess', () => {
       expect(answer).toEqual({ allowed: false, reason: 'edited_film' });
     }
     expect(await asked('viewer-1', false)).toEqual({ allowed: false, reason: 'not_found' });
+    // Its creator's own run takes the file of a film they posted.
+    for (const isPublic of [true, false]) expect(await asked('creator-1', isPublic, 'reuse')).toMatchObject({ allowed: true, basis: 'owner' });
     expect(from).not.toHaveBeenCalledWith('posts');
   });
 

@@ -120,13 +120,12 @@ describe('attachPostMediaCreations', () => {
     expect(map.get(POST)!.every((item) => item.creation === undefined)).toBe(true);
   });
 
-  it('leaves out a creation archived, removed by an operator, made by a template, or cut in Edit', async () => {
+  it('leaves out a creation archived, removed by an operator, or made by a template', async () => {
     for (const overrides of [
       { archived_at: '2026-12-22T00:00:00Z' },
       { moderation_removed_at: '2026-12-22T00:00:00Z' },
       { template_run_id: 'run-1', template_run_step_id: 'step-1' },
       { preset_version_id: 'preset-1' },
-      { model: 'magicbooklet-edit' },
     ]) {
       const map = groupPost();
       const { client } = createClient({

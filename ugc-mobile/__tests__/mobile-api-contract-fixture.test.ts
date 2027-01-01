@@ -465,10 +465,10 @@ it("names no model and offers no Remix for a template result's post, on its card
   expect(buildPostDetailsMeta(reelItem).metaParts.join(' · ')).not.toMatch(/Made with|template-workflow/i);
 });
 
-it("hands on the server's words when it refuses to remix a template result, from either remix route", async () => {
+it.each(['templateResult', 'editedFilm'] as const)("hands on the server's words when it refuses to remix what has no recipe (%s), from either remix route", async (kind) => {
   // The owner's own Recreate still reaches these routes; the creator shows the
   // refusal's message, and the code says it is final.
-  const refusal = mobileApiContract.endpoints.remixShowcasePost.errors.templateResult;
+  const refusal = mobileApiContract.endpoints.remixShowcasePost.errors[kind];
   const api = createApiClient({
     baseUrl: 'https://example.test',
     getAccessToken: async () => 'test-token',

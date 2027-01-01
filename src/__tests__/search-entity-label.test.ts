@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 import { getPostModelDisplayName } from '@/lib/post-model-labels';
-import { searchEntityLabel } from '@/lib/search-entity-label';
+import { isSearchableEntity, searchEntityLabel } from '@/lib/search-entity-label';
 
 // The name search gives a model or tool, in full search's entity results and
 // in the typeahead's rows. Found live on 2026-11-12: searching "kling" offered
@@ -54,9 +54,17 @@ describe('the name search gives a model or tool', () => {
     expect(searchEntityLabel({ kind: 'tool', key: 'nano-banana-pro', label: 'A tool of that name' })).toBe('A tool of that name');
   });
 
+  it('offers no model for the films cut in Edit, in full search, the typeahead or the starter', () => {
+    expect(isSearchableEntity({ key: 'magicbooklet-edit' })).toBe(false);
+    expect(isSearchableEntity({ key: 'kling-4.5-preview' })).toBe(true);
+    for (const reader of ['public-search-service', 'search-suggest-service', 'search-starter-service']) {
+      expect(source(`src/lib/${reader}.ts`), reader).toMatch(/filter\((?:isSearchableEntity\)|\(entity\) => isSearchableEntity\(entity\))/u);
+    }
+  });
+
   it('is the one place both full search and the typeahead choose an entity’s name', () => {
     const search = source('src/lib/public-search-service.ts');
-    expect(search).toContain("import { searchEntityLabel } from '@/lib/search-entity-label';");
+    expect(search).toContain("import { isSearchableEntity, searchEntityLabel } from '@/lib/search-entity-label';");
     expect(search).toContain('label: searchEntityLabel(row),');
     expect(search).not.toContain('getPostModelDisplayName');
     // The typeahead maps an entity with full search's own function.

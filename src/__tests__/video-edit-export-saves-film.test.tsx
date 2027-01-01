@@ -92,7 +92,7 @@ describe('a film saved to Studio', () => {
 
   it('is one save however often it is tried, and goes up again only where what went up was refused', async () => {
     const { saveFilm, onHasFilm } = await filmReady([
-      { ok: false, status: 0, code: null, body: {} },
+      { ok: false, status: 500, code: 'EDIT_STORAGE_FAILED', body: {} },
       { ok: false, status: 400, code: 'EDIT_FILM_REFUSED', body: {} },
       saved,
     ]);
@@ -114,7 +114,37 @@ describe('a film saved to Studio', () => {
     await filmReady([{ ok: false, status: 429, code: null, body: {} }]);
     await press();
     expect(await screen.findByText(words.saveLimit)).toBeInTheDocument();
-    uploads.up.mockRejectedValue(new Error('offline'));
+  });
+
+  it('says what is known where nobody can say it was not saved', async () => {
+    await filmReady([{ ok: false, status: 0, code: null, body: {} }, { ok: false, status: 409, code: 'EDIT_FILM_BEING_SAVED', body: {} }, { ok: false, status: 404, code: 'EDIT_NOT_FOUND', body: {} }]);
+    await press();
+    expect(await screen.findByText(words.saveUnheard)).toBeInTheDocument();
+    await press();
+    expect(await screen.findByText(words.saveGoes)).toBeInTheDocument();
+    await press();
+    expect(await screen.findByText(words.saveGone)).toBeInTheDocument();
+  });
+
+  it('says why an upload was refused, and no more than that it failed where the connection was lost', async () => {
+    await filmReady();
+    uploads.up.mockRejectedValueOnce(new Error('You have no room for more uploads today.'));
+    await press();
+    expect(await screen.findByText('You have no room for more uploads today.')).toBeInTheDocument();
+    uploads.up.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await press();
+    expect(await screen.findByText(words.saveFailed)).toBeInTheDocument();
+  });
+
+  it('would be lost with the page while it goes up, though it was downloaded', async () => {
+    uploads.up.mockImplementation((() => new Promise(() => {})) as Upload);
+    const { onHasFilm } = await filmReady();
+    const download = screen.getByRole('link', { name: words.download });
+    download.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(download);
+    expect(onHasFilm).toHaveBeenLastCalledWith(false);
+    await press();
+    expect(onHasFilm).toHaveBeenLastCalledWith(true);
   });
 
   it('is another film once it is exported again', async () => {

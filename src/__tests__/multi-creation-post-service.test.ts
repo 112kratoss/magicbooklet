@@ -200,6 +200,7 @@ describe('resolveCreationItemsForPost', () => {
     ['an archived one', [creation(A), creation(B, { archived_at: '2026-12-01T00:00:00Z' })], MULTI_CREATION_CODES.notAvailable, 400],
     ['a template’s result', [creation(A), creation(B, { template_run_id: 'run-1', template_run_step_id: 'step-1' })], MULTI_CREATION_CODES.recipeLocked, 400],
     ['a one-tap template’s result', [creation(A), creation(B, { preset_version_id: 'preset-1' })], MULTI_CREATION_CODES.recipeLocked, 400],
+    ['a film cut in Edit', [creation(A), creation(B, { model: 'magicbooklet-edit', prompt: '' })], MULTI_CREATION_CODES.recipeLocked, 400],
     ['a version of a paid recipe', [creation(A), creation(B, { remix_recipe_mode: 'paid' })], MULTI_CREATION_CODES.needsPaidRecipe, 400],
   ])('refuses %s', async (_name, generations, code, status) => {
     const result = await resolve(generations as Row[], [A, B]);

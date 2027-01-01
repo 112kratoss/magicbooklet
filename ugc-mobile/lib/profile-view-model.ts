@@ -552,6 +552,7 @@ export function generationToProfileMediaCard(item: GenerationListItem): ProfileM
       : creationSelectionRefusal({
         status: item.status,
         isTemplateResult: isTemplate,
+        model: item.model,
         outputUnavailable: sourceUnavailable,
         // A motion run's output is a clip, which such a post takes as any clip.
         mediaKind: kind === 'motion' ? 'video' : kind,

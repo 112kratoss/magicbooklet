@@ -2238,6 +2238,7 @@ export default function CreationsPage() {
                     ? `A finished step of a template run that was ${endedRunStatus}. Open the run to see every step.`
                     : `Final ${mediaKind} created from a reusable template. Open the run to review its progress or publish the result.`;
             }
+            if (isEditedFilm(generation)) return 'A film you cut in Edit. It is ready to preview or publish.';
             return `${mediaKind === 'audio' ? 'Audio' : mediaKind === 'image' ? 'Image' : 'Video'} is ready to preview, publish, or turn into a reusable recipe.`;
         }
 
@@ -2442,9 +2443,11 @@ export default function CreationsPage() {
         const primaryIsPublish = workspaceState.primaryAction.type === 'publish'
             && !generation.source_unavailable_at
             && !getEndedTemplateRunStatus(generation);
-        const primaryIsUnlock =
+        // A film cut in Edit has no recipe to add to its post.
+        const primaryIsUnlock = !isEditedFilm(generation) && (
             workspaceState.primaryAction.type === 'add-paywall' ||
-            workspaceState.primaryAction.type === 'manage-paywall';
+            workspaceState.primaryAction.type === 'manage-paywall'
+        );
         const publishHref = canManageFromCreation && primaryIsPublish && workspaceState.primaryAction.href
             ? withStudioReturn(workspaceState.primaryAction.href)
             : null;
@@ -3162,7 +3165,7 @@ export default function CreationsPage() {
                                     workspaceState.primaryAction.type !== 'none' &&
                                     Boolean(workspaceState.primaryAction.label);
                                 const primaryIsUnlock =
-                                    !isTemplateResult && (
+                                    !isTemplateResult && !isEditedFilm(gen) && (
                                         workspaceState.primaryAction.type === 'add-paywall' ||
                                         workspaceState.primaryAction.type === 'manage-paywall'
                                     );
@@ -3205,7 +3208,7 @@ export default function CreationsPage() {
                                         download: downloadName,
                                     });
                                 }
-                                if (!isTemplateResult && !isAudio) {
+                                if (canRecreate(gen)) {
                                     overflowItems.push({
                                         key: 'recreate',
                                         label: 'Recreate',
@@ -3254,6 +3257,7 @@ export default function CreationsPage() {
                                         : creationSelectionRefusal({
                                             status: gen.status,
                                             isTemplateResult,
+                                            model: gen.model,
                                             outputUnavailable: Boolean(gen.source_unavailable_at) || !primaryMediaUrl,
                                         });
                                 const chooseForPost = () => {

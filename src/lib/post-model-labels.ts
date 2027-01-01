@@ -1,5 +1,4 @@
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/client-generation-models';
-import { isEditedFilm } from '@/lib/edited-film';
 import { getPostCategoryLabel, type PostPreviewKind } from '@/lib/post-feed-presentation';
 import type { ShowcaseFeedItem } from '@/lib/showcase';
 import { isAppSourceToolLabel } from '@/lib/source-tools';
@@ -24,14 +23,6 @@ export function getPostModelDisplayName(model: string | null | undefined): strin
         ?? (MOTION_MODELS as Record<string, { displayName: string }>)[model];
 
     return catalogEntry?.displayName ?? null;
-}
-
-/**
- * The name again, or the id where the tables hold none, for the lists that say what each creation
- * of a post ran on. Nothing for a film cut in Edit, which ran on no model.
- */
-export function getPostModelLabel(model: string): string {
-    return getPostModelDisplayName(model) ?? (isEditedFilm({ model }) ? '' : model);
 }
 
 /**

@@ -306,6 +306,12 @@ describe('search suggest service', () => {
     });
   });
 
+  it('leaves out the films cut in Edit, whose id stands where a model’s would be', async () => {
+    const row = (key: string) => ({ kind: 'model', key, label: key, post_count: 2, post_count_capped: false });
+    const { createServiceClient } = clientAnswering({ data: { creators: [], completions: [], entities: [row('magicbooklet-edit'), row('some-new-model')] }, error: null });
+    expect((await suggestSearch(options, { createServiceClient })).entities.map(({ key }) => key)).toEqual(['some-new-model']);
+  });
+
   it('offers no entities from a database that answers none, as before 20261112192423', async () => {
     const { createServiceClient } = clientAnswering({
       data: { creators: [creatorRow(1)], completions: [{ text: 'lunar' }] },

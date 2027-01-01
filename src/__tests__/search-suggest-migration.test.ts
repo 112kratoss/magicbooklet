@@ -410,7 +410,7 @@ describe('search suggestions entities migration', () => {
   });
 
   it('is read by the service list for list, with the cap the SQL holds', () => {
-    expect(serviceSource).toContain('entityRows.slice(0, SEARCH_SUGGEST_MAX_ENTITIES).map((row) => entityFromRow(client, row)),');
+    expect(serviceSource).toContain('entityRows.slice(0, SEARCH_SUGGEST_MAX_ENTITIES).map((row) => entityFromRow(client, row))');
     for (const column of ['kind', 'key', 'label', 'post_count', 'post_count_capped']) {
       expect(serviceSource, column).toContain(`row.${column}`);
     }

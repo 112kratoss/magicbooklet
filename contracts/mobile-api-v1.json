@@ -3682,6 +3682,13 @@
             "error": "Template results cannot be remixed. Use the template again to make another.",
             "code": "TEMPLATE_RESULT_NOT_REMIXABLE"
           }
+        },
+        "editedFilm": {
+          "status": 400,
+          "response": {
+            "error": "This film was cut in Edit, so it has no prompt to start from.",
+            "code": "EDITED_FILM_NOT_REMIXABLE"
+          }
         }
       }
     },
