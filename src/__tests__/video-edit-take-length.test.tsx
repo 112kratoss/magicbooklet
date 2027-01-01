@@ -10,7 +10,7 @@ import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
 import { editOf, made } from './video-edit-test-support';
 
-const site = vi.hoisted(() => ({ madeBy: '', long: 0, pictures: 0, settings: {} as Record<string, unknown>, unread: false, prompt: '', start: null as null | 'there' | 'gone', file: 'ready', failed: null as null | { pictures: number[]; settings: Record<string, unknown> } }));
+const site = vi.hoisted(() => ({ madeBy: '', long: 0, pictures: 0, settings: {} as Record<string, unknown>, unread: false, prompt: '', start: null as null | 'there' | 'gone', file: 'ready', failed: null as null | { pictures: number[]; settings: Record<string, unknown>; unread?: boolean; gone?: number[]; last?: boolean } }));
 const FAILED = '00000000-0000-4000-8000-000000000099';
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
 
@@ -25,8 +25,10 @@ vi.mock('@/lib/use-remix-source-read', () => ({
     if (site.unread) throw new Error('offline');
     const { failed } = site;
     const again = id.endsWith('99') && failed ? failed : null;
+    if (again?.unread) throw new Error('offline');
     const settings = again?.settings ?? site.settings;
-    const elements = (again?.pictures ?? Array.from({ length: site.pictures }, (_, at) => at)).map((at) => ({ id: `el-${at}`, displayName: `Picture ${at + 1}`, handle: `@picture_${at + 1}`, url: `https://media.example.supabase.co/${at}.png` }));
+    const elements = (again?.pictures ?? Array.from({ length: site.pictures }, (_, at) => at)).map((at) => ({ id: `el-${at}`, displayName: `Picture ${at + 1}`, handle: `@picture_${at + 1}`, url: again?.gone?.includes(at) ? null : `https://media.example.supabase.co/${at}.png` }));
+    if (again?.last) elements.push({ id: 'last', displayName: 'Last picture', handle: '@last_picture', url: 'https://media.example.supabase.co/last.png' });
     return { generation: { id, title: '', prompt: '', category: 'video', model: site.madeBy }, result: null, inputs: { video: { referenceMode: elements.length > 0 ? 'elements' : 'frames', startFrame: site.start && !again ? { kind: 'image', url: site.start === 'there' ? 'https://media.example.supabase.co/start.png' : null } : null, endFrame: null, elements } }, workflowSettings: settings, restoreIssues: site.start === 'gone' && !again ? ['video-start-frame'] : [] };
   },
 }));
@@ -159,6 +161,15 @@ describe('the picture a take starts on beside the others', () => {
     expect(screen.queryByText(words.ownStart)).not.toBeInTheDocument();
   });
 
+  it('is said not to go where the model is changed to one that takes none there', async () => {
+    await draw('wan-2.7', 5, null, { ...with2, start: 'there', prompt: '@picture_1 fights on the roof.' });
+    fireEvent.click(screen.getByTitle(words.settings));
+    fireEvent.change(screen.getByLabelText(words.model), { target: { value: 'happywan' } });
+    expect(screen.getByLabelText(words.from)).toHaveDisplayValue(words.fromOwn(2));
+    expect(screen.queryByText(words.ownStart)).not.toBeInTheDocument();
+    expect(screen.getByText(/does not take the picture it started on beside these/u)).toBeInTheDocument();
+  });
+
   it('is said to be gone', async () => {
     await draw('wan-2.7', 5, null, { ...with2, start: 'gone' });
     expect(screen.getByText(words.ownStartLost)).toBeInTheDocument();
@@ -170,8 +181,14 @@ describe('the shape of a take while its clip is not here', () => {
   const press = () => screen.getByRole('button', { name: /^Film it/u });
 
   it('is the one it was filmed in, where no picture it began on decided it', async () => {
-    await draw('happywan', 5, null, { pictures: 2, settings: { aspectRatio: '9:16' }, file: 'loading' });
+    await draw('happywan', 5, null, { pictures: 2, settings: { aspectRatio: '9:16' }, file: 'gone' });
     expect(press()).toBeEnabled();
+  });
+
+  it('is waited for while its clip is on its way: what began it may not have been kept', async () => {
+    await draw('happywan', 5, null, { pictures: 2, settings: { aspectRatio: '9:16' }, file: 'loading' });
+    expect(press()).toBeDisabled();
+    expect(screen.getByText(words.noShape)).toBeInTheDocument();
   });
 
   it.each(['there', 'gone'] as const)('is waited for where it began on a picture that is %s', async (start) => {
@@ -197,6 +214,22 @@ describe('filming again what failed', () => {
     await draw('wan-2.7', 5, null, { kind: 'next', pictures: 2, prompt: 'She lands and turns.', failed: { pictures: [0, 1], settings: { referenceMode: 'elements', resolution: '720p' } } });
     expect(along()).toBeChecked();
     expect(going()).toHaveLength(2);
+  });
+
+  it('leaves nothing out of itself where one that went is gone: it may be that one', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 3, prompt: 'She lands and turns.', failed: { pictures: [0, 1, 2], gone: [1], settings: { referenceMode: 'elements', resolution: '720P' } } });
+    expect(going()).toHaveLength(3);
+  });
+
+  it('opens with them where of its own only the last picture is there still', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 2, prompt: 'She lands and turns.', failed: { pictures: [0, 1], gone: [0, 1], last: true, settings: { referenceMode: 'elements', resolution: '720P' } } });
+    expect(along()).toBeChecked();
+    expect(going()).toHaveLength(2);
+  });
+
+  it('says so where how it was asked for could not be read', async () => {
+    await draw('happywan', 5, null, { kind: 'next', pictures: 2, prompt: 'She lands and turns.', failed: { pictures: [0], unread: true, settings: {} } });
+    expect(screen.getByText(words.askedUnknown)).toBeInTheDocument();
   });
 
   it('opens from the last picture alone where it was asked for so', async () => {
