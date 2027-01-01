@@ -1312,15 +1312,17 @@ credit, publishes or deletes an edit.
   batch a `ref` names what an operation makes, so a film can be made in one call.
 - **Seconds are real.** A model asked for five seconds gives 5.04. A creation that comes into an edit is
   looked up in the creator's own library and its file's header is read (`probeMediaFacts`, six at a time
-  for the whole server, 60 new ones a call); one that cannot be read is refused (`UNAVAILABLE`), never
-  guessed. Somebody else's creation is answered as one that is not there. A voice, an effect or a shot
+  for the whole server with the accounts that wait taking turns, `fair-turns.ts`, and 60 new ones a call);
+  one that cannot be read is refused (`UNAVAILABLE`), never guessed. Somebody else's creation is answered as one that is not there. A voice, an effect or a shot
   made in the editor stands at a guess until its page has the file and something else is changed, so a
-  length in whole tenths of a second is measured again (12 a call, those the batch names first) and the
-  edit is read and changed with the real one. `get_edit` also says which clips are not there to be played
+  length in whole tenths of a second is measured again (those the batch names first, then sounds, within
+  the same 60) and the edit is read and changed with the real one. Where one could not be measured, or the
+  library did not answer, the answer says so (`some_unchecked`). `get_edit` also says which clips are not there to be played
   (`state`: `filming`, `failed` or `gone`).
 - **A film too long for one answer comes in parts.** An answer holds 60,000 characters of a film
   (`fittingEditView`): `shown` says which seconds of it are there and where the next part begins, and
-  `get_edit` takes `from` and `to`. An answer past the 100,000 of every tool keeps what is short in it
+  `get_edit` takes `from` and `to`. What lies past the film's end comes with the first part, 50 of it, and
+  `past_the_end_not_listed` counts the rest. An answer past the 100,000 of every tool keeps what is short in it
   (the ids, the version, a failure's code), so the audit row is written for a film of any size.
 - **A new edit asks its key and its room first** (`standingAnswerToCreate`), before any clip is looked up:
   a repeat is answered with its edit whatever has become of the clips since.

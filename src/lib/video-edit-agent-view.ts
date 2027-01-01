@@ -118,7 +118,7 @@ export interface EditAgentView {
   /** The film's own look: what of it is not plain. */
   look?: Record<string, unknown>;
   /** Of a film too large for one answer, or one that was asked for in part: which seconds of it are here, and where the next part begins. */
-  shown?: { from: number; to: number; more_from?: number };
+  shown?: { from: number; to: number; more_from?: number; past_the_end_not_listed?: number };
   shots: Record<string, unknown>[];
   sounds: Record<string, unknown>[];
   words: Record<string, unknown>[];
@@ -158,7 +158,9 @@ const PAST_THE_END = 50;
 export function fittingEditView(view: EditAgentView, from = 0, to = view.length_seconds): EditAgentView {
   const size = (part: EditAgentView) => JSON.stringify(part).length;
   if (from <= 0 && to >= view.length_seconds && size(view) <= EDIT_VIEW_CHARACTERS) return view;
-  const begins = Math.max(0, from);
+  const begins = Math.min(Math.max(0, from), view.length_seconds);
+  const pastTheEnd = [...view.sounds, ...view.words, ...view.over_the_film].filter((row) => row.starts_at === null).length;
+  const notListed = begins === 0 ? Math.max(0, pastTheEnd - PAST_THE_END) : pastTheEnd;
   const part = (until: number): EditAgentView => {
     let past = 0;
     const on = (row: Record<string, unknown>): boolean => (
@@ -166,7 +168,7 @@ export function fittingEditView(view: EditAgentView, from = 0, to = view.length_
     );
     return {
       ...view,
-      shown: { from: begins, to: until, ...(until < view.length_seconds ? { more_from: until } : {}) },
+      shown: { from: begins, to: until, ...(until < view.length_seconds ? { more_from: until } : {}), ...(notListed > 0 ? { past_the_end_not_listed: notListed } : {}) },
       shots: view.shots.filter(on), sounds: view.sounds.filter(on), words: view.words.filter(on), over_the_film: view.over_the_film.filter(on),
     };
   };
@@ -191,6 +193,8 @@ export function outlineVideoEdit(view: EditAgentView): string {
   return [
     `${view.shot_count} shots, ${view.length_seconds} s, ${view.aspect}.`,
     ...(shown ? [`Here are ${shown.from} to ${shown.to} s of it.${shown.more_from === undefined ? '' : ` get_edit with from ${shown.more_from} gives what comes next.`}`] : []),
+    ...(shown && shown.from >= view.length_seconds ? [`The film ends at ${view.length_seconds} s, so nothing is on from there.`] : []),
+    ...(shown?.past_the_end_not_listed ? [`${shown.past_the_end_not_listed} more sounds, words or layers lie past the film's end and are not listed here. get_edit from 0 lists the first ${PAST_THE_END}, and the next once those are taken out.`] : []),
     ...view.shots.map((shot) => `${shot.number}. ${shot.shot_id} ${shot.kind} ${source(shot)}, ${shot.kind === 'clip' ? `${shot.in} to ${shot.out} of ${shot.clip_seconds} s` : `stays ${shot.stay} s`}, ${clock(shot)}${shot.transition ? `, comes in by ${shot.transition}` : ''}${shot.sound_to !== undefined || shot.sound_from !== undefined ? `, its sound ${shot.sound_from ?? shot.starts_at} to ${shot.sound_to ?? shot.ends_at} s` : ''}`),
     ...view.sounds.map((sound) => `sound ${sound.sound_id} ${sound.role} ${source(sound)}, ${clock(sound)}`),
     ...view.words.map((text) => `words ${text.text_id}, ${clock(text)}`),

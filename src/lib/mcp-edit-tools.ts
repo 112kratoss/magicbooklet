@@ -104,10 +104,15 @@ const CREATION_WORDS: Record<Extract<EditOpsResult, { kind: 'creation' }>['why']
   many: `is one clip too many for one call: at most ${EDIT_AGENT_MEASURES_PER_CALL} clips that are new to an edit. Send the rest in the next call.`,
 };
 
+const UNCHECKED_WORDS = 'Not every clip and sound here could be checked against its file just now: a length may be a guess, and one that cannot be played may not say so. get_edit checks them again.';
+
 /** The edit as an answer shows it: whole, or the part that was asked for or that fits. */
-function wholeEdit(edit: StoredVideoEdit, context: McpToolContext, { states, from, to }: { states?: ReadonlyMap<string, EditCreationState>; from?: number; to?: number } = {}) {
+function wholeEdit(edit: StoredVideoEdit, context: McpToolContext, { states, unchecked, from, to }: { states?: ReadonlyMap<string, EditCreationState>; unchecked: boolean; from?: number; to?: number }) {
   const view = fittingEditView(viewVideoEdit(edit.doc, states), from, to);
-  return { outline: outlineVideoEdit(view), facts: { ...editFacts(edit, context), ...view, untrusted_fields: [...EDIT_CREATOR_WORDS] } };
+  return {
+    outline: unchecked ? `${outlineVideoEdit(view)}\n${UNCHECKED_WORDS}` : outlineVideoEdit(view),
+    facts: { ...editFacts(edit, context), ...view, ...(unchecked ? { some_unchecked: true } : {}), untrusted_fields: [...EDIT_CREATOR_WORDS] },
+  };
 }
 
 function refusalOf(result: Extract<EditOpsResult, { ok: false }>, context: McpToolContext, given: { editId?: string; docVersion?: number; again?: string } = {}): CallToolResult {
@@ -120,7 +125,7 @@ function refusalOf(result: Extract<EditOpsResult, { ok: false }>, context: McpTo
   if (result.kind === 'operations') {
     return toolFailure('EDIT_OPERATIONS_REFUSED', `Nothing was written. ${result.errors.map(({ index, op, message }) => `ops[${index}]${op ? ` ${op}` : ''}: ${message}`).join(' ')}`, { ...id, operations: result.errors });
   }
-  const { outline, facts } = wholeEdit(result.edit, context);
+  const { outline, facts } = wholeEdit(result.edit, context, { unchecked: result.unchecked });
   return toolFailure(
     'EDIT_VERSION_CONFLICT',
     `The edit is at doc_version ${result.edit.docVersion}, not ${given.docVersion}, so nothing was written. Here it is as it stands: if your change is in it, an earlier call of yours had landed; if not, somebody changed it, so work your change out again from this.\n${outline}`,
@@ -195,14 +200,14 @@ const getEditTool = defineTool({
     if (from !== undefined && to !== undefined && to <= from) return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'to must come after from.', { edit_id: editId });
     const read = await context.services.readEditForAgent({ supabase: context.createUserSupabase(), userId: context.userId, editId, reads: readsOf(context, AGENT_EDIT_READ_RATE_LIMIT) });
     if (!read.ok) return serviceRefusal(read, editId);
-    const { outline, facts } = wholeEdit(read.edit, context, { states: read.states, from, to });
+    const { outline, facts } = wholeEdit(read.edit, context, { states: read.states, unchecked: read.unchecked, from, to });
     return toolSuccess(`Edit ${editId} is at doc_version ${read.edit.docVersion}. ${outline}`, facts);
   }),
 });
 
 /** What an answer says of an edit it wrote. */
 function writtenEdit(result: Extract<EditOpsResult, { ok: true }>, opening: string, changed: boolean, context: McpToolContext): CallToolResult {
-  const { outline, facts } = wholeEdit(result.edit, context);
+  const { outline, facts } = wholeEdit(result.edit, context, { unchecked: result.unchecked });
   return toolSuccess([opening, ...result.applied.map((line, index) => `ops[${index}]: ${line}`), outline, `The person can watch it at ${facts.edit_url}.`].join('\n'), {
     ...facts,
     applied: result.applied,

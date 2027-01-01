@@ -119,6 +119,55 @@ describe('a picture held with the sound going on', () => {
   });
 });
 
+describe('a picture held beside a transition, with the sound going on', () => {
+  const faded = () => {
+    let doc = made(addShots(createVideoEditDoc(), [clip(1, 5), clip(2, 10), clip(3, 7)]));
+    for (const shot of doc.shots.slice(1)) doc = made(setJoin(doc, shot.id, { kind: 'fade', seconds: 1 }));
+    return doc;
+  };
+  const hold = (doc: VideoEditDoc, at: number, seconds: number, shot = 1) => ({ op: 'hold_shot', shot_id: doc.shots[shot].id, at, seconds, sound_goes_on: true });
+
+  it('never makes the film longer: it says how long it may be held instead', () => {
+    const doc = faded();
+    expect(videoEditSeconds(doc)).toBeCloseTo(20, 3);
+    for (const [at, seconds] of [[6.5, 2], [5, 4]]) {
+      const message = refused(doc, hold(doc, at, seconds));
+      const most = Number(/Hold it ([\d.]+) s at most/u.exec(message)?.[1]);
+      expect(most, message).toBeLessThan(seconds);
+      expect(videoEditSeconds(done(doc, hold(doc, at, most)).doc)).toBeCloseTo(20, 2);
+      expect(refused(doc, hold(doc, at, Math.round((most + 0.03) * 100) / 100))).toMatch(/at most/u);
+    }
+    // Cut short by where it is held, and not by how long.
+    for (const at of [1.2, 8]) expect(refused(doc, hold(doc, at, 0.5)), String(at)).toMatch(/Hold it at another moment/u);
+    // Without the sound going on the film is meant to get longer.
+    expect(done(doc, { ...hold(doc, 6.5, 2), sound_goes_on: false }).doc.shots).toHaveLength(5);
+  });
+
+  it('is accepted only where the film stays as long, and refused for what is so, at any moment and speed', () => {
+    let seed = 7;
+    const chance = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+    let accepted = 0;
+    for (let turn = 0; turn < 400; turn += 1) {
+      let doc = faded();
+      const shot = Math.floor(chance() * 3);
+      const long = [5, 10, 7][shot];
+      if (chance() < 0.5) doc = made(setShot(doc, doc.shots[shot].id, { speed: [0.5, 1.5, 2][Math.floor(chance() * 3)] }));
+      const op = hold(doc, Math.round((turn % 4 === 0 ? chance() * 0.1 : chance() * long) * 1000) / 1000, Math.round((0.03 + chance() * 3) * 100) / 100, shot);
+      const result = apply(doc, op);
+      if (!result.ok) {
+        expect(result.errors[0].message, JSON.stringify(op)).not.toMatch(/It is not there/u);
+        continue;
+      }
+      accepted += 1;
+      const longer = videoEditSeconds(result.doc) - videoEditSeconds(doc);
+      expect(longer, JSON.stringify(op)).toBeLessThan(0.005);
+      // What is left of the clip may be less than a shot can be, and goes.
+      expect(longer, JSON.stringify(op)).toBeGreaterThan(-0.035);
+    }
+    expect(accepted).toBeGreaterThan(50);
+  });
+});
+
 describe('a clip’s own sound', () => {
   it('begins and ends where it was asked to, whatever it did before', () => {
     let doc = editOf(5, 10, 5);
@@ -256,5 +305,22 @@ describe('an edit as an agent reads it', () => {
     expect([seen.shots.size, seen.words.size]).toEqual([200, 290]);
     expect(fittingEditView(whole, 100, 110).shots.map(({ number }) => number)).toEqual([36, 37, 38, 39, 40]);
     expect(fittingEditView(viewVideoEdit(editOf(5)))).not.toHaveProperty('shown');
+  });
+
+  it('says how many lie past the film’s end and are not listed, and that nothing is on after it', () => {
+    let doc = made(addShots(createVideoEditDoc(), Array.from({ length: 200 }, (_, index) => clip(index + 1, 2.8))));
+    doc = made(addCaptions(doc, Array.from({ length: 280 }, (_, index) => ({ start: index * 2, end: index * 2 + 1.5, words: 'and so it goes on '.repeat(6) }))));
+    doc = { ...doc, shots: doc.shots.slice(0, 72) };
+    const whole = viewVideoEdit(doc);
+    const late = whole.words.filter((text) => text.starts_at === null).length;
+    expect(late).toBeGreaterThan(150);
+    const part = fittingEditView(whole);
+    expect(part.words.filter((text) => text.starts_at === null)).toHaveLength(50);
+    expect(part.shown).toMatchObject({ past_the_end_not_listed: late - 50 });
+    expect(outlineVideoEdit(part)).toContain(`${late - 50} more sounds, words or layers lie past the film's end`);
+    expect(fittingEditView(whole, 10, 20).shown).toMatchObject({ past_the_end_not_listed: late });
+    const after = fittingEditView(viewVideoEdit(editOf(5)), 500);
+    expect(after).toMatchObject({ shown: { from: 5, to: 5 }, shots: [] });
+    expect(outlineVideoEdit(after)).toContain('The film ends at 5 s, so nothing is on from there.');
   });
 });
