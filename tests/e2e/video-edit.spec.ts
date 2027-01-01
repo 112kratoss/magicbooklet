@@ -6,6 +6,8 @@ import ffmpegPath from 'ffmpeg-static';
 
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 
+import { createVideoEditDoc } from '../../src/lib/video-edit-doc';
+import { addShots, trimShot } from '../../src/lib/video-edit-ops';
 import { VIDEO_EDIT_WORDS } from '../../src/lib/video-edit-words';
 
 import { EDITOR_COLD_PAGE, editorCreationId, signInToEditor, standInForEditor, type EditorStandIn } from './support/video-edit-stand-in';
@@ -40,6 +42,13 @@ test.beforeEach(async ({ context, page }) => {
 
 const shots = (page: Page) => page.locator('[data-edit-shot]');
 const stored = () => server.edits[0]!.doc;
+/** A tab of the panel, of the shot that is chosen. */
+const shotTab = (page: Page, name: string) => page.locator('[data-edit-panel="shot"]').getByRole('tab', { name, exact: true });
+/** What is behind More in the bar. */
+async function more(page: Page, name: string) {
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
 
 /** An edit started from clips chosen in Studio, open and loaded. */
 async function openWith(page: Page, ...ids: string[]) {
@@ -214,9 +223,54 @@ test('adds from the library in the order chosen, each creation by its picture or
   await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, SECOND, FIRST]);
 });
 
+/** The one of the three choices between two shots that costs credits, once it says how many. */
+const filmTheGap = (page: Page) => page.locator('[data-edit-panel="join"]').getByRole('button', { name: /^Film with AI .*12 credits$/u });
+
+test('offers three things between two shots, and leaves the film its keys', async ({ page }) => {
+  await openWith(page, FIRST, SECOND);
+  await page.locator('[data-edit-seam]').first().click();
+  const panel = page.locator('[data-edit-panel="join"]');
+  const form = page.locator('[data-edit-film="gap"]');
+  await expect(panel.getByRole('combobox', { name: 'Transition' })).toHaveValue('cut');
+  await expect(panel.getByRole('button', { name: /^Add clips here/u })).toBeVisible();
+  await expect(filmTheGap(page)).toBeVisible(EDITOR_COLD_PAGE);
+  // Until 2026-12-31 the form that costs credits stood here at once with the hand in its words: S was a letter in it, and no Split.
+  await expect(form).toHaveCount(0);
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('s');
+  await expect(shots(page)).toHaveCount(3);
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await page.keyboard.press('Space');
+
+  // The form opens when it is asked for, and its X goes back to the three with nothing sent and nothing forgotten.
+  await page.locator('[data-edit-seam]').first().click();
+  await filmTheGap(page).click();
+  await expect(form.getByRole('textbox')).toBeFocused();
+  await page.keyboard.type('He leaps.');
+  await expect(shots(page)).toHaveCount(3);
+  await form.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await panel.getByRole('combobox', { name: 'Transition' }).selectOption('fade');
+  await expect.poll(() => (stored().shots[1]!.join as { kind: string }).kind).toBe('fade');
+  await filmTheGap(page).click();
+  await expect(form.getByRole('textbox')).toHaveValue('He leaps.');
+  // Left open for a shot and come back to by the "+", it is the three again, and the keys are the film's.
+  await shots(page).nth(2).click();
+  await page.locator('[data-edit-seam]').first().click();
+  await expect(filmTheGap(page)).toBeVisible();
+  await expect(form).toHaveCount(0);
+  // Back into the first shot: a second on is where the cut made above is.
+  for (let press = 0; press < 2; press += 1) await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('s');
+  await expect(shots(page)).toHaveCount(4);
+  expect(server.runs).toHaveLength(0);
+});
+
 test('films the part missing between two shots from the pictures at its edges, at the price shown', async ({ page }) => {
   await openWith(page, FIRST, SECOND);
   await page.locator('[data-edit-seam]').first().click();
+  await filmTheGap(page).click();
   const form = page.locator('[data-edit-film="gap"]');
   const press = form.getByRole('button', { name: 'Fill the gap · 12 credits' });
   await expect(press).toBeEnabled(EDITOR_COLD_PAGE);
@@ -305,6 +359,7 @@ test('goes on with what is being written while a shot is on its way', async ({ p
   // The same in the form itself: it stays, with what was written since, and K and S are letters in it.
   server.startWaits = new Promise<void>((resolve) => (answer = resolve));
   await shots(page).first().click();
+  await shotTab(page, 'AI').click();
   await page.locator('[data-edit-panel="shot"]').getByRole('button', { name: /^Continue Films what comes next/u }).click();
   const what = form.getByRole('textbox');
   await what.fill('He looks up.');
@@ -730,6 +785,7 @@ test('draws lines over one shot, round its middle, and none over the next', asyn
   await expect(shots(page)).toHaveCount(2);
   await shots(page).first().click();
   const panel = page.locator('[data-edit-panel="shot"]');
+  await shotTab(page, 'Look').click();
   await panel.getByRole('button', { name: 'Drawn over it' }).click();
   await panel.getByLabel('What', { exact: true }).selectOption('rush');
   await panel.getByRole('slider', { name: 'How much' }).fill('100');
@@ -751,8 +807,9 @@ test('leaves one part of a shot its own colour, and shows a picture beside the f
   await openWith(page, PICTURE);
   await shots(page).first().click();
   const panel = page.locator('[data-edit-panel="shot"]');
+  await shotTab(page, 'Look').click();
   await panel.getByRole('button', { name: 'Colour', exact: true }).click();
-  await panel.getByLabel('Look', { exact: true }).selectOption('mono');
+  await panel.getByRole('combobox', { name: 'Look' }).selectOption('mono');
   const isRed = ([red, green, blue]: number[]) => red > 180 && green < 90 && blue < 90;
   await expect.poll(async () => isRed(await seen(page, 0.5, 0.5))).toBe(false);
   await panel.getByRole('switch', { name: 'Leave one part as it was' }).click();
@@ -781,7 +838,7 @@ test('leaves one part of a shot its own colour, and shows a picture beside the f
   await page.keyboard.press('End');
   await expect.poll(async () => isRed(await seen(page, 0.6, 0.5))).toBe(true);
 
-  await page.getByRole('button', { name: 'Compare with a picture or a clip' }).click();
+  await more(page, 'Compare side by side');
   const dialog = page.locator('[data-edit-dialog="picker"]');
   await dialog.getByRole('tab', { name: 'Pictures' }).click();
   await dialog.locator('[data-edit-pick]').first().click();
@@ -798,8 +855,8 @@ test('leaves one part of a shot its own colour, and shows a picture beside the f
 
 test('keeps a version by name, opens it again, and takes that back', async ({ page }) => {
   await openWith(page, FIRST, PICTURE);
-  const open = page.getByRole('button', { name: 'Earlier versions' });
-  await open.click();
+  const open = () => more(page, 'Earlier versions');
+  await open();
   const dialog = page.locator('[data-edit-dialog="versions"]');
   await dialog.getByLabel('Name of the version').fill('With the picture');
   await dialog.getByRole('button', { name: 'Keep this version' }).click();
@@ -809,7 +866,7 @@ test('keeps a version by name, opens it again, and takes that back', async ({ pa
   await page.keyboard.press('Delete');
   await expect(shots(page)).toHaveCount(1);
 
-  await open.click();
+  await open();
   await dialog.getByRole('button', { name: 'Open With the picture' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(shots(page)).toHaveCount(2);
@@ -820,7 +877,7 @@ test('keeps a version by name, opens it again, and takes that back', async ({ pa
   await expect(shots(page)).toHaveCount(1);
 
   // One is gone for good once it is deleted, so that is asked.
-  await open.click();
+  await open();
   const question = page.getByRole('alertdialog', { name: 'Delete this version?' });
   for (const [answer, left] of [['Keep it', 2], ['Delete', 1]] as const) {
     await dialog.getByRole('button', { name: 'Delete With the picture' }).click();
@@ -868,7 +925,8 @@ test('puts a shot in its edit although the edit was left while it was being sent
   answer();
   await expect(shots(page)).toHaveCount(2, EDITOR_COLD_PAGE);
   await shots(page).first().click();
-  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await shotTab(page, 'Sound').click();
+  await page.getByRole('switch', { name: 'Mute' }).click();
   await expect.poll(() => stored().shots[0]!.muted).toBe(true);
   await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
 });
@@ -902,13 +960,91 @@ test('shows words on the film while they are worked on, and moves them by hand',
 test('keeps an open edit, and what can be undone, while its window is narrow', async ({ page }) => {
   await openWith(page, FIRST);
   await shots(page).first().click();
-  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await shotTab(page, 'Sound').click();
+  await page.getByRole('switch', { name: 'Mute' }).click();
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(page.getByText('The editor needs a larger screen')).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   // The same edit, not one read again: what was done can still be undone.
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await expect.poll(() => stored().shots[0]!.muted).toBe(true);
+});
+
+test('keeps the tab that was chosen from one shot to the next, and offers each what it has', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE, SECOND);
+  await shots(page).first().click();
+  const tabs = page.locator('[data-edit-panel="shot"]').getByRole('tab');
+  await expect(tabs).toHaveText(['Edit', 'Sound', 'Look', 'AI']);
+  await expect(shotTab(page, 'Edit')).toHaveAttribute('aria-selected', 'true');
+  await shotTab(page, 'Sound').click();
+  // Pressed by hand, a tab leaves the arrows to the film.
+  const before = await clock(page);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(() => clock(page)).toBeGreaterThan(before);
+  await expect(shotTab(page, 'Sound')).toHaveAttribute('aria-selected', 'true');
+  // A still picture has no sound.
+  await shots(page).nth(1).click();
+  await expect(tabs).toHaveText(['Edit', 'Look', 'AI']);
+  await expect(shotTab(page, 'Edit')).toHaveAttribute('aria-selected', 'true');
+  await shots(page).nth(2).click();
+  await expect(shotTab(page, 'Sound')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-edit-tab="sound"]').getByRole('switch', { name: 'Mute' })).toBeVisible();
+  // With nothing chosen the panel is about the whole film.
+  await page.getByRole('button', { name: 'Back to the whole film' }).click();
+  await expect(page.locator('[data-edit-panel="shot"]')).toHaveCount(0);
+  await expect(shots(page).nth(2)).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('keeps what is wanted now and then under More, whose keys are its own', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE);
+  await shots(page).first().click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'More' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['Earlier versions', 'Save this picture', 'See all pictures', 'Compare side by side', 'Keyboard shortcuts']);
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(shots(page)).toHaveCount(2);
+  await expect(shots(page).first()).toHaveAttribute('aria-pressed', 'true');
+
+  const [picture] = await Promise.all([page.waitForEvent('download'), more(page, 'Save this picture')]);
+  expect(picture.suggestedFilename()).toMatch(/^Untitled edit \d+\.png$/u);
+  await more(page, 'See all pictures');
+  await expect(page.getByRole('dialog', { name: 'The whole film' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await more(page, 'Keyboard shortcuts');
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+});
+
+test('shows a film of many shots whole, with no word on it cut off', async ({ page }) => {
+  // As many shots as a film somebody made here had, most of them short. Until 2026-12-31 half of that one was in sight, and 21 of its 22 labels were cut.
+  const lengths = [7.5, 1.2, 0.9, 2.4, 1.6, 3.1, 0.7, 1.1, 2.2, 4.5, 1.3, 0.8, 2.7, 1.9, 1, 3.6, 0.6, 1.4, 2.1, 5.2, 1.7, 2.8];
+  let film = addShots(createVideoEditDoc('Long'), lengths.map(() => ({ media: 'clip', source: { kind: 'creation', id: FIRST }, seconds: 8 })));
+  for (const [index, long] of lengths.entries()) if (film.ok) film = trimShot(film.doc, film.doc.shots[index]!.id, { out: long });
+  if (!film.ok) throw new Error(film.why);
+  const at = '2026-12-31T00:00:00.000Z';
+  server.edits.push({ id: editorCreationId(900), versions: [], docVersion: 1, doc: film.doc as unknown as EditorStandIn['edits'][number]['doc'], createdAt: at, updatedAt: at });
+  await page.goto(`/create-edit?id=${editorCreationId(900)}`);
+  await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(lengths.length, EDITOR_COLD_PAGE);
+
+  const row = page.locator('[data-edit-scroller]');
+  const past = () => row.evaluate((element) => element.scrollWidth - element.clientWidth);
+  const cut = () => shots(page).evaluateAll((tiles) => tiles.flatMap((tile) => [...tile.querySelectorAll('span')]).filter((said) => said.textContent && said.scrollWidth > said.clientWidth + 1).length);
+  for (const width of [1440, 1000]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(past).toBe(0);
+    expect(await cut()).toBe(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The narrow place between two of them can still be pressed.
+  await page.locator('[data-edit-seam]').nth(5).click();
+  await expect(page.getByRole('heading', { name: 'Between shot 6 and 7' })).toBeVisible();
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press('+');
+  await expect.poll(past).toBeGreaterThan(0);
+  expect(await cut()).toBe(0);
+  await page.getByRole('button', { name: 'Show all of it' }).click();
+  await expect.poll(past).toBe(0);
 });
 
 test('adds clips after the shot that is chosen, and says so', async ({ page }) => {

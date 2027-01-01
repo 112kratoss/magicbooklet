@@ -104,6 +104,15 @@ describe('StudioOverflowMenu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  it('says what it is in words where its trigger is given some, as the design system’s own button', () => {
+    render(<StudioOverflowMenu label="More" triggerText="More" items={[{ key: 'keys', label: 'Keyboard shortcuts', onSelect: vi.fn() }]} />);
+    const trigger = screen.getByRole('button', { name: 'More' });
+    expect(trigger).toHaveTextContent(/^More$/);
+    expect(trigger).toHaveClass('ui-button', 'ui-button-ghost', 'ui-focus-ring');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  });
+
   it('renders nothing without items', () => {
     const { container } = render(<StudioOverflowMenu label="More actions" items={[]} />);
     expect(container).toBeEmptyDOMElement();
