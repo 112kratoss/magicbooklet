@@ -129,6 +129,11 @@ describe('studio run drawings, look and language migration', () => {
     expect(drawingsSql).not.toMatch(/TRIGGER|FUNCTION/);
   });
 
+  it('keeps what is under way by its id alone, which outlives the creation when its owner deletes it', () => {
+    expect(drawingsSql).toMatch(/ADD COLUMN IF NOT EXISTS started_generation_id uuid,/);
+    expect(drawingsSql).not.toMatch(/REFERENCES/i);
+  });
+
   it('finds the films still to be looked at without reading every run', () => {
     expect(drawingsSql).toMatch(/CREATE INDEX IF NOT EXISTS anime_studio_runs_film_check_pending_idx[\s\S]*WHERE \(film_check ->> 'status'\) = 'pending'/);
   });

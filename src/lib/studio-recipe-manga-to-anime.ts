@@ -7,6 +7,11 @@ import { MANGA_CLIP_SHAPES } from '@/lib/manga-page-reading';
 import { MANGA_DIRECTION_BUDGET_MS, MANGA_WRITE_BUDGET_MS, mangaFilmBrief, mangaTold, writeMangaToAnimeScene } from '@/lib/manga-to-anime-writer';
 import { STUDIO_FRAME_DELETED, type StudioRecipe } from '@/lib/studio-recipe';
 import {
+  ANIME_STUDIO_FRAME_MODEL_ID,
+  ANIME_STUDIO_FRAME_RESOLUTION,
+  ANIME_STUDIO_VIDEO_MODEL_ID,
+} from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import {
   MANGA_DRAWING_DELETED,
   MANGA_FAILURES,
   MANGA_LANGUAGES,
@@ -32,10 +37,39 @@ import {
  * sent ahead of them (owner, 2026-12-30), in the look the person chose: given the black and white pages alone,
  * HappyWan filmed a moving black and white comic (clip 16, 2026-12-28), and given pictures of the acts it went back
  * to their poses (clip 21). Nano Banana 2 drew both fighters' sheets and both places of clip 32 right first time.
- * Kling's way stays in the writer (`MangaOpening` 'panel') for a rollback: its film model, a frame, and no
- * drawings and no `fromPictures` here bring it back.
  */
 const SHEET_MODEL_ID = 'nano-banana-2';
+
+/**
+ * The template as it was filmed until then: on Kling 4.5, from a first panel coloured from the pages, or from words
+ * where the model knows the characters. A run begun so has its price, its script and its frame made for Kling, and is
+ * finished so, however late it goes on (PR 1254's review). Nothing new is begun this way.
+ */
+const ON_KLING: StudioRecipe = {
+  id: MANGA_TO_ANIME_TEMPLATE_ID,
+  name: MANGA_TO_ANIME_NAME,
+  takes: { idea: 'optional', frames: false, pictures: { min: 1, max: MANGA_MAX_PAGES } },
+  frame: { modelId: ANIME_STUDIO_FRAME_MODEL_ID, resolution: ANIME_STUDIO_FRAME_RESOLUTION },
+  // A panel the image model will not colour twice is filmed from the story, rather than not at all.
+  filmsWithoutRefusedFrame: true,
+  film: { modelId: ANIME_STUDIO_VIDEO_MODEL_ID },
+  keepsRefusedFacesAway: true,
+  aspectRatios: MANGA_CLIP_SHAPES,
+  writeBudgetMs: MANGA_WRITE_BUDGET_MS,
+  finishBudgetMs: MANGA_DIRECTION_BUDGET_MS,
+  writesInCallsOfItsOwn: true,
+  write: (input) => writeMangaToAnimeScene(input, {}, 'panel'),
+  tells: mangaTold,
+  words: {
+    nothingGiven: MANGA_NOTHING_GIVEN,
+    writing: null,
+    stages: { ...MANGA_STAGES, drawing: 'Colouring the first panel' },
+    // The coloured panel is ours, not something the person gave: whether a film starts from it is not said.
+    frameDropped: null,
+    failures: MANGA_FAILURES,
+    pictureRefusals: MANGA_PAGE_REFUSALS,
+  },
+};
 
 export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   id: MANGA_TO_ANIME_TEMPLATE_ID,
@@ -61,6 +95,8 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
     fromPictures: {
       handle: mangaPageHandle,
       label: (place) => `Page ${place}`,
+      // docs/model-api-references/happywan.md: a page out of these is refused once the pictures are paid for.
+      limits: { leastSide: 240, mostSide: 8000, mostRatio: 8 },
     },
     brief: mangaFilmBrief,
   },
@@ -73,6 +109,7 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   write: (input) => writeMangaToAnimeScene(input),
   tells: mangaTold,
   checksFilm: (input) => checkMangaFilm(input),
+  before: ON_KLING,
   words: {
     nothingGiven: MANGA_NOTHING_GIVEN,
     writing: null,

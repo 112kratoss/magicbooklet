@@ -10,6 +10,11 @@ vi.mock('@/lib/ai-usage-ledger', () => ({
 }));
 vi.mock('@/lib/unified-generation-start-service', () => ({ startUnifiedGenerationForRoute: vi.fn() }));
 vi.mock('@/lib/server-helpers', () => ({ resolveOwnedStoredMediaUrl: vi.fn(async (_c: unknown, url: string) => `${url}?signed`) }));
+// Nothing here waits for a turn among many asks, or reaches for a page to measure it (`ask-turns.test.ts`, `picture-size.test.ts`).
+const turns = vi.hoisted(() => ({ taken: 0 }));
+vi.mock('@/lib/ask-turns', () => ({ takeTurns: () => async () => { turns.taken += 1; } }));
+vi.mock('@/lib/picture-size', async (original) => ({ ...await original<typeof import('@/lib/picture-size')>(), measurePicture: vi.fn(async () => ({ width: 1200, height: 1800 })) }));
+vi.mock('@/lib/mobile-notifications', () => ({ notifyStudioRunStopped: vi.fn() }));
 vi.mock('@/lib/manga-panel-cuts', () => ({ cutMangaPanels: vi.fn(async (_pages: string[], cuts: unknown[]) => cuts.map(() => 'data:image/jpeg;base64,AAAA')) }));
 /** The reader, the script's writer and the editor of a refused one, told apart by what they are asked. */
 const models = vi.hoisted(() => ({
@@ -47,12 +52,14 @@ vi.mock('@/lib/prompt-enhancer', async (original) => ({
   }),
 }));
 
-import { markAiUsageSucceeded } from '@/lib/ai-usage-ledger';
+import { markAiUsageSucceeded, refundAiUsageLedger } from '@/lib/ai-usage-ledger';
 import { createAnimeStudioRun, driveAnimeStudioRun, quoteAnimeStudioRun, toAnimeStudioRunDto, type AnimeStudioRunRow } from '@/lib/anime-studio-run-service';
 import { quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { MANGA_BLOW_LOOKER, MANGA_DIRECTOR, MANGA_PANEL_COUNTER, MANGA_PANEL_LOOKER, MANGA_READER, MANGA_WHO_IS_WHO } from '@/lib/manga-to-anime-writer';
+import { notifyStudioRunStopped } from '@/lib/mobile-notifications';
+import { measurePicture } from '@/lib/picture-size';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 import { MANGA_TO_ANIME_RECIPE } from '@/lib/studio-recipe-manga-to-anime';
 import { fakeStudioDatabase, type StudioRow } from './studio-run-test-support';
@@ -356,22 +363,114 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     await run.drive();
     await run.drive('video-1', { status: 'failed', error_message: 'The provider timed out.' });
     expect(run.sent()).toHaveLength(2);
-    expect(run.row()).toMatchObject({ resends_used: 1, frame_generation_id: 'video-2' });
-    expect(run.row().drawings ?? null).toBeNull();
+    // The film keeps its own sends.
+    expect(run.row()).toMatchObject({ resends_used: 0, frame_generation_id: 'video-2', drawings: [{ handle: '@sheet_1', generationId: null, breaks: 1 }] });
     // Refused before it is made, twice: the film goes on without the place.
     run.start.mockRejectedValueOnce(blocked()).mockRejectedValueOnce(blocked());
     await run.drive('video-2', drew('sheet'));
     expect(run.row()).toMatchObject({ status: 'filming', drawings: [{ handle: '@sheet_1', generationId: 'video-2' }, { handle: '@place_1', generationId: null, refusals: 2 }] });
     expect(run.films()[0].prompt).toContain('Place for 0-10s, the river bridge: A wooden bridge over a grey river');
+    expect(run.row().updates?.map(({ text }) => text)).toEqual(expect.arrayContaining([
+      'The image service lost the character sheet of THE RAIN SWORDSWOMAN. We are asking once more.',
+      'Our own check turned down the empty place: the river bridge. We are asking once more.',
+      'Our own check turned down the empty place: the river bridge again. We are going on without it.',
+    ]));
     // Every send is a try of its own, so no picture answers for another.
     expect(new Set(run.keys()).size).toBe(run.keys().length);
   });
 
-  it('draws nothing in a run that was priced without pictures, and never more than the price holds', async () => {
-    const before = await open();
-    before.row().quote = { writer: 2, frame: 10, video: 100 };
-    await before.drive();
-    expect(before.sent().map(({ kind }) => kind)).toEqual(['video']);
+  it('refuses a page its film model would turn down for its size, before anything is paid for', async () => {
+    vi.mocked(measurePicture).mockResolvedValueOnce({ width: 1200, height: 1800 }).mockResolvedValueOnce({ width: 800, height: 12_000 });
+    await expect(open()).rejects.toMatchObject({ status: 400, code: 'PICTURE_UNREADABLE', message: expect.stringContaining('Page 2 is too long to film.') });
+    expect(measurePicture).toHaveBeenCalledWith(`${page(2).storagePath}?signed`);
+    expect(models.asks).toHaveLength(0);
+    // One that cannot be measured is not held against it.
+    vi.mocked(measurePicture).mockResolvedValue(null);
+    expect((await open()).row().status).toBe('writing');
+    vi.mocked(measurePicture).mockResolvedValue({ width: 1200, height: 1800 });
+  });
+
+  it('takes turns with the looks at its panels and arms', async () => {
+    turns.taken = 0;
+    await (await open()).drive();
+    expect(turns.taken).toBe(models.asks.filter(({ system }) => system.includes('gStriker') || isArms(system)).length);
+  });
+
+  it('says once that it ended before its film was begun, and nothing of it otherwise', async () => {
+    const broke = { status: 'failed', error_message: 'Image generation failed.' };
+    const down = await open();
+    await down.drive();
+    for (const id of ['video-1', 'video-2']) await down.drive(id, broke);
+    expect(down.row().drawings).toEqual([{ handle: '@sheet_1', generationId: null, refusals: 0, breaks: 2, lost: ['video-1', 'video-2'] }]);
+    expect(notifyStudioRunStopped).not.toHaveBeenCalled();
+    await down.drive('video-3', broke);
+    expect(notifyStudioRunStopped).toHaveBeenCalledExactlyOnceWith(expect.anything(), { runId: down.row().id, userId: USER, name: 'Manga to anime', why: expect.any(String) });
+    vi.mocked(notifyStudioRunStopped).mockClear();
+    const gone = await open();
+    await gone.drive();
+    gone.forget('video-1');
+    await gone.drive();
+    expect(gone.row().status).toBe('failed');
+    const made = await open();
+    await made.toFilm();
+    await made.drive('video-3', { status: 'succeeded', output_url: 'https://x.supabase.co/film.mp4' });
+    expect(notifyStudioRunStopped).not.toHaveBeenCalled();
+  });
+
+  it('goes on without a picture that never comes once others are made, and ends where not one is', async () => {
+    const broke = { status: 'failed', error_message: 'Image generation failed.' };
+    const run = await open();
+    await run.drive();
+    await run.drive('video-1', drew('sheet'));
+    for (const id of ['video-2', 'video-3', 'video-4']) await run.drive(id, broke);
+    expect(run.row()).toMatchObject({ status: 'filming', drawings: [{ generationId: 'video-1' }, { handle: '@place_1', generationId: null, breaks: 3 }] });
+    expect(run.films()[0].inputs.map(({ handle }) => handle)).toEqual(['@sheet_1', '@page_1', '@page_2']);
+    const down = await open();
+    await down.drive();
+    for (const id of ['video-1', 'video-2', 'video-3']) await down.drive(id, broke);
+    expect(down.row()).toMatchObject({ status: 'failed', failure_reason: 'provider' });
+    expect(down.sent()).toHaveLength(3);
+  });
+
+  describe('begun before its template drew pictures, when it was filmed on Kling', () => {
+    /** As the build before this one left it: its panel being coloured, its script written for Kling, and its price of both. */
+    const begun = async (over: StudioRow) => {
+      const run = await open();
+      const { writer, video } = await run.deps.quote({ settings: { durationSeconds: 10, quality: '480p' }, hasGivenFrame: false, platform: 'web', recipe: MANGA_TO_ANIME_RECIPE.before, pictureCount: 2 });
+      await run.drive();
+      const { scene } = run.row();
+      const { motion, drawings, ...kept } = scene as unknown as StudioRow;
+      expect([motion, drawings]).toEqual([expect.anything(), expect.anything()]);
+      run.start.mockClear();
+      Object.assign(run.row(), {
+        quote: { writer, frame: 10, video, total: writer + 10 + video }, draws_frame: true, drawings: null, look: null, language: null, started_generation_id: null,
+        scene: { ...kept, opening: 'panel', brief: 'The given picture: the first shot moves straight out of it.', framePrompt: 'The first panel, in colour.', drawsFrame: true }, ...over,
+      });
+      return run;
+    };
+
+    it('is filmed from the panel it has coloured, on the model its script and its price are for', async () => {
+      const run = await begun({ status: 'drawing', frame_generation_id: 'video-1' });
+      await run.drive('video-1', drew('panel'));
+      expect(run.row()).toMatchObject({ status: 'filming', failure_reason: null });
+      expect(run.sent()).toEqual([expect.objectContaining({ kind: 'video', modelId: 'kling-4.5-preview', prompt: 'The given picture: the first shot moves straight out of it.', inputs: [expect.objectContaining({ slot: 'startFrame', sourceGenerationId: 'video-1' })] })]);
+      await run.drive('video-2', { status: 'succeeded', output_url: 'https://x.supabase.co/film.mp4' });
+      // Nobody holds such a film against its pages: it was made from one picture and words.
+      expect(run.row()).toMatchObject({ status: 'succeeded' });
+      expect(run.row().film_check ?? null).toBeNull();
+    });
+
+    it('goes on the same way after a wait for credits, and has its refused panel coloured again', async () => {
+      const waited = await begun({ status: 'filming', frame_generation_id: 'video-1' });
+      await waited.drive('video-1', drew('panel'));
+      expect(waited.films()).toEqual([expect.objectContaining({ modelId: 'kling-4.5-preview' })]);
+      const lost = await begun({ status: 'drawing', frame_generation_id: 'video-1' });
+      await lost.drive('video-1', { status: 'failed', error_message: 'The provider timed out.' });
+      expect(lost.sent()).toEqual([expect.objectContaining({ kind: 'image', modelId: 'gpt-image-2', prompt: 'The first panel, in colour.' })]);
+    });
+  });
+
+  it('draws never more than the price holds', async () => {
     const tight = await open();
     tight.row().quote = { ...tight.row().quote, frame: 15 };
     expect((await tight.toFilm()).inputs.map(({ handle }) => handle)).toEqual(['@sheet_1', '@page_1', '@page_2']);
@@ -384,7 +483,63 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     run.forget('video-1');
     await run.drive('video-2', drew('place'));
     expect(run.films()).toHaveLength(0);
+    expect(run.row()).toMatchObject({ status: 'failed', failure_reason: 'input:frame-deleted' });
     expect(await run.view()).toMatchObject({ status: 'failed', failureMessage: expect.stringContaining('A character sheet or a place was deleted before filming.') });
+  });
+
+  it('draws no other picture once one that is made was deleted', async () => {
+    const run = await open();
+    await run.drive();
+    run.start.mockRejectedValueOnce(Object.assign(new Error('full'), { failureCode: 'provider_busy' }));
+    await run.drive('video-1', drew('sheet'));
+    expect(run.row()).toMatchObject({ status: 'drawing', frame_generation_id: null });
+    const sent = run.sent().length;
+    run.forget('video-1');
+    await run.drive();
+    expect(run.sent()).toHaveLength(sent);
+    expect(run.row()).toMatchObject({ status: 'failed', failure_reason: 'input:frame-deleted' });
+  });
+
+  it('ends, and makes and charges nothing again, when the person deletes the picture or the film under way', async () => {
+    // The table clears a run's link to a creation that is deleted.
+    const picture = await open();
+    await picture.drive();
+    expect(picture.row()).toMatchObject({ frame_generation_id: 'video-1', started_generation_id: 'video-1' });
+    picture.forget('video-1');
+    Object.assign(picture.row(), { frame_generation_id: null });
+    await picture.drive();
+    expect(picture.sent()).toHaveLength(1);
+    expect(picture.row()).toMatchObject({ status: 'failed', failure_reason: 'input:frame-deleted' });
+    const film = await open();
+    await film.toFilm();
+    film.forget('video-3');
+    Object.assign(film.row(), { video_generation_id: null });
+    await film.drive();
+    expect(film.films()).toHaveLength(1);
+    expect(await film.view()).toMatchObject({ status: 'failed', failureMessage: expect.stringContaining('This clip was deleted while it was being made.') });
+  });
+
+  it('draws nothing more for a film that has grown dearer, and prices nothing again that it has', async () => {
+    const dearer = await open();
+    await dearer.drive();
+    const { quote } = dearer.deps;
+    dearer.deps.quote = async (input) => { const now = await quote(input); return { ...now, video: now.video + 1 }; };
+    await dearer.drive('video-1', drew('sheet'));
+    expect(dearer.sent()).toHaveLength(1);
+    expect(dearer.row()).toMatchObject({ status: 'failed', failure_reason: 'priceChanged' });
+    // The image model is taken off the list once the last picture is made: the film needs nothing of it.
+    const done = await open();
+    await done.drive();
+    await done.drive('video-1', drew('sheet'));
+    const asked: string[] = [];
+    done.deps.quote = async (input) => quoteAnimeStudioRun(input, { quote: (async (request: { modelId: string }) => {
+      asked.push(request.modelId);
+      if (request.modelId === 'nano-banana-2') throw new Error('not offered');
+      return quoteGenerationModel(request as never);
+    }) as never });
+    await done.drive('video-2', drew('place'));
+    expect(done.films()).toHaveLength(1);
+    expect(asked).toEqual(['happywan']);
   });
 
   it('films as many panels as the pages had in 15 seconds, the small ones too, where words alone got six', async () => {
@@ -479,14 +634,126 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     expect(told?.find(({ label }) => label === 'Not said, for time')?.text).toContain('The bridge will never be crossed again by anyone alive.');
   });
 
-  it('films the pages as they were read when nobody could count them, or what was counted may not be filmed', async () => {
-    const bad = { aLayout: 'One.', bPanels: [{ aBox: box(0, 0, 200, 1000), bSeen: 'She stands nude in the rain.', cWho: [], dLines: [], eLeaveOut: false }, { aBox: box(210, 0, 1000, 1000), bSeen: 'She leaps.', cWho: [], dLines: [], eLeaveOut: false }] };
-    for (const counts of [{ 'page-2.png': { aLayout: '' } }, { 'page-2.png': bad }] as Array<typeof models.counts>) {
-      models.counts = counts;
+  it('films the pages as they were read when nobody could count them', async () => {
+    models.counts = { 'page-2.png': { aLayout: '' } };
+    const run = await open();
+    await run.toFilm();
+    expect(run.row().scene).toMatchObject({ counted: { panels: 0, lines: 0 }, moments: { length: 3 } });
+  });
+
+  describe('is held to what any look at its pages saw', () => {
+    const counted = (over: Record<string, unknown>) => ({ aBox: box(0, 0, 200, 1000), bSeen: 'Rain on the planks.', cWho: [], dLines: [], eLeaveOut: false, ...over });
+    const leap = { aBox: box(210, 0, 1000, 1000), bSeen: 'She leaps.', cWho: [], dLines: [], eLeaveOut: false };
+
+    it.each([
+      ['in a panel', counted({ bSeen: 'She stands nude in the rain.' })],
+      ['in a panel it would leave out', counted({ bSeen: 'A naked woman lies on a bed.', eLeaveOut: true })],
+      ['in a balloon', counted({ dLines: [{ aLettering: 'Strip naked!', bSpeaker: '', cKind: 'speech', dSpoken: 'Take it off!' }] })],
+    ])('refuses the pages for what only the count sees %s, and gives the credits back', async (_where, panel) => {
+      models.counts = { 'page-2.png': { aLayout: 'Two rows.', bPanels: [panel, leap], cNames: [] } };
       const run = await open();
-      await run.toFilm();
-      expect(run.row().scene).toMatchObject({ counted: { panels: 0, lines: 0 }, moments: { length: 3 } });
-    }
+      await run.drive();
+      expect(run.sent()).toHaveLength(0);
+      expect(run.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+      expect(refundAiUsageLedger).toHaveBeenCalled();
+    });
+
+    const swimwear = (look: string) => JSON.stringify({ ...READING, cast: [{ ...READING.cast[0], look }] });
+    it.each([
+      ['who is on them', () => { models.who = JSON.stringify({ aSeen: [], bPeople: [{ aDrawn: 'A schoolgirl with long hair', bSeries: '', cName: '', dWhy: '', eSure: 'guess' }], cAtAGlance: 'One.' }); }],
+      ['a fight panel', () => { models.fights[MANGA_PANEL_LOOKER] = [{ eResult: 'no strike', fMoment: 'A schoolgirl stands in the rain.', gStriker: '', hTarget: '' }]; }],
+      ['the arms', () => { models.arms = [{ aPictures: [], bSleevesEnd: 'not seen', cOnTheArms: 'nothing', dTop: 'The bikini of a schoolgirl.' }]; }],
+      ['how each panel moves', () => { models.script = JSON.stringify({ ...SCRIPT, aPanels: [{ aMoment: 1, bSeen: 'A schoolgirl on a bridge' }] }); }],
+    ])('draws and films nobody in swimwear once whoever was asked for %s saw a minor', async (_what, say) => {
+      models.reading = swimwear('A tall woman with long hair in a blue bikini.');
+      const grownUp = await open();
+      await grownUp.drive();
+      expect(grownUp.sent()).toHaveLength(1);
+      say();
+      const run = await open();
+      await run.drive();
+      expect(run.sent()).toHaveLength(0);
+      expect(run.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+    });
+  });
+
+  it('has nobody\'s name in a prompt, whoever knew it, and a technique said as it is lettered', async () => {
+    models.who = JSON.stringify({ aSeen: [], cAtAGlance: 'The one in the straw hat is Ren Kurosawa, the other may be Jiro Hanzo.', bPeople: [
+      { aDrawn: 'A straw hat and an indigo coat', bSeries: 'The Tale of Nine Bridges', cName: 'Ren Kurosawa', dWhy: '', eSure: 'sure' },
+      { aDrawn: 'A shape in the rain', bSeries: '', cName: 'Jiro Hanzo', dWhy: '', eSure: 'guess' },
+    ] });
+    models.reading = JSON.stringify({ ...READING, otherNames: ['Rain Cutter', 'Tobiro'], techniques: ['Rain Cutter'], panels: READING.panels.map((panel, index) => (index === 2
+      ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'TOBIRO, RUN!', spoken: 'Tobiro, run!' }] } : panel)) });
+    models.counts = { 'page-1.png': { aLayout: 'One row.', cNames: ['Mizuka'], bPanels: [
+      { aBox: box(0, 500, 400, 1000), bSeen: 'She stands on a bridge.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [{ aLettering: 'MIZUKA, WAIT!', bSpeaker: 'THE RAIN SWORDSWOMAN', cKind: 'speech', dSpoken: 'Mizuka, wait!' }], eLeaveOut: false },
+      { aBox: box(0, 0, 400, 480), bSeen: 'She calls out.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false },
+    ] } };
+    models.script = JSON.stringify({ ...SCRIPT, bAbout: 'Kurosawa cuts the storm of The Tale of Nine Bridges open.', cShots: SCRIPT.cShots.map((shot) => ({ ...shot, bMotion: `Kurosawa moves through moment ${shot.aMoment}`, cSays: shot.aMoment === 1 ? [1] : shot.aMoment === 2 ? [2] : [3] })) });
+    const run = await open();
+    const film = await run.toFilm();
+    expect(reader()!.user).toContain('the other may be that one');
+    const sent = run.sent().map(({ prompt }) => prompt).join('\n');
+    for (const name of ['Ren', 'Kurosawa', 'Tobiro', 'Mizuka', 'Nine Bridges']) expect(sent).not.toMatch(new RegExp(`\\b${name}\\b`));
+    expect(film.prompt).toContain('THE RAIN SWORDSWOMAN moves through moment 1');
+    for (const line of ['"Rain Cutter!"', '"Run!"', '"Wait!"']) expect(film.prompt).toContain(line);
+  });
+
+  it('draws somebody real from the look made up for them, without the pages, and never hurt or close', async () => {
+    models.reading = JSON.stringify({ ...READING, cast: [{ ...READING.cast[0], realPerson: true, look: 'A made-up woman with a red braid.' }] });
+    models.script = JSON.stringify({ ...SCRIPT, bCast: [{ aScreenName: 'THE RAIN SWORDSWOMAN', bLook: 'The face of a famous athlete', cManner: '' }], bHurt: [{ aScreenName: 'THE RAIN SWORDSWOMAN', aFromMoment: 2, aUntilMoment: 0, bState: 'A cut on the left cheek' }], bFaces: [{ aScreenName: 'THE RAIN SWORDSWOMAN', aMoment: 3, bFace: 'Brows down' }] });
+    const run = await open();
+    await run.toFilm();
+    const [sheet, place, ...rest] = run.sent();
+    expect(rest.map(({ kind }) => kind)).toEqual(['video']);
+    expect(sheet.prompt).toContain('A made-up woman with a red braid.');
+    for (const word of ['athlete', 'comic', 'page', 'attached']) expect(sheet.prompt).not.toContain(word);
+    expect(sheet.inputs).toEqual([]);
+    expect(place.inputs).toHaveLength(2);
+  });
+
+  it('does without the picture of somebody hurt whose words are refused, and asks for none that undress them', async () => {
+    const hurt = (bState: string) => JSON.stringify({ ...SCRIPT, bHurt: [{ aScreenName: 'THE RAIN-SWORDSWOMAN', aFromMoment: 2, aUntilMoment: 0, bState }] });
+    models.script = hurt('Clothes torn off above the waist, a cut across the chest');
+    const without = await open();
+    await without.toFilm();
+    expect(without.row().scene?.drawings?.map(({ handle }) => handle)).toEqual(['@sheet_1', '@place_1']);
+    // As the writer is asked for it, and with its name spelled another way.
+    models.script = hurt('The left sleeve is in shreds up to the shoulder, a cut across the chest');
+    const drawn = await open();
+    await drawn.drive();
+    expect(drawn.row().scene?.drawings?.map(({ handle }) => handle)).toEqual(['@sheet_1', '@place_1', '@hurt_1']);
+  });
+
+  it('films no name that is shouted in letters of another language, rather than read the pages again', async () => {
+    models.reading = JSON.stringify({ ...READING, lettered: 'English', language: 'Japanese', panels: READING.panels.map((panel, index) => (index === 1
+      ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'TOBIROOO!', spoken: 'Tobirooo!' }, { kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'GET UP!', spoken: 'Get up!' }] } : panel)) });
+    models.lines = ['', '立て！'];
+    const run = await open({ pictures: [page(1), page(2)], language: 'ja' });
+    const film = await run.toFilm();
+    expect(film.prompt).toContain('立て！');
+    expect(film.prompt).not.toContain('Tobirooo');
+    expect(models.asks.filter(({ system }) => system.startsWith('You read comic pages'))).toHaveLength(1);
+  });
+
+  it('has a line that was copied in the language of the pages said in the film\'s, though the letters are the same', async () => {
+    const reading = (spoken: string) => JSON.stringify({ ...READING, lettered: 'English', language: 'Spanish', panels: READING.panels.map((panel, index) => (index === 1
+      ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'GET BEHIND ME NOW!', spoken }] } : panel)) });
+    models.reading = reading('Get behind me now!');
+    models.lines = ['¡Ponte detrás de mí!'];
+    const run = await open({ pictures: [page(1), page(2)], language: 'es' });
+    expect((await run.toFilm()).prompt).toContain('¡Ponte detrás de mí!');
+    // Nothing better is known: it is said as it was written.
+    models.lines = [''];
+    const kept = await open({ pictures: [page(1), page(2)], language: 'es' });
+    expect((await kept.toFilm()).prompt).toContain('Get behind me now!');
+  });
+
+  it('tells the count of a film whose language nobody chose which one it is', async () => {
+    models.reading = JSON.stringify({ ...READING, language: 'Portuguese' });
+    await (await open()).drive();
+    const count = models.asks.find(({ system }) => isCount(system))!;
+    expect(count.system).toContain('the line in Portuguese');
+    expect(count.system).not.toContain('you gave above');
   });
 
   it('has the arms of each main character looked at twice, and a third time where the two differ, and tells the script\'s writer', async () => {

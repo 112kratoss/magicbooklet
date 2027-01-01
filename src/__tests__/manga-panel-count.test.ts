@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildMangaPanelCountPrompt, readCountedPanels, withCountedPanels } from '@/lib/manga-panel-count';
-import type { MangaPanel } from '@/lib/manga-page-reading';
+import type { MangaBox, MangaPanel } from '@/lib/manga-page-reading';
 
 const box = (top: number, left: number, bottom: number, right: number) => ({ top, left, bottom, right });
 const panel = (page: number, at: MangaPanel['box'], moment: string, extra: Partial<MangaPanel> = {}): MangaPanel => ({
@@ -14,7 +14,7 @@ const counted = (at: object, bSeen: string, extra: object = {}) => ({ aBox: at, 
 
 describe('the panels of a page counted again by themselves', () => {
   it('asks for one page alone, for the small panels above all, and for who touches what moves', () => {
-    const prompt = buildMangaPanelCountPrompt('right-to-left', 'ja');
+    const prompt = buildMangaPanelCountPrompt('right-to-left', 'ja', 'English');
     expect(prompt).toContain('read right to left');
     expect(prompt).toContain('a hand, an eye, a foot, a thing');
     expect(prompt).toContain('When nobody touches what moves, say only that it moves.');
@@ -69,6 +69,63 @@ describe('the panels of a page counted again by themselves', () => {
       ['THE COURIER: WHO SENT YOU?'], ['THE WARDEN: I will pin this on you.'], ['THE WARDEN: NOBODY.'],
     ]);
     expect(found).toMatchObject({ added: 1, lines: 1 });
+  });
+
+  describe('and the lines its reader missed', () => {
+    const line = (aLettering: string, bSpeaker: string, dSpoken = aLettering) => ({ aLettering, bSpeaker, cKind: 'speech', dSpoken });
+    const [upper, lower] = [box(0, 0, 480, 1000), box(500, 0, 1000, 1000)];
+    const linesOf = (read: MangaPanel[], bPanels: object[]) => withCountedPanels(
+      { direction: 'left-to-right', pages: [pages[0]], plan: [], panels: read }, new Map([[1, readCountedPanels({ bPanels }, CAST)]]),
+    ).panels.map(({ lines }) => lines.map(({ speaker, spoken }) => `${speaker}: ${spoken}`));
+
+    it('are never taken for a longer line that has the same letters in it', () => {
+      // "STOP!" stands inside "I can't stop it now!", which somebody else says in the panel before.
+      expect(linesOf([panel(1, upper, 'THE WARDEN shakes.', { lines: [says('THE WARDEN', 'I CAN\'T STOP IT NOW!')] })], [
+        counted(upper, 'THE WARDEN shakes.', { dLines: [line('I can\'t stop it now!', 'THE WARDEN')] }),
+        counted(lower, 'THE COURIER shouts.', { dLines: [line('Stop!', 'THE COURIER')] }),
+      ])).toEqual([['THE WARDEN: I CAN\'T STOP IT NOW!'], ['THE COURIER: Stop!']]);
+    });
+
+    it('are said once where a balloon lies over two panels, and twice where two people say the same', () => {
+      const both = (one: string, other: string) => linesOf([panel(1, upper, 'One.'), panel(1, lower, 'Two.')], [
+        counted(upper, 'One.', { dLines: [line('Run!', one)] }), counted(lower, 'Two.', { dLines: [line('RUN', other)] }),
+      ]);
+      expect(both('THE WARDEN', 'THE WARDEN')).toEqual([['THE WARDEN: Run!'], []]);
+      expect(both('THE WARDEN', 'THE COURIER')).toEqual([['THE WARDEN: Run!'], ['THE COURIER: RUN']]);
+    });
+
+    it('stand where the count reads them: a question before its answer', () => {
+      expect(linesOf([panel(1, upper, 'They talk.', { lines: [says('THE WARDEN', 'NOBODY.'), says('THE COURIER', 'LIAR.')] })], [
+        counted(upper, 'They talk.', { dLines: [line('Who sent you?', 'THE COURIER'), line('Nobody.', 'THE WARDEN'), line('Look at me.', 'THE COURIER'), line('Liar.', 'THE COURIER')] }),
+      ])).toEqual([['THE COURIER: Who sent you?', 'THE WARDEN: NOBODY.', 'THE COURIER: Look at me.', 'THE COURIER: LIAR.']]);
+    });
+  });
+
+  it('takes a small panel boxed a little beside itself for the same one, and its neighbour for another', () => {
+    const reading = { direction: 'left-to-right' as const, pages: [pages[0]], plan: [], panels: [panel(1, box(0, 0, 100, 100), 'An eye.'), panel(1, box(200, 0, 1000, 1000), 'She leaps.')] };
+    const found = (place: MangaBox) => withCountedPanels(reading, new Map([[1, readCountedPanels({ bPanels: [counted(place, 'An eye opens.'), counted(box(200, 0, 1000, 1000), 'She leaps.')] }, CAST)]])).added;
+    expect(found(box(50, 55, 150, 155))).toBe(0);
+    expect(found(box(0, 105, 100, 205))).toBe(1);
+  });
+
+  it('leaves a line with the panel it was heard in where the film has no time for the one it is lettered in', () => {
+    const reading = { direction: 'left-to-right' as const, pages: [pages[0]], plan: [], panels: [panel(1, box(300, 0, 1000, 1000), 'THE WARDEN falls.', { lines: [says('THE WARDEN', 'RUN!')] })] };
+    const again = new Map([[1, readCountedPanels({ bPanels: [
+      counted(box(0, 0, 280, 1000), 'THE COURIER turns.', { dLines: [{ aLettering: 'Run!', bSpeaker: 'THE WARDEN', cKind: 'speech', dSpoken: 'Run!' }] }), counted(box(300, 0, 1000, 1000), 'THE WARDEN falls.'),
+    ] }, CAST)]]);
+    expect(withCountedPanels(reading, again).panels.map(({ lines }) => lines.length)).toEqual([1, 0]);
+    expect(withCountedPanels(reading, again, false).panels.map(({ lines }) => lines.length)).toEqual([0, 1]);
+  });
+
+  it('brings back a page its reader listed no panel of', () => {
+    const reading = { direction: 'left-to-right' as const, pages: [...pages], plan: [{ panel: 1, seconds: 2 }], panels: [panel(2, box(0, 0, 1000, 1000), 'The end.')] };
+    const again = new Map([
+      [1, readCountedPanels({ bPanels: [0, 200, 400, 600, 800].map((top) => counted(box(top, 0, top + 190, 1000), `Row ${top}.`)) }, CAST)],
+      [2, readCountedPanels({ bPanels: [counted(box(0, 0, 1000, 1000), 'The end.')] }, CAST)],
+    ]);
+    const found = withCountedPanels(reading, again);
+    expect(found.panels.map(({ page, moment }) => [page, moment])).toEqual([[1, 'Row 0.'], [1, 'Row 200.'], [1, 'Row 400.'], [1, 'Row 600.'], [1, 'Row 800.'], [2, 'The end.']]);
+    expect(found.plan).toEqual([{ panel: 6, seconds: 2 }]);
   });
 
   it('adds no more than three panels to a page, none of a speck, and takes none away', () => {

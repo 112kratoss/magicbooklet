@@ -1,9 +1,11 @@
--- Four columns of a studio run (owner, 2026-12-30: "the first thing is to create the character sheets", and "we only
+-- Five columns of a studio run (owner, 2026-12-30: "the first thing is to create the character sheets", and "we only
 -- need to create additional images of the scenery"; 2027-01-02: "for the language we can give the option to which one").
 --
 -- drawings: the pictures a template draws before it films, in place of a first frame: a sheet of each main character
 -- and an empty picture of each place. They are drawn one after another, and the one being drawn is still named in
 -- frame_generation_id, so the wake after a settled generation finds the run as it did.
+-- started_generation_id: the picture or the film under way, which names no row: deleting a creation clears the two
+-- links to it, and the run then took it for one never started, and made and charged it again.
 -- look: which of the template's looks the person chose; null in a template with none, and in a run whose client
 -- sent none.
 -- language: which language its characters speak; null in a template with no choice, and in a run whose client sent
@@ -21,6 +23,7 @@ SET LOCAL lock_timeout = '5s';
 -- Safe to run twice, as that file is.
 ALTER TABLE public.anime_studio_runs
   ADD COLUMN IF NOT EXISTS drawings jsonb,
+  ADD COLUMN IF NOT EXISTS started_generation_id uuid,
   ADD COLUMN IF NOT EXISTS look text,
   ADD COLUMN IF NOT EXISTS language text,
   ADD COLUMN IF NOT EXISTS film_check jsonb;
@@ -59,7 +62,9 @@ CREATE INDEX IF NOT EXISTS anime_studio_runs_film_check_pending_idx
   WHERE (film_check ->> 'status') = 'pending';
 
 COMMENT ON COLUMN public.anime_studio_runs.drawings IS
-  'The pictures drawn before the film ([{handle, generationId, refusals}]), in the order they are drawn; generationId is null for one not made yet or left out.';
+  'The pictures drawn before the film ([{handle, generationId, refusals, breaks}]), in the order they are drawn; generationId is null for one not made yet or left out.';
+COMMENT ON COLUMN public.anime_studio_runs.started_generation_id IS
+  'The picture or the film under way; null between two of them. It is no reference on purpose: it outlives the creation, which is how a run knows that its owner deleted it.';
 COMMENT ON COLUMN public.anime_studio_runs.look IS
   'The look the person chose, by the template''s own name for it.';
 COMMENT ON COLUMN public.anime_studio_runs.language IS

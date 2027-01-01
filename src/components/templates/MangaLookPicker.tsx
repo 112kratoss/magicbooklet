@@ -55,7 +55,7 @@ export function MangaLookPicker({ look, onChange }: { look: MangaLookId; onChang
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={PICTURES[id]} alt="" width={128} height={128} className="aspect-square h-auto w-full object-cover" />
             </span>
-            <span className={clsx('mt-1 block text-sm font-semibold', look === id ? 'text-white' : 'text-[var(--ui-text-secondary)]')}>{name}</span>
+            <Text as="span" variant="bodySm" className={clsx('mt-1 block font-semibold', look === id ? 'text-white' : 'text-[var(--ui-text-secondary)]')}>{name}</Text>
           </label>
         ))}
       </div>

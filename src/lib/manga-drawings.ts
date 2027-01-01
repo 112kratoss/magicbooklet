@@ -13,6 +13,7 @@
  */
 
 import type { StudioDrawing } from '@/lib/anime-studio-writer';
+import { findUnknownPromptHandles, replacePromptHandles } from '@/lib/image-elements';
 import { asSentence } from '@/lib/manga-film-direction';
 import { MANGA_LOOK_WORDS } from '@/lib/manga-looks';
 import type { MangaMotionScript, MotionFilm } from '@/lib/manga-motion-script';
@@ -48,14 +49,26 @@ export function mangaSheetCast<Member extends Readonly<{ screenName: string }>>(
   return seen.filter(({ share }, index) => index === 0 || share >= LEAST_SHARE_FOR_A_SHEET).slice(0, MOST_MANGA_SHEETS).map(({ member }) => member);
 }
 
+/**
+ * A prompt with no @name in it but those of the pictures that go with it: the start refuses any other, once every
+ * picture is drawn and paid for. A balloon or an artist's mark may have one ("Follow @somebody_07!"), and is said without.
+ */
+export function withoutStrangeHandles(prompt: string, own: readonly string[]): string {
+  return replacePromptHandles(prompt, new Map(findUnknownPromptHandles(prompt, [...own]).map((handle) => [handle, handle.slice(1)])));
+}
+
 type OwnPictures = Readonly<{
   hurt: ReadonlyArray<NonNullable<MangaMotionScript['hurt']>[number] & { handle: string; drawnFrom: readonly string[] }>;
   faces: ReadonlyArray<NonNullable<MangaMotionScript['faces']>[number] & { handle: string; drawnFrom: readonly string[] }>;
 }>;
 
-/** Who is drawn hurt and whose face is drawn, each from what was drawn of them before. Nobody without a sheet is: there is nobody to be the same as. */
-export function mangaOwnPictures({ cast, hurt = [], faces = [] }: Pick<MangaMotionScript, 'cast' | 'hurt' | 'faces'>, film: Pick<MotionFilm, 'moments'>): OwnPictures {
-  const sheets = new Map(mangaSheetCast(cast, film).map(({ screenName }, index) => [screenName, mangaDrawingHandle('sheet', index + 1)]));
+/**
+ * Who is drawn hurt and whose face is drawn, each from what was drawn of them before. Nobody without a sheet is: there is
+ * nobody to be the same as. Nor is somebody real: both are looked for on the pages, where they have their own face.
+ */
+export function mangaOwnPictures({ cast, hurt = [], faces = [] }: Pick<MangaMotionScript, 'cast' | 'hurt' | 'faces'>, film: Pick<MotionFilm, 'moments' | 'cast'>): OwnPictures {
+  const sheets = new Map(mangaSheetCast(cast, film).map(({ screenName }, index) => [screenName, mangaDrawingHandle('sheet', index + 1)] as const)
+    .filter(([screenName]) => !isReal(screenName, film)));
   const drawnHurt = hurt.filter(({ screenName }) => sheets.has(screenName)).slice(0, MOST_MANGA_HURT)
     .map((one, index) => ({ ...one, handle: mangaDrawingHandle('hurt', index + 1), drawnFrom: [sheets.get(one.screenName)!] }));
   return {
@@ -67,6 +80,10 @@ export function mangaOwnPictures({ cast, hurt = [], faces = [] }: Pick<MangaMoti
       drawnFrom: [...drawnHurt.filter((state) => state.screenName === one.screenName && isHurtAt(state, one.moment)).map(({ handle }) => handle), sheets.get(one.screenName)!],
     })),
   };
+}
+
+function isReal(screenName: string, { cast }: Pick<MotionFilm, 'cast'>): boolean {
+  return cast.find((member) => member.screenName === screenName)?.real === true;
 }
 
 /** Whether somebody looks hurt in this moment of the film. */
@@ -82,7 +99,8 @@ export function planMangaDrawings(film: Pick<MotionFilm, 'moments' | 'pageCount'
     handle: mangaDrawingHandle('sheet', index + 1),
     label: `Character sheet, ${member.screenName}`,
     told: `the character sheet of ${member.screenName}`,
-    prompt: sheetPrompt(member, { ...film, person: film.cast.find(({ screenName }) => screenName === member.screenName)?.person !== false }, look),
+    prompt: sheetPrompt(member, { ...film, person: film.cast.find(({ screenName }) => screenName === member.screenName)?.person !== false, real: isReal(member.screenName, film) }, look),
+    ...(isReal(member.screenName, film) ? { alone: true as const } : {}),
   }));
   const places = script.places.slice(0, MOST_MANGA_PLACES).map(({ name, view }, index) => ({
     kind: 'place' as const,
@@ -114,7 +132,7 @@ export function planMangaDrawings(film: Pick<MotionFilm, 'moments' | 'pageCount'
     prompt: facePrompt(screenName, face, film, look),
     from: drawnFrom,
   }));
-  return [...sheets, ...places, ...hurt, ...thing, ...faces];
+  return [...sheets, ...places, ...hurt, ...thing, ...faces].map((drawing) => ({ ...drawing, prompt: withoutStrangeHandles(drawing.prompt, []) }));
 }
 
 /** What a refused film is made without on its last try: the wounds, and every face drawn with them on it. */
@@ -130,7 +148,7 @@ function attached(pageCount: number): string {
 
 const NOTHING_LETTERED = 'No writing, no letters, no numbers, no arrows, no speech balloons, no panel borders.';
 
-function sheetPrompt({ screenName, look: seen }: Readonly<{ screenName: string; look: string }>, { pageCount, person }: Readonly<{ pageCount: number; person: boolean }>, look: MangaLookId): string {
+function sheetPrompt({ screenName, look: seen }: Readonly<{ screenName: string; look: string }>, { pageCount, person, real }: Readonly<{ pageCount: number; person: boolean; real: boolean }>, look: MangaLookId): string {
   const { film, person: finish } = MANGA_LOOK_WORDS[look];
   return [
     `A character sheet from a ${film} film, on one plain, even mid-grey studio ground. One character, ${screenName}, shown four times in a row with clear space between the views, all in the same light and at the same scale except the last: the whole body from the front; the whole body exactly from the side; the whole body from the back; and at the right, large, the head and shoulders from the front.`,
@@ -138,7 +156,7 @@ function sheetPrompt({ screenName, look: seen }: Readonly<{ screenName: string; 
       ? 'In the three whole views the character stands upright and relaxed, arms hanging loose, both feet flat on the ground, head to feet inside the picture. In the close view the character looks straight into the lens, calm, mouth closed.'
       : 'In the three whole views the character stands at rest, all of it inside the picture. In the close view its face is turned straight to the lens.',
     '',
-    `${attached(pageCount)}, in black ink. ${screenName} is the one of them who looks like this: ${asSentence(seen)} Take the face, the hair, every mark, the build and each garment exactly as the ${pageCount === 1 ? 'page draws' : 'pages draw'} them, wherever ${screenName} is seen best, and the colours from here. Leave out everybody else, and any wound, blood, dirt, torn cloth, glow or effect.`,
+    real ? `${screenName} looks like this: ${asSentence(seen)} Somebody who never was, and like nobody known. No wound, blood, dirt, torn cloth, glow or effect.` : `${attached(pageCount)}, in black ink. ${screenName} is the one of them who looks like this: ${asSentence(seen)} Take the face, the hair, every mark, the build and each garment exactly as the ${pageCount === 1 ? 'page draws' : 'pages draw'} them, wherever ${screenName} is seen best, and the colours from here. Leave out everybody else, and any wound, blood, dirt, torn cloth, glow or effect.`,
     '',
     `${finish} The same character with the same face, hair, marks and clothes in all four views. No props, no background, no frame lines. ${NOTHING_LETTERED}`,
   ].join('\n');

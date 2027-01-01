@@ -20,8 +20,8 @@
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { armsTold, type ArmsReading } from '@/lib/manga-character-look';
 import { fightLookTold, type FightReading } from '@/lib/manga-fight-looks';
-import { isHurtAt, MOST_MANGA_FACES, MOST_MANGA_HURT, MOST_MANGA_PLACES, mangaDrawingHandle, mangaOwnPictures, mangaSheetCast } from '@/lib/manga-drawings';
-import { asSentence, clock, filmLines, spokenLine, timeShots } from '@/lib/manga-film-direction';
+import { isHurtAt, MOST_MANGA_FACES, MOST_MANGA_HURT, MOST_MANGA_PLACES, mangaDrawingHandle, mangaOwnPictures, mangaSheetCast, withoutStrangeHandles } from '@/lib/manga-drawings';
+import { asSentence, clock, filmLines, namesIn, spellScreenNames, spokenLine, timeShots } from '@/lib/manga-film-direction';
 import { mangaCryIn } from '@/lib/manga-languages';
 import { MANGA_LOOK_WORDS } from '@/lib/manga-looks';
 import { mangaPanelPlace, mangaSpeechSeconds, type MangaDirection, type MangaLine, type MangaMoment, type MangaPanel } from '@/lib/manga-page-reading';
@@ -29,7 +29,7 @@ import type { MangaLookId } from '../../ugc-mobile/lib/manga-to-anime-policy/man
 
 /** Everything of a reading the script is written from. */
 export type MotionFilm = Readonly<{
-  cast: ReadonlyArray<Readonly<{ screenName: string; look: string; voice?: string; /** False for a beast, a machine or a spirit. */ person?: boolean }>>;
+  cast: ReadonlyArray<Readonly<{ screenName: string; look: string; voice?: string; /** False for a beast, a machine or a spirit. */ person?: boolean; /** Somebody real, who is filmed as somebody the reader made up. */ real?: boolean }>>;
   moments: readonly MangaMoment[];
   pageCount: number;
   direction: MangaDirection;
@@ -89,8 +89,11 @@ export function mangaPageHandle(page: number): string {
 const AFTER_A_LINE_SECONDS = 0.4;
 const SHORTEST_SHOT = 0.6;
 const LONGEST_SHOT = 5;
-/** Just under what HappyWan takes (`prompt-enhancer-model-limits.ts`). */
-const MOST_BRIEF_CHARS = 19_000;
+/**
+ * What HappyWan takes, 20,000 characters, less the list of the pictures that the start puts before the prompt
+ * (`compilePromptWithElements`): with eight drawings and four pages it is some 1,700 at its longest.
+ */
+const MOST_BRIEF_CHARS = 18_200;
 /** Words the shots are written in, all together: clip 32's 22 shots had about 70 a second. */
 const SHOT_WORDS_PER_SECOND = 65;
 const MOST_SHOT_WORDS = 1_900;
@@ -118,8 +121,10 @@ export const MANGA_MOTION_SCHEMA = record({
 /** The edit of a refused script: the same, without looking at the pages again. */
 export const MANGA_MOTION_EDIT_SCHEMA = record({
   bAbout: TEXT,
-  bCast: list(record({ aScreenName: TEXT, bLook: TEXT })),
-  cShots: list(record({ bMotion: TEXT })),
+  bCast: list(record({ aScreenName: TEXT, bLook: TEXT, cManner: TEXT })),
+  bPlaces: list(record({ aName: TEXT, bView: TEXT })),
+  bThing: record({ aName: TEXT, bView: TEXT }),
+  cShots: list(record({ aStands: TEXT, aTitle: TEXT, bMotion: TEXT })),
 }) as Record<string, unknown>;
 
 /** What the writer is told of how a fight is built: what the clips the owner liked for their action had in every shot (30 to 32). */
@@ -178,8 +183,8 @@ export function buildMangaMotionPrompt(durationSeconds: number, action = true): 
     '- cManner, at most 20 words: how they carry themselves here, and the light their power has with its colour, where they have one: "Loose and amused. Power: clean electric blue."',
     `bFaces: at most ${MOST_MANGA_FACES}, and none when no panel needs one. A panel that draws one of them close in a feeling their calm face is far from: pain, terror, rage, grief, a scream, wild laughter. The face of whoever is threatened, or is told what changes everything, is one of these where a panel draws it. A picture is drawn from each.`,
     '- aScreenName, and aMoment, the moment whose panel it is in, from 1. bFace, at most 40 words: that face as it is drawn: how the brows, the lids, the pupils and the mouth stand, teeth, tears, sweat, and which way it is turned.',
-    `bHurt: at most ${MOST_MANGA_HURT}, and none when nobody needs one. Whoever is drawn in such a state that the clean body of their sheet would be wrong: open wounds, blood, a lost limb, clothes torn off. Dust, wet hair, a scratch or a single tear is none, and is told in the shots. A picture is drawn from each.`,
-    '- aScreenName. aFromMoment: the first moment, from 1, in which they look like this. aUntilMoment: the moment whose panel shows it gone, 0 when none does. bState, at most 50 words: as in the worst of these panels and no worse: each wound, where it is on their own left or right, how big, what is stained, what is torn or gone.',
+    `bHurt: at most ${MOST_MANGA_HURT}, and none when nobody needs one. Whoever is drawn in such a state that the clean body of their sheet would be wrong: open wounds, blood, an arm that is gone, a sleeve in shreds. Dust, wet hair, a scratch or a single tear is none, and is told in the shots. A picture is drawn from each.`,
+    '- aScreenName. aFromMoment: the first moment, from 1, in which they look like this. aUntilMoment: the moment whose panel shows it gone, 0 when none does. bState, at most 50 words: as in the worst of these panels and no worse: each wound, where it is on their own left or right, how big, what is stained, and which part of which garment is in shreds or burnt: "the left sleeve is in shreds up to the shoulder". Never that clothes come off.',
     `bPlaces: every different place the shots happen in, in the order the film comes to them: one, or ${MOST_MANGA_PLACES} when it truly moves on. A corner of the same place is no new one. An empty picture is drawn from each.`,
     '- aName: what it is in two to six words, with no name of its own: "the flooded square".',
     '- bView, 60 to 100 words: that place as a camera sees it with nobody in it, before anything is broken, through a 24 mm lens from where most of its shots see it: at eye height, or from high above when they look down on it: what stands at the left, the middle and the right, what is near and what is far, of what material and colour, the sky, the weather and the light. Put everything in it that somebody is thrown at, stands on or breaks in the shots. Pages in black ink are filmed in full colour. A place or a power of a known series has the colours its anime gives it, which a page in black ink cannot show.',
@@ -282,12 +287,19 @@ function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item)) : [];
 }
 
+/** Somebody of the cast, however their name was spelled: "the rain-swordswoman" is THE RAIN SWORDSWOMAN. */
+function memberNamed<Member extends Readonly<{ screenName: string }>>(told: unknown, cast: readonly Member[]): Member | undefined {
+  const name = spellScreenNames(textOf(told), cast).toLowerCase();
+  return cast.find(({ screenName }) => screenName.toLowerCase() === name);
+}
+
 function readCast(value: unknown, film: Pick<MotionFilm, 'cast'>): MangaMotionScript['cast'] {
   const told = records(value);
   // Whoever its writer leaves out is still in the pages, and in the notes of them.
-  return film.cast.flatMap(({ screenName, look }) => {
-    const own = told.find((member) => textOf(member.aScreenName).toLowerCase() === screenName.toLowerCase());
-    const seen = textOf(own?.bLook) || look;
+  return film.cast.flatMap(({ screenName, look, real }) => {
+    const own = told.find((member) => memberNamed(member.aScreenName, film.cast)?.screenName === screenName);
+    // Of somebody real the writer, who sees the pages, would tell how they are drawn: the look made up for them stays.
+    const seen = (real ? '' : textOf(own?.bLook)) || look;
     const manner = textOf(own?.cManner);
     return seen ? [{ screenName, look: seen, ...(manner ? { manner } : {}) }] : [];
   });
@@ -323,11 +335,17 @@ function timed(shots: readonly MotionShot[], film: Pick<MotionFilm, 'moments' | 
 }
 
 /**
+ * A word of whether a mark is needed, to the end of its clause. What a freeze does ("HIT-STOP is right on the jaw: the
+ * head snaps back") is the film's, and a point inside a number ("0.2 seconds") ends nothing.
+ */
+const SAID_OF_A_MARK = /\b(?:[Nn]o\s+)?(?:HIT-STOP|HELD|IMPACT)\b\s+(?:here\s+)?(?:(?:is|are|was|would|should|can|need)\s+)?(?:be\s+)?(?:not|never|isn't|aren't|needed|used|unneeded|unnecessary|saved|reserved|left\s+out)\b(?:[^.;{}]|\.(?=\d))*[.;](?!\d)\s*(\p{Ll})?/gu;
+
+/**
  * A shot without what its writer said to itself of the marks it was told to use, which the film model would take for
  * something to show: "HIT-STOP is not needed for a second freeze;" (2026-12-31).
  */
 function withoutRemarks(motion: string): string {
-  return motion.replace(/\b(?:no\s+)?(?:HIT-STOP|HELD|IMPACT)\b\s+(?:is|are|was|isn't|not|would|should|here\s+is)\b[^.;{}]*[.;]\s*(\p{Ll})?/gu, (_, next?: string) => next?.toUpperCase() ?? '').trim();
+  return motion.replace(SAID_OF_A_MARK, (_, next?: string) => next?.toUpperCase() ?? '').trim();
 }
 
 /** A cry in the brackets the film model reads one by, 「<a sharp breath> はっ！」, which its writer leaves off as often as not. */
@@ -339,10 +357,9 @@ function withCries(motion: string): string {
 
 /** The script as its writer answered it, or why it is none: a moment without a shot is a panel the film would leave out. */
 export function readMangaMotion(answer: Readonly<Record<string, unknown>>, film: MotionFilm): MangaMotionScript | string {
-  const places = records(answer.bPlaces).flatMap(readView).slice(0, MOST_MANGA_PLACES);
   const [thing] = readView(answer.bThing);
   const again = records(answer.dAgain);
-  const castOf = (told: unknown) => film.cast.find(({ screenName }) => screenName.toLowerCase() === textOf(told).toLowerCase())?.screenName;
+  const castOf = (told: unknown) => memberNamed(told, film.cast)?.screenName;
   const momentOf = (told: unknown) => (film.moments[Math.round(Number(told)) - 1] ? Math.round(Number(told)) - 1 : null);
   const faces = records(answer.bFaces).flatMap((told): NonNullable<MangaMotionScript['faces']>[number][] => {
     const [screenName, moment, face] = [castOf(told.aScreenName), momentOf(told.aMoment), textOf(told.bFace)];
@@ -352,12 +369,20 @@ export function readMangaMotion(answer: Readonly<Record<string, unknown>>, film:
     const [screenName, from, until, state] = [castOf(told.aScreenName), momentOf(told.aFromMoment), momentOf(told.aUntilMoment), textOf(told.bState)];
     return screenName && from !== null && state ? [{ screenName, from, state, ...(until !== null && until > from ? { until } : {}) }] : [];
   }).filter(({ screenName }, index, all) => all.findIndex((one) => one.screenName === screenName) === index);
+  const told = records(answer.bPlaces).flatMap(readView).slice(0, ORDINALS.length);
+  const placeOf = (shot: Record<string, unknown>) => Math.min(told.length, Math.max(1, Math.round(Number(shot.aPlace)) || 1)) - 1;
+  // One that no shot is in is not drawn and paid for.
+  const used = told.flatMap((_, at) => (records(answer.cShots).some((shot) => placeOf(shot) === at) ? [at] : []));
+  const places = used.map((at) => told[at]);
   const found = records(answer.cShots).flatMap((shot, index): MotionShot[] => {
     const moment = Math.round(Number(shot.aMoment)) - 1;
     // What its writer wrote anew on reading the shots again stands in the place of what was there.
     const better = again.findLast((entry) => Math.round(Number(entry.aShot)) === index + 1 && textOf(entry.dMotion));
     const motion = withCries(withoutRemarks(textOf(better?.dMotion ?? shot.bMotion).replace(/["“”]/g, '')));
-    const stands = (textOf(better?.cStands) || textOf(shot.aStands)).replace(/["“”]/g, '').replace(/[.\s]+$/, '');
+    const before = textOf(shot.aStands);
+    // "" is a shot nobody is seen in, unless the new one still names somebody.
+    const isEmptied = better && !textOf(better.cStands) && namesIn(motion, film.cast).length === 0;
+    const stands = (isEmptied ? '' : textOf(better?.cStands) || before).replace(/["“”]/g, '').replace(/[.\s]+$/, '');
     return motion && film.moments[moment] ? [{
       moment,
       ...(stands ? { stands } : {}),
@@ -365,7 +390,7 @@ export function readMangaMotion(answer: Readonly<Record<string, unknown>>, film:
       says: Array.isArray(shot.cSays) ? shot.cSays.map((line) => Math.round(Number(line)) - 1) : [],
       seconds: Math.max(0, Number(shot.dSeconds) || 0),
       ...(textOf(shot.aTitle) ? { title: textOf(shot.aTitle).replace(/[.:\s]+$/, '') } : {}),
-      ...(places.length ? { place: Math.min(places.length, Math.max(1, Math.round(Number(shot.aPlace)) || 1)) - 1 } : {}),
+      ...(places.length ? { place: used.indexOf(placeOf(shot)) } : {}),
       ...(shot.bJoined === true ? { joined: true } : {}),
     }] : [];
   }).sort((one, other) => one.moment - other.moment);
@@ -381,8 +406,7 @@ export function readMangaMotion(answer: Readonly<Record<string, unknown>>, film:
     ...(faces.length ? { faces } : {}),
     shots: timed(withEveryLine(found, film.moments), film),
     speakers: filmLines(film.moments).map((_, at) => {
-      const told = textOf(speakers.find((entry) => Math.round(Number(entry.aLine)) === at + 1)?.bSpeaker).toLowerCase();
-      return film.cast.find(({ screenName }) => screenName.toLowerCase() === told)?.screenName ?? null;
+      return memberNamed(speakers.find((entry) => Math.round(Number(entry.aLine)) === at + 1)?.bSpeaker, film.cast)?.screenName ?? null;
     }),
   };
 }
@@ -468,7 +492,7 @@ function shortened(shots: readonly MotionShot[]): MotionShot[] | null {
 export function composeMangaMotionBrief(film: MotionFilm, script: MangaMotionScript, { look, drawn }: Readonly<{ look: MangaLookId; drawn: readonly string[] }>): string {
   const brief = writeMotionBrief(film, script, look, drawn);
   const shorter = brief.length > MOST_BRIEF_CHARS ? shortened(script.shots) : null;
-  return shorter ? composeMangaMotionBrief(film, { ...script, shots: shorter }, { look, drawn }) : brief;
+  return shorter ? composeMangaMotionBrief(film, { ...script, shots: shorter }, { look, drawn }) : withoutStrangeHandles(brief, [...drawn, ...Array.from({ length: film.pageCount }, (_, index) => mangaPageHandle(index + 1))]);
 }
 
 function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: MangaLookId, drawn: readonly string[]): string {
@@ -489,7 +513,7 @@ function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: Man
   // Its picture counts for the shots of its moment that it is seen in, or for them all where none of them says its name.
   const faces = own.faces.filter(({ handle }) => sent(handle)).map((face) => {
     const inMoment = shots.filter(({ moment }) => moment === face.moment);
-    const seen = inMoment.filter(({ stands = '', motion }) => `${stands} ${motion}`.includes(face.screenName));
+    const seen = inMoment.filter(({ stands = '', motion }) => namesIn(`${stands} ${motion}`, film.cast).some(({ screenName }) => screenName === face.screenName));
     return { ...face, shots: seen.length ? seen : inMoment };
   });
   const places = script.places.map((place, index) => ({ ...place, handle: mangaDrawingHandle('place', index + 1), times: timesIn(shots, index), nth: ORDINALS[index] })).filter(({ times }) => times);
@@ -540,7 +564,8 @@ function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: Man
         shot.joined && shot.from > 0 ? 'The same unbroken shot flies on.' : '',
         shot.stands ? asSentence(shot.stands) : '',
         ...faces.flatMap(({ screenName, handle, shots: seen }) => (seen.includes(shot) ? [`The face of ${screenName} is as in ${handle}.`] : [])),
-        ...shot.says.map((line) => spokenLine(lines[line], language, [], true, voiced.size > 1 ? voiceOf(film, lines[line].speaker) : '')),
+        // Only the first is under way as the shot opens: an answer waits for its question.
+        ...shot.says.map((line, nth) => spokenLine(lines[line], language, [], nth === 0, voiced.size > 1 ? voiceOf(film, lines[line].speaker) : '')),
         asSentence(shot.motion),
       ].filter(Boolean).join(' ')}`;
     }),
@@ -560,10 +585,11 @@ function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: Man
 export function buildMangaMotionEditPrompt({ level, refusal }: Pick<AnimeStudioRewrite, 'level' | 'refusal'>): string {
   return [
     'A video service turned down a film made from this script and did not say why. Edit the script so that the same film can be made. Answer with JSON in the given schema.',
-    '- cShots: every shot you are given, in the same order and as many. bMotion: the same event, seen from the same place and with the same result, in other words. Never leave out, add or swap an event, a person or a thing.',
-    '- Tell a hit by its flash, its shockwave, flying debris and torn cloth, never by blood, wounds or pain.',
+    '- cShots: every shot you are given, in the same order and as many. bMotion: the same event, seen from the same place and with the same result, in other words. aTitle: what the shot is, in one to four plain words. aStands: the same people in the same places, turned the same way. Never leave out, add or swap an event, a person or a thing.',
+    '- Tell a hit by its flash, its shockwave, flying debris and torn cloth, never by blood, wounds or pain, in the titles and in aStands too: whoever lies in blood lies on the ground.',
     '- What stands in capitals (HIT-STOP, HELD, IMPACT), in curly brackets or in pointed brackets stays where it is.',
     '- bAbout: the same story in other words. bCast: the same people, exactly as they look. Take out only a name, a title, a team, a logo or an emblem.',
+    '- bPlaces and bThing: the same places and the same thing, as many and in the same order, with no word in them of death, blood or harm.',
     ...(refusal === 'prompt_gate' ? ['- It read as sexual: take out everything suggestive.'] : []),
     ...(level === 2 ? ['- It was turned down twice. Go a step further in the words alone: whatever still sounds violent is told by what it does to the place.'] : []),
     '- Name people only by their screenName, spelled exactly so. No quotation marks.',
@@ -573,8 +599,10 @@ export function buildMangaMotionEditPrompt({ level, refusal }: Pick<AnimeStudioR
 export function mangaMotionEditRequest(script: MangaMotionScript): string {
   return JSON.stringify({
     bAbout: script.about,
-    bCast: script.cast.map(({ screenName, look }) => ({ aScreenName: screenName, bLook: look })),
-    cShots: script.shots.map(({ motion }) => ({ bMotion: motion })),
+    bCast: script.cast.map(({ screenName, look, manner = '' }) => ({ aScreenName: screenName, bLook: look, cManner: manner })),
+    bPlaces: script.places.map(({ name, view }) => ({ aName: name, bView: view })),
+    bThing: { aName: script.thing?.name ?? '', bView: script.thing?.view ?? '' },
+    cShots: script.shots.map(({ stands = '', title = '', motion }) => ({ aStands: stands, aTitle: title, bMotion: motion })),
   });
 }
 
@@ -583,10 +611,20 @@ export function applyMangaMotionEdit(answer: Readonly<Record<string, unknown>>, 
   const told = records(answer.cShots).map((shot) => textOf(shot.bMotion).replace(/["“”]/g, ''));
   if (told.length !== script.shots.length || told.some((motion) => !motion)) return 'The edited script had other shots.';
   const cast = readCast(answer.bCast, { cast: script.cast.length ? script.cast : film.cast });
+  const places = records(answer.bPlaces).map((place) => readView(place)[0]);
+  const thing = script.thing && readView(answer.bThing)[0];
+  /** What the edit made of a part: gone where it was emptied, and as it was where the edit has none. */
+  const edited = (told: unknown, before: string | undefined) => (typeof told === 'string' ? textOf(told).replace(/["“”]/g, '').replace(/[.:\s]+$/, '') : before);
   return {
     ...script,
     about: textOf(answer.bAbout) || script.about,
     cast: cast.map((member) => ({ ...script.cast.find(({ screenName }) => screenName === member.screenName), ...member })),
-    shots: script.shots.map((shot, index) => ({ ...shot, motion: told[index] })),
+    places: script.places.map((place, index) => places[index] ?? place),
+    ...(thing ? { thing } : {}),
+    shots: script.shots.map(({ stands, title, ...shot }, index) => {
+      const { aStands, aTitle } = records(answer.cShots)[index];
+      const now = { stands: edited(aStands, stands), title: edited(aTitle, title) };
+      return { ...shot, ...(now.stands ? { stands: now.stands } : {}), ...(now.title ? { title: now.title } : {}), motion: told[index] };
+    }),
   };
 }

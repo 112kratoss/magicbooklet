@@ -62,8 +62,8 @@ const LOOK_MS = 280_000;
 const LEASE_MS = 5 * 60_000;
 /** A film this old that nobody has looked at was not started on, or its look died. */
 const LEFT_ALONE_MS = 3 * 60_000;
-/** Looks the cron starts in one pass. */
-const MOST_STARTED = 3;
+/** Looks the cron starts in one pass: each asks some forty questions of models that everybody shares. */
+const MOST_STARTED = 1;
 
 export const FILM_CHECK_PENDING: StudioFilmCheckState = { status: 'pending', tries: 0 };
 
@@ -127,6 +127,15 @@ async function claim(client: SupabaseClient, runId: string, lockedBy: string, no
   const before = (found as { film_check?: StudioFilmCheckState | null } | null)?.film_check;
   if (before?.status !== 'pending') return null;
   const nowIso = new Date(nowMs).toISOString();
+  const isFree = `locked_at.is.null,locked_at.lt.${new Date(nowMs - LEASE_MS).toISOString()}`;
+  if (before.tries >= MOST_TRIES) {
+    // Its last look died before it could say that it was the last: started again for ever, each would be paid for.
+    const given: StudioFilmCheckState = { status: 'given_up', tries: before.tries };
+    const { error } = await client.from(TABLE).update({ film_check: given, locked_at: null, locked_by: null, updated_at: nowIso })
+      .eq('id', runId).eq('film_check->>status', 'pending').or(isFree);
+    if (error) throw error;
+    return null;
+  }
   const { data, error } = await client.from(TABLE)
     // A look that dies with its function has had its try all the same.
     .update({ locked_at: nowIso, locked_by: lockedBy, updated_at: nowIso, film_check: { status: 'pending', tries: before.tries + 1 } })
@@ -134,7 +143,7 @@ async function claim(client: SupabaseClient, runId: string, lockedBy: string, no
     .in('template', studioTemplateIds())
     .eq('status', 'succeeded')
     .eq('film_check->>status', 'pending')
-    .or(`locked_at.is.null,locked_at.lt.${new Date(nowMs - LEASE_MS).toISOString()}`)
+    .or(isFree)
     .select('*')
     .maybeSingle();
   if (error) throw error;

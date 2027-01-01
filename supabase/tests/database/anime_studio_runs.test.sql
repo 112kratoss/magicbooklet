@@ -133,11 +133,11 @@ select is(
   'a refused scene is edited and sent again unless the person says not'
 );
 
--- The pictures drawn before the film, the look and the language chosen, and the look at the film (20270101214921).
+-- The pictures drawn before the film, what is under way, the look and the language chosen, and the look at the film (20270101214921).
 select is(
-  (select row(drawings, look, language, film_check)::text from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
-  '(,,,)',
-  'a run has drawn nothing and has no look, no language and no look at its film until it says so'
+  (select row(drawings, started_generation_id, look, language, film_check)::text from public.anime_studio_runs where id = '00000000-0000-4000-8000-00000000a511'),
+  '(,,,,)',
+  'a run has drawn nothing, has nothing under way and has no look, no language and no look at its film until it says so'
 );
 
 select lives_ok(

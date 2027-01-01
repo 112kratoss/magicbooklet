@@ -13,6 +13,7 @@
  * `components/studio-template-cards.tsx`. The runs table takes a new template without a migration.
  */
 
+import type { PictureLimits } from '@/lib/picture-size';
 import type { AnimeStudioScene, AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
 import type { StudioFilmCheck, StudioFilmCheckInput } from '@/lib/studio-film-check';
 import type { StudioScriptTold } from '@/lib/studio-run-updates';
@@ -53,7 +54,7 @@ export type StudioRecipe = Readonly<{
   /**
    * Pictures drawn before the film and given to it ahead of the person's own (`film.fromPictures`), in place of a
    * first frame: its writer plans them (`AnimeStudioScene.drawings`), and the engine draws them one after another,
-   * each a creation of the person's. One the image model refuses twice is left out.
+   * each a creation of the person's. One the image model refuses twice, or that breaks three times, is left out.
    */
   drawings?: Readonly<{
     kinds: Readonly<Record<string, StudioDrawingModel>>;
@@ -74,6 +75,8 @@ export type StudioRecipe = Readonly<{
     fromPictures?: Readonly<{
       handle: (place: number) => string;
       label: (place: number) => string;
+      /** What the film's model takes of a picture: one it would turn down ends no run that has been paid for. */
+      limits?: PictureLimits;
     }>;
     /**
      * The prompt the film is made from, told which of the scene's drawings go with it, by handle: one that was left
@@ -103,6 +106,11 @@ export type StudioRecipe = Readonly<{
    * our cost (`studio-film-check.ts`): it is kept and logged, and nothing is made again. Null where nobody could look.
    */
   checksFilm?: (input: StudioFilmCheckInput) => Promise<StudioFilmCheck | null>;
+  /**
+   * How a run begun before this template drew pictures is made to its end: a run keeps the price, the script and the
+   * first frame it was begun with, and they are that way's. Known by its price, which holds no drawings.
+   */
+  before?: StudioRecipe;
   /** What a written scene tells whoever opens its step, where that is not its story and its lines as they are kept. */
   tells?: (scene: AnimeStudioScene) => StudioScriptTold;
   /**
@@ -145,6 +153,8 @@ export function studioAspectRatio(recipe: Pick<StudioRecipe, 'aspectRatios'>, sc
 export type StudioPicturesRefusal = `input:${string}`;
 /** The engine's own such reason: the frame a run drew, a creation of the person's, was deleted before it was filmed. */
 export const STUDIO_FRAME_DELETED = 'input:frame-deleted' satisfies StudioPicturesRefusal;
+/** And where it was the film itself, while it was being made. */
+export const STUDIO_FILM_DELETED = 'input:film-deleted' satisfies StudioPicturesRefusal;
 export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRefusal;
 
 /**
@@ -156,6 +166,7 @@ export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: 
   if (reason === STUDIO_FRAME_DELETED && !recipe.words.pictureRefusals?.[STUDIO_FRAME_DELETED.slice('input:'.length)]) {
     return 'The picture this clip opens on was deleted before it was filmed. Start it again. You were charged only for what was made.';
   }
+  if (reason === STUDIO_FILM_DELETED) return 'This clip was deleted while it was being made. Start it again. You were charged only for what was made.';
   if (reason.startsWith('input:')) {
     return recipe.words.pictureRefusals?.[reason.slice('input:'.length)]
       ?? 'We could not work from this picture. Try a different one. You were charged only for what was made.';

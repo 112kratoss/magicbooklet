@@ -38,11 +38,23 @@ export function mangaWhoRequest(pageCount: number, note: string): string {
 const wordsOf = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 const ended = (words: string) => words.replace(/[.\s]+$/, '');
 
+type Answer = Readonly<Record<string, unknown>> | null;
+
+const peopleOf = (answer: Answer) => (Array.isArray(answer?.bPeople) ? answer.bPeople as unknown[] : [])
+  .map((entry) => (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>);
+
+/** Somebody by the name and the series the reader is told of: neither may reach a model that draws or films. */
+export type MangaKnownPerson = Readonly<{ name: string; series: string }>;
+
+export function mangaKnownPeople(answer: Answer): MangaKnownPerson[] {
+  return peopleOf(answer).filter(({ eSure }) => eSure !== 'guess').map(({ bSeries, cName }) => ({ name: wordsOf(cName).slice(0, 100), series: wordsOf(bSeries).slice(0, 100) }))
+    .filter(({ name, series }) => name || series);
+}
+
 /** What the reader is told of an answer; empty when there is nobody in it. A guess is told without its name. */
-export function mangaWhoTold(answer: Readonly<Record<string, unknown>> | null): string {
-  const people = Array.isArray(answer?.bPeople) ? answer.bPeople as unknown[] : [];
-  const told = people.flatMap((entry) => {
-    const { aDrawn, bSeries, cName, eSure } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+export function mangaWhoTold(answer: Answer): string {
+  const people = peopleOf(answer);
+  const told = people.flatMap(({ aDrawn, bSeries, cName, eSure }) => {
     const drawn = ended(wordsOf(aDrawn)).slice(0, 400);
     if (!drawn) return [];
     const name = eSure === 'guess' ? '' : wordsOf(cName).slice(0, 100);
@@ -50,7 +62,8 @@ export function mangaWhoTold(answer: Readonly<Record<string, unknown>> | null): 
     return [`- ${name ? `${name}${series ? `, of ${series}` : ''}` : 'Somebody who was not recognised for sure'}. Drawn here: ${drawn}.`];
   });
   if (told.length === 0) return '';
-  const glance = ended(wordsOf(answer?.cAtAGlance)).slice(0, 600);
+  const guessed = people.filter(({ eSure }) => eSure === 'guess').map(({ cName }) => wordsOf(cName)).filter(Boolean);
+  const glance = guessed.reduce((left, name) => left.split(name).join('that one'), ended(wordsOf(answer?.cAtAGlance))).slice(0, 600);
   return [
     'Who is on these pages, by somebody who wrote down what is drawn on every figure before naming anybody:',
     ...told.slice(0, 8),

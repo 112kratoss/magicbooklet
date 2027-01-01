@@ -12,6 +12,7 @@ import 'server-only';
  * would hear the script.
  */
 
+import { takeTurns } from '@/lib/ask-turns';
 import { FILM_FRAMES_PER_SECOND, readFilmFrames, type FilmFrame } from '@/lib/film-frames';
 import { mangaPanelLookRequest } from '@/lib/manga-close-look';
 import { mangaDrawingHandle, mangaSheetCast } from '@/lib/manga-drawings';
@@ -192,7 +193,7 @@ type CheckDependencies = MangaWriterDependencies & Readonly<{ frames: typeof rea
 
 /** What is wrong with the film of this scene. Null when nobody could look at any of it. */
 export async function checkMangaFilm({ scene, filmUrl, pageUrls, drawings, answerBy }: StudioFilmCheckInput, dependencies: Partial<CheckDependencies> = {}): Promise<StudioFilmCheck | null> {
-  const deps: CheckDependencies = { ...MANGA_WRITER_DEPENDENCIES, frames: (...args) => readFilmFrames(...args), ...dependencies };
+  const deps: CheckDependencies = { ...MANGA_WRITER_DEPENDENCIES, frames: (...args) => readFilmFrames(...args), turn: takeTurns(), ...dependencies };
   const made = filmedFromPages(scene);
   if (!made) return null;
   const { film, script } = made;

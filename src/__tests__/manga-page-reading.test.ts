@@ -301,6 +301,15 @@ describe('the moments of a plan', () => {
     expect(moments.at(-1)?.moment).toBe('9');
   });
 
+  it('give a page with nothing in the film a place, but never the place of how the story ends', () => {
+    // Filmed from its pages, a plan that took all its panels from one of them: the last one is the lightest of all.
+    const first = Array.from({ length: 9 }, (_, index) => panel(`a${index + 1}`, null, { weight: index === 8 ? 1 : 3 }));
+    const pages = [...first, panel('b', null, { page: 2, weight: 5 }), panel('c', null, { page: 3, weight: 5 })];
+    const moments = planMangaMoments(pages, first.map((_, index) => ({ panel: index + 1, seconds: 2 })), 10, false, true)!;
+    expect(new Set(moments.map(({ page }) => page))).toEqual(new Set([1, 2, 3]));
+    expect(names(moments)).toContain('a9');
+  });
+
   it('are none when too little of the plan can be filmed, so the weights choose instead', () => {
     expect(planMangaMoments(comic, [], 10)).toBeNull();
     expect(planMangaMoments(comic, plan([2, 10]), 10)).toBeNull();

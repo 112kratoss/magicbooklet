@@ -2,6 +2,7 @@
  * An open edit: its document, what is selected, and every change with its way back. Outside React, so
  * the player, the timeline and the panels hear one thing. Nothing but `change` writes the document.
  */
+import { samePlainData } from './same-plain-data';
 import type { VideoEditDoc } from './video-edit-doc';
 import type { VideoEditChange, VideoEditRefusal } from './video-edit-ops';
 
@@ -63,6 +64,8 @@ export function selectionIn(doc: VideoEditDoc, selection: EditSelection): EditSe
 export function createEditStudio(first: VideoEditDoc): EditStudio {
   let past: VideoEditDoc[] = [];
   let future: VideoEditDoc[] = [];
+  /** What could be done again when the gesture began: one that ends where it began leaves that as well. */
+  let ahead: VideoEditDoc[] = [];
   let gesture: string | null = null;
   /** The gesture that was told it cannot go on. A hand held against a limit is told once. */
   let told: string | null = null;
@@ -94,18 +97,23 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
         show({ refused: { why: change.why, count: refusals } });
         return false;
       }
-      if (change.doc === state.doc) {
+      // A press for what is there already is no step: Undo would take back nothing that can be seen.
+      if (samePlainData(change.doc, state.doc)) {
         if (options.select !== undefined) show({ selection: options.select });
         return true;
       }
-      if (same && change.doc === from) {
+      if (same && samePlainData(change.doc, from)) {
         // Back where the hand began: there is nothing to go back from.
         past = past.slice(0, -1);
+        future = ahead;
         gesture = null;
         show({ doc: from, selection: options.select });
         return true;
       }
-      if (!same) past = [...past, state.doc].slice(-STEPS);
+      if (!same) {
+        past = [...past, state.doc].slice(-STEPS);
+        ahead = future;
+      }
       future = [];
       gesture = options.gesture ?? null;
       const made = selectionOf(change.made[change.made.length - 1]);
@@ -124,6 +132,7 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
       // Told to the steps behind as well: going back must not bring the old length again.
       past = past.map(make);
       future = future.map(make);
+      ahead = ahead.map(make);
       show({ doc, refused: state.refused });
     },
     replace(doc) {

@@ -124,7 +124,7 @@ import {
   type FightReading,
 } from '@/lib/manga-fight-looks';
 import { mangaSheetCast, planMangaDrawings, withoutHurt } from '@/lib/manga-drawings';
-import { buildMangaLinesPrompt, isLetteredElsewhere, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
+import { buildMangaLinesPrompt, isLeftAsLettered, isLetteredElsewhere, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
 import {
   applyMangaMotionEdit,
   buildMangaMotionEditPrompt,
@@ -151,7 +151,9 @@ import {
 } from '@/lib/manga-character-look';
 import { buildMangaPanelCountPrompt, MANGA_PANEL_COUNT_SCHEMA, readCountedPanels, withCountedPanels, type CountedPanel } from '@/lib/manga-panel-count';
 import { cutMangaPanels } from '@/lib/manga-panel-cuts';
-import { MANGA_WHO_PROMPT, MANGA_WHO_SCHEMA, mangaWhoRequest, mangaWhoTold } from '@/lib/manga-who-is-who';
+import { takeTurns } from '@/lib/ask-turns';
+import { isNameToHide, withEveryKnownName } from '@/lib/manga-known-names';
+import { MANGA_WHO_PROMPT, MANGA_WHO_SCHEMA, mangaKnownPeople, mangaWhoRequest, mangaWhoTold, type MangaKnownPerson } from '@/lib/manga-who-is-who';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { askStrong, everydayRoom, MIN_ASK_MS, patienceWith } from '@/lib/strong-writer';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
@@ -225,8 +227,10 @@ export type MangaReading = Readonly<{
   panels: readonly MangaPanel[];
   cast: readonly MangaCastMember[];
   sourceWorks: readonly string[];
-  /** Other names lettered on the page: techniques, groups, invented places. */
+  /** Other names lettered on the page: somebody who is only spoken of, techniques, groups, invented places. */
   otherNames: readonly string[];
+  /** Those of them that are called out as a move: they are said as they are lettered. Missing from runs written before 2027-01-02. */
+  techniques?: readonly string[];
   title: string;
   place: string;
   light: string;
@@ -329,6 +333,8 @@ export type MangaWriterDependencies = Readonly<{
   /** Cuts panels out of the pages. */
   cut: typeof cutMangaPanels;
   now: () => number;
+  /** Waits for the turn of a look, where many are made at a time (`takeTurns`). */
+  turn?: () => Promise<void>;
 }>;
 
 const DEFAULT_DEPENDENCIES: MangaWriterDependencies = {
@@ -526,6 +532,7 @@ export const MANGA_READING_SCHEMA: Record<string, unknown> = record({
   outcome: TEXT,
   sourceWorks: list(TEXT),
   otherNames: list(TEXT),
+  techniques: list(TEXT),
   panels: list(record({
     page: NUMBER,
     box: record({ top: NUMBER, left: NUMBER, bottom: NUMBER, right: NUMBER }),
@@ -600,7 +607,8 @@ export function buildMangaReadingPrompt(
     '',
     SOURCE_WORKS_RULE,
     'For comic pages that is the series, film, game or brand they come from, when you recognise it or it is lettered there.',
-    'otherNames: every other name lettered on the pages: techniques, weapons, groups, invented places.',
+    'otherNames: every other name lettered on the pages: people who are only spoken of, techniques, weapons, groups, invented places.',
+    'techniques: those of otherNames that are moves somebody calls out.',
     '',
     'panels: every panel, in the order the comic reads. A sliver that holds nothing but speed lines belongs to the panel beside it, and is none of its own.',
     '- page: which picture it is on, from 1.',
@@ -696,7 +704,7 @@ function readLine(line: Record<string, unknown>): MangaLine {
 export function parseMangaReading(
   text: string,
   pageCount: number,
-  options: Readonly<{ reread?: boolean; former?: FormerNames; language?: MangaLanguageId | null }> = {},
+  options: Readonly<{ reread?: boolean; former?: FormerNames; language?: MangaLanguageId | null; /** Who was said to be on them, for a film made from the pages. */ people?: readonly MangaKnownPerson[] }> = {},
 ): MangaReading {
   const answer = readAnswer(text, 'reading');
   const problem = answer.blockingProblem;
@@ -730,13 +738,12 @@ export function parseMangaReading(
   if (panels.every((panel) => panel.leaveOut)) throw refusePages('sexual');
 
   const direction = readMangaDirection(answer.direction);
-  const sourceWorks = strings(answer.sourceWorks);
   const otherNames = strings(answer.otherNames);
   // The engine's reading of a cast: a plain word listed as a name ("cat" for a cat) stays in the texts.
   const cast = readCast(answer.cast);
   // Each has their own sheet, in the same order: two may be listed under one name, a child and grown up.
   const sheets = records(answer.cast).filter((member) => stringOf(member.screenName));
-  const heard = cast.map((member, index): MangaCastMember => {
+  const sheeted = cast.map((member, index): MangaCastMember => {
     const sheet = sheets[index];
     return {
       ...member,
@@ -747,6 +754,11 @@ export function parseMangaReading(
       age: AGES.find((age) => age === sheet?.age) ?? 'teenager',
     };
   });
+  const { cast: heard, sourceWorks } = options.people
+    ? withEveryKnownName({ cast: sheeted, sourceWorks: strings(answer.sourceWorks) }, options.people, [
+      ...panels.flatMap(({ moment, camera }) => [moment, camera]), ...sheeted.map(({ look }) => look), stringOf(answer.place), stringOf(answer.gist),
+    ])
+    : { cast: sheeted, sourceWorks: strings(answer.sourceWorks) };
   const ordered = orderMangaPanels(panels, direction, pages);
   // The plan counts the panels as they were listed; the film counts them as the comic reads.
   const readAs = new Map(found.map(({ number }, index) => [number, ordered.indexOf(panels[index]) + 1]));
@@ -760,11 +772,12 @@ export function parseMangaReading(
     panels: ordered,
     // A model now and then films someone under their own name, which would then stand in for itself.
     cast: hideNames(heard, {
-      cast: [...cast, ...(former?.cast ?? [])],
+      cast: [...heard, ...(former?.cast ?? [])],
       sourceWorks: [...sourceWorks, ...otherNames, ...(former?.sourceWorks ?? [])],
     }),
     sourceWorks,
     otherNames,
+    ...(Array.isArray(answer.techniques) ? { techniques: strings(answer.techniques) } : {}),
     title: stringOf(answer.title).slice(0, 60),
     place: stringOf(answer.place),
     light: stringOf(answer.light),
@@ -887,7 +900,7 @@ function mangaWords(
 /** Scripts written without spaces, where a name has letters on both sides and no word boundary. */
 const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const HONORIFIC = '(?:[-\\s]?(?:san|kun|chan|sama|senpai|sensei)|さん|くん|君|ちゃん|様|さま|殿|先輩|先生|씨|님)?';
-const PAUSE = '[,.;:!?…、。！？・~—–-]';
+const PAUSE = '[,.;:!?¡¿…、。！？・~—–-]';
 
 /** A text on one line, without quotes: a name broken by either would pass the guard and be whole again in the brief. */
 function unbroken(value: string): string {
@@ -938,12 +951,15 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'sourceWorks' | 'othe
       (_match, before: string) => (/[,、;:]/.test(before) ? '' : before),
     ), value);
     const line = calledOut
-      .replace(new RegExp(`(^|[.!?…。！？])\\s*${PAUSE}+`, 'gu'), '$1')
+      .replace(/(^|[.!?¡¿…。！？])\s*[,.;:!?…、。！？・~—–-]+/gu, '$1')
+      // What Spanish opens an empty cry with.
+      .replace(/[¡¿]\s*(?=[¡¿]|$)/gu, '')
+      .replace(/([¡¿])\s+/gu, '$1')
       .replace(/\s{2,}/g, ' ')
       .trim();
     // "I will find Ren" means nothing without the name: better a look than half a sentence.
     if (holdsName(line) || !/[\p{L}\p{N}]/u.test(line)) return '';
-    return line.charAt(0).toUpperCase() + line.slice(1);
+    return line.replace(/^([¡¿]?\s*)(\p{L})/u, (_match, before: string, letter: string) => before + letter.toUpperCase());
   };
 
   return {
@@ -1375,10 +1391,10 @@ function readPages(
   }, deps);
 }
 
-/** Who is on the pages, as the reader is told it; empty when there is no time to ask, or nobody could say. */
-async function askWhoIsWho(input: MangaWriteInput, deps: MangaWriterDependencies): Promise<string> {
+/** Who is on the pages, as somebody asked only that wrote it down; null when there is no time to ask, or nobody could say. */
+async function askWhoIsWho(input: MangaWriteInput, deps: MangaWriterDependencies): Promise<Record<string, unknown> | null> {
   const answerBy = Math.min(deps.now() + WHO_ROOM_MS, input.answerBy - READING_LEAST_MS);
-  return mangaWhoTold(await lookOnce({ answerBy }, deps, MANGA_WHO_IS_WHO, MANGA_WHO_PROMPT, mangaWhoRequest(input.pageUrls.length, input.note ?? ''), MANGA_WHO_SCHEMA, [...input.pageUrls], 'cAtAGlance'));
+  return await lookOnce({ answerBy }, deps, MANGA_WHO_IS_WHO, MANGA_WHO_PROMPT, mangaWhoRequest(input.pageUrls.length, input.note ?? ''), MANGA_WHO_SCHEMA, [...input.pageUrls], 'cAtAGlance');
 }
 
 /** The film with its cast as the reader knew them. */
@@ -1613,6 +1629,16 @@ async function finishMangaScene(
   return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
 }
 
+/**
+ * Keeps the names out of what is said in a film made from its pages, except a technique's: called out in a balloon it is
+ * that character's line, and is said as it is lettered. With its name taken out, one became another sentence (2026-12-27).
+ * Told in words alone, the film model refused such names.
+ */
+function guardOfSpeech({ sourceWorks, otherNames, techniques = otherNames }: MangaReading, cast: Parameters<typeof mangaNameGuard>[0]['cast']): MangaNameGuard {
+  const called = new Set(techniques.map((name) => name.toLowerCase()));
+  return mangaNameGuard({ sourceWorks, cast, otherNames: otherNames.filter((name) => !called.has(name.toLowerCase())) });
+}
+
 /** Keeps every name the run has had out of what is written of this scene. */
 function sceneGuard({ reading, formerCast, sourceWorks }: MangaScene): MangaNameGuard {
   return mangaNameGuard({ cast: [...reading.cast, ...(formerCast ?? [])], sourceWorks, otherNames: [] });
@@ -1649,15 +1675,17 @@ export async function readMangaScene(
   const kept = refused && { ...refused, previous: sceneWithFacesAway(refused.previous, facesAfterRefusal(refused, input.filmTries ?? []), durationSeconds) };
 
   let told: { reading: MangaReading; moments: MangaMoment[] };
+  let who: Record<string, unknown> | null = null;
   try {
     if (kept) {
       const answer = await call(buildMangaRewritePrompt(kept), 'Rewrite it.', { responseSchema: MANGA_REWRITE_SCHEMA, ...everydayRoom(firstBudget) });
       told = applyMangaRewrite(kept.previous, answer.enhancedPrompt);
     } else {
-      const who = input.opening === 'pictures' ? await askWhoIsWho(input, deps) : '';
-      const reading = await readPages(input, Math.max(MIN_ASK_MS, Math.min(firstBudget, input.answerBy - now())), deps, who, (answer) => parseMangaReading(answer, input.pageUrls.length, {
+      who = input.opening === 'pictures' ? await askWhoIsWho(input, deps) : null;
+      const reading = await readPages(input, Math.max(MIN_ASK_MS, Math.min(firstBudget, input.answerBy - now())), deps, mangaWhoTold(who), (answer) => parseMangaReading(answer, input.pageUrls.length, {
         reread: Boolean(rewrite),
         language: input.language,
+        ...(input.opening === 'pictures' ? { people: mangaKnownPeople(who) } : {}),
         // On a rewrite, everybody and every work the run has had, not only this reading's.
         ...(rewrite ? { former: { cast: [...(rewrite.previous.formerCast ?? []), ...rewrite.previous.cast], sourceWorks: rewrite.previous.sourceWorks } } : {}),
       }));
@@ -1669,24 +1697,33 @@ export async function readMangaScene(
     throw new AnimeStudioWriterError(rewrite ? 'The rewrite ask failed.' : 'The reading ask failed.', error);
   }
 
-  return sceneOf(told, input, kept);
+  return heldToAge(sceneOf(told, input, kept), [who]);
 }
 
 /**
  * The reading with every line in the language the person chose. A line its reader left in another (a technique it
  * took for a name, a balloon it copied) is asked for by itself; one that cannot be had is no line of this film, and
- * the write is tried again.
+ * the write is tried again. A shouted name has nothing left to say, and goes. One that only looks copied ("Ah, no, no!")
+ * may be right as it is, and stays where nothing else is answered.
  */
 async function saidInChosenLanguage(reading: MangaReading, { language, answerBy }: Pick<MangaWriteInput, 'language' | 'answerBy'>, { call, now }: MangaWriterDependencies): Promise<MangaReading> {
   if (!language) return reading;
-  const foreign = reading.panels.flatMap(({ lines }) => lines.filter(({ spoken }) => isLetteredElsewhere(spoken, language)));
+  const isForeign = ({ spoken }: Pick<MangaLine, 'spoken'>) => isLetteredElsewhere(spoken, language);
+  const foreign = reading.panels.flatMap(({ lines }) => lines.filter((line) => isForeign(line) || isLeftAsLettered(line, reading.lettered, language)));
   if (foreign.length === 0) return reading;
   const { enhancedPrompt } = await call(buildMangaLinesPrompt(language), mangaLinesRequest(foreign), { responseSchema: MANGA_LINES_SCHEMA, ...everydayRoom(answerBy - now()) });
   const told = new Map(records(readAnswer(enhancedPrompt, 'lines').lines).map((line) => [Math.round(Number(line.aLine)) - 1, stringOf(line.bSpoken)]));
-  if (foreign.some((_, index) => !told.get(index) || isLetteredElsewhere(told.get(index)!, language))) throw new AnimeStudioWriterError('The lines were not written in the chosen language.');
+  const isOnlyAName = (line: MangaLine, index: number) => told.get(index) === '' && line.words.trim().split(/\s+/).length <= 2;
+  if (foreign.some((line, index) => isForeign(line) && !isOnlyAName(line, index) && (!told.get(index) || isForeign({ spoken: told.get(index)! })))) throw new AnimeStudioWriterError('The lines were not written in the chosen language.');
   const spoken: MangaReading = {
     ...reading,
-    panels: reading.panels.map((panel) => ({ ...panel, lines: panel.lines.map((line) => (foreign.includes(line) ? { ...line, spoken: told.get(foreign.indexOf(line))! } : line)) })),
+    panels: reading.panels.map((panel) => ({ ...panel, lines: panel.lines.flatMap((line) => {
+      const index = foreign.indexOf(line);
+      if (index < 0) return [line];
+      const said = told.get(index);
+      if (isOnlyAName(line, index)) return [];
+      return [said && !isForeign({ spoken: said }) ? { ...line, spoken: said } : line];
+    }) })),
   };
   if (getGenerationPromptSafetyViolation(mangaWords(spoken, spoken.panels)) !== null) throw new AnimeStudioWriterError('The lines were written in words the prompt check refuses.');
   return spoken;
@@ -1708,9 +1745,7 @@ function sceneOf(
   const formerCast = [...(rewrite?.previous.formerCast ?? []), ...(rewrite && !kept ? rewrite.previous.cast : [])];
   const sourceWorks = [...new Set([...told.reading.sourceWorks, ...told.reading.otherNames, ...(rewrite?.previous.sourceWorks ?? [])])];
   const guard = mangaNameGuard({ cast: [...told.reading.cast, ...formerCast], sourceWorks, otherNames: [] });
-  // A technique called out in a balloon is that character's line, and is said as it is lettered: with its name
-  // taken out, one became another sentence (2026-12-27). Told in words alone, the film model refused such names.
-  const said = input.opening === 'pictures' ? mangaNameGuard({ ...told.reading, cast: [...told.reading.cast, ...formerCast], otherNames: [] }) : guard;
+  const said = input.opening === 'pictures' ? guardOfSpeech(told.reading, [...told.reading.cast, ...formerCast]) : guard;
   const unnamed = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks }, said);
   // A rewrite's own words are gone over too: they may say again what the film leaves out.
   const seen = toldWithFacesAway(unnamed.reading, unnamed.moments);
@@ -1773,7 +1808,7 @@ const MOST_ENLARGED = 12;
 function motionFilmOf({ reading, moments, filmed }: MangaScene, durationSeconds: number): MotionFilm {
   return {
     cast: castOnScreen(reading.cast, moments, [...(filmed ?? []), ...moments.flatMap(({ who }) => who ?? [])])
-      .map((member) => ({ screenName: member.screenName, look: member.look, voice: member.voice, person: member.age !== 'not a person' })),
+      .map((member) => ({ screenName: member.screenName, look: member.look, voice: member.voice, person: member.age !== 'not a person', ...(member.realPerson ? { real: true } : {}) })),
     moments,
     pageCount: reading.pages.length,
     direction: reading.direction,
@@ -1795,7 +1830,7 @@ export function filmedFromPages(scene: AnimeStudioScene): Readonly<{ film: Motio
 function leftOutOf({ reading, moments, formerCast = [], sourceWorks }: MangaScene): Required<Pick<MotionFilm, 'besides' | 'unsaid'>> {
   const run = { cast: [...reading.cast, ...formerCast], sourceWorks };
   // Both are told from the panels as they were read, and the moments went through this already.
-  const panels = withoutNames(reading, reading.panels.map((panel) => ({ ...panel, seconds: 0 })), mangaNameGuard({ ...run, otherNames: [] }), run, mangaNameGuard({ ...reading, cast: run.cast, otherNames: [] })).moments;
+  const panels = withoutNames(reading, reading.panels.map((panel) => ({ ...panel, seconds: 0 })), mangaNameGuard({ ...run, otherNames: [] }), run, guardOfSpeech(reading, run.cast)).moments;
   return { besides: mangaPanelsLeftOut(panels, moments), unsaid: mangaLinesLeftOut(panels, moments) };
 }
 
@@ -1815,7 +1850,10 @@ export function mangaFilmBrief(scene: AnimeStudioScene, drawn: readonly string[]
  */
 function withMotion(scene: MangaScene, film: MotionFilm, script: MangaMotionScript | string, look: MangaLookId): MangaScene {
   if (typeof script === 'string') throw new AnimeStudioWriterError(script);
-  const spelled = { ...script, shots: script.shots.map((shot) => ({ ...shot, motion: spellScreenNames(shot.motion, film.cast), ...(shot.stands ? { stands: spellScreenNames(shot.stands, film.cast) } : {}) })) };
+  // Somebody as hurt as the pages draw them may be told in words that no picture can be asked for with: it is done without.
+  const isAsked = ({ state, face }: Readonly<{ state?: string; face?: string }>) => getGenerationPromptSafetyViolation([withAges(scene.reading, state ?? face ?? '')]) === null;
+  const { hurt, faces } = { hurt: script.hurt?.filter(isAsked), faces: script.faces?.filter(isAsked) };
+  const spelled = { ...script, ...(hurt ? { hurt } : {}), ...(faces ? { faces } : {}), shots: script.shots.map((shot) => ({ ...shot, motion: spellScreenNames(shot.motion, film.cast), ...(shot.stands ? { stands: spellScreenNames(shot.stands, film.cast) } : {}) })) };
   const drawings = scene.drawings ?? planMangaDrawings(film, spelled, look);
   const brief = composeMangaMotionBrief(film, spelled, { look, drawn: drawings.map(({ handle }) => handle) });
   // The start refuses such a prompt, after the writer was paid for: it is asked for again here.
@@ -1859,7 +1897,10 @@ async function writeMotion(scene: MangaScene, input: MangaWriteInput, dependenci
     onceMoreRoomMs: OPUS_ROOM_MS,
     event: 'manga_motion_by_second_writer',
     strongly: { answerTokens: MOTION_ANSWER_TOKENS },
-    parse: (text) => withMotion(scene, film, readMangaMotion(answerWithoutNames(text, 'script', guard), film), readMangaLook(input.look)),
+    parse: (text) => {
+      const answer = answerWithoutNames(text, 'script', guard);
+      return withMotion(heldToAge(scene, [answer]), film, readMangaMotion(answer, film), readMangaLook(input.look));
+    },
   }, deps);
 }
 
@@ -1871,18 +1912,29 @@ async function writeMotion(scene: MangaScene, input: MangaWriteInput, dependenci
 async function countPanels(scene: MangaScene, input: MangaWriteInput, dependencies: Partial<MangaWriterDependencies>): Promise<MangaScene> {
   const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const { reading } = scene;
-  const system = buildMangaPanelCountPrompt(reading.direction, input.language ?? null);
+  const system = buildMangaPanelCountPrompt(reading.direction, input.language ?? null, reading.language);
   const whoIsWho = mangaPanelLookRequest(reading.cast, []);
   const answers = await Promise.all(input.pageUrls.map((url) => lookOnce(input, deps, MANGA_PANEL_COUNTER, system, whoIsWho, MANGA_PANEL_COUNT_SCHEMA, [url], 'aLayout')));
   const counts = new Map(answers.map((answer, index): [number, CountedPanel[]] => [index + 1, answer ? readCountedPanels(answer, reading.cast) : []]));
+  // The pages themselves go to every picture and to the film: what the reader's words would have them refused for does so here.
+  if (getGenerationPromptSafetyViolation(answers.flatMap((answer) => everyText(answer?.bPanels))) !== null) throw refusePages('sexual');
   const asRead = heldToAge({ ...scene, counted: { panels: 0, lines: 0 } }, answers);
-  const { panels, plan, added, lines } = withCountedPanels(reading, counts);
-  if (added + lines === 0) return asRead;
+  const isKnown = new Set([...reading.cast.flatMap(({ sourceNames }) => sourceNames), ...reading.sourceWorks, ...reading.otherNames, ...(reading.techniques ?? [])].map((name) => name.toLowerCase()));
+  const names = [...new Set(answers.flatMap((answer) => strings(answer?.cNames)))].filter((name) => isNameToHide(name) && !isKnown.has(name.toLowerCase()));
+  const known: MangaReading = names.length ? { ...asRead.reading, techniques: reading.techniques ?? reading.otherNames, otherNames: [...reading.otherNames, ...names] } : asRead.reading;
+  const linesSaid = (moments: readonly MangaMoment[]) => moments.flatMap((moment) => moment.lines.map(({ words, spoken }) => words || spoken));
+  const wasSaid = linesSaid(momentsOf(reading, input.durationSeconds, true));
+  // A line goes with its missed panel only where the film has time for that panel: what was to be said is said.
+  const [moved, stayed] = [withCountedPanels(reading, counts), withCountedPanels(reading, counts, false)];
+  const said = linesSaid(momentsOf({ ...known, ...moved }, input.durationSeconds, true));
+  const { panels, plan, added, lines } = wasSaid.every((line) => said.includes(line)) ? moved : stayed;
+  if (added + lines + names.length === 0) return asRead;
   try {
-    const again = await saidInChosenLanguage({ ...asRead.reading, panels, plan }, input, deps);
+    const again = await saidInChosenLanguage({ ...known, panels, plan }, input, deps);
     return { ...sceneOf({ reading: again, moments: momentsOf(again, input.durationSeconds, true) }, input), counted: { panels: added, lines } };
   } catch (error) {
-    // Words of the count's own that the check refuses, or a line it left in another language: the pages passed as they were read.
+    if (error instanceof StudioPicturesRefusedError) throw error;
+    // A line it left in another language, which nobody could say in the film's: the pages passed as they were read.
     logBackendWarning('manga_panel_count_not_used', { added, lines, error });
     return asRead;
   }
@@ -1895,7 +1947,7 @@ async function countPanels(scene: MangaScene, input: MangaWriteInput, dependenci
  * for the sheet their whole film is drawn from. A look that fails, or has no time, is done without, and so is a panel nobody saw.
  */
 async function lookAtFights(scene: MangaScene, input: MangaWriteInput, dependencies: Partial<MangaWriterDependencies>): Promise<MangaScene> {
-  const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const deps = { ...DEFAULT_DEPENDENCIES, turn: takeTurns(), ...dependencies };
   const { moments, reading } = scene;
   const asked = fightMomentsToLookAt(moments);
   const main = mangaSheetCast(reading.cast.filter(({ realPerson, age }) => realPerson !== true && age !== 'not a person'), { moments }).slice(0, MOST_ARMS_LOOKED_AT)
@@ -1924,7 +1976,8 @@ async function lookAtFights(scene: MangaScene, input: MangaWriteInput, dependenc
   // The one that decides is the better of the two at who is who: of a fighter whose hair was only hatched it was right
   // six times in six, and the other one time in six (2026-12-31).
   const [third, thirdOfArms] = await Promise.all([lookAt(again, MANGA_BLOW_LOOKER), lookAtArms(armsToLookAtAgain(settleArms(arms), names))]);
-  return { ...scene, fights: settleFightLooks([...twice, ...third], reading.cast), arms: settleArms([...arms, ...thirdOfArms]) };
+  const looked = { ...scene, fights: settleFightLooks([...twice, ...third], reading.cast), arms: settleArms([...arms, ...thirdOfArms]) };
+  return heldToAge(looked, [...twice, ...third, ...arms, ...thirdOfArms].map(({ answer }) => answer));
 }
 
 /** The script of a refused film in other words, by the everyday writers: the same shots of the same panels. */
@@ -1937,9 +1990,10 @@ async function editMotion(previous: MangaScene & { motion: MangaMotionScript }, 
     });
     // The last try shows the film model no wound: which of its pictures it refused it never says.
     const kept = input.rewrite!.level === 2 && previous.drawings ? { ...previous, drawings: withoutHurt(previous.drawings) } : previous;
-    return withMotion(kept, film, applyMangaMotionEdit(answerWithoutNames(enhancedPrompt, 'edited script', sceneGuard(previous)), previous.motion, film), readMangaLook(previous.look));
+    const answer = answerWithoutNames(enhancedPrompt, 'edited script', sceneGuard(previous));
+    return withMotion(heldToAge(kept, [answer]), film, applyMangaMotionEdit(answer, previous.motion, film), readMangaLook(previous.look));
   } catch (error) {
-    if (error instanceof AnimeStudioWriterError) throw error;
+    if (error instanceof StudioPicturesRefusedError || error instanceof AnimeStudioWriterError) throw error;
     throw new AnimeStudioWriterError('The rewrite ask failed.', error);
   }
 }
@@ -2027,10 +2081,15 @@ export async function lookOnce(
   imageUrls: string[],
   said: string,
 ): Promise<Record<string, unknown> | null> {
-  if (imageUrls.length === 0 || input.answerBy - deps.now() < MIN_ASK_MS) return null;
+  if (imageUrls.length === 0) return null;
+  await deps.turn?.();
+  if (input.answerBy - deps.now() < MIN_ASK_MS) return null;
   const answered = new AbortController();
   const lookBy = deps.now() + waitedFor(model, input.answerBy - deps.now(), PANELS_ROOM_MS);
+  let asks = 0;
   const ask = async () => {
+    asks += 1;
+    if (asks > 1) await deps.turn?.();
     const { enhancedPrompt } = await deps.read(model, system, user, {
       responseSchema, imageUrls, ...patienceWith(model), deadlineMs: Math.max(MIN_ASK_MS, lookBy - deps.now()), cancelSignal: answered.signal,
     });

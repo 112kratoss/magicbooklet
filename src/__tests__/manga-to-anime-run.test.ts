@@ -26,27 +26,10 @@ const direction = vi.hoisted(() => (system: string) => {
   if (models.directorDown) throw new Error('Kie API returned 503');
   return JSON.stringify({ actionFilm: false, shots: [1, 2, 3].map((atMoment) => ({ act: 'THE RAIN SWORDSWOMAN leaps.', atMoment, camera: 'Low.', says: [], seconds: 3 })) });
 });
-/**
- * The template as it was filmed until 2026-12-27: on Kling 4.5, from a coloured first panel or from words. It is
- * kept while HappyWan, which films the pages themselves (`manga-motion-run.test.ts`), is new to it.
- */
+/** The way a run begun before HappyWan is still finished in (`StudioRecipe.before`), on Kling 4.5. */
 vi.mock('@/lib/studio-recipe-manga-to-anime', async (original) => {
   const { MANGA_TO_ANIME_RECIPE: recipe } = await original<typeof import('@/lib/studio-recipe-manga-to-anime')>();
-  const { writeMangaToAnimeScene } = await import('@/lib/manga-to-anime-writer');
-  return {
-    MANGA_TO_ANIME_RECIPE: {
-      ...recipe,
-      frame: { modelId: 'gpt-image-2', resolution: '2K' },
-      // A first frame in place of the sheets and the places, in the one look Kling's films had.
-      drawings: undefined,
-      looks: undefined,
-      filmsWithoutRefusedFrame: true,
-      film: { modelId: 'kling-4.5-preview' },
-      keepsRefusedFacesAway: true,
-      write: (input: Parameters<typeof writeMangaToAnimeScene>[0]) => writeMangaToAnimeScene(input, {}, 'panel'),
-      words: { ...recipe.words, frameDropped: null },
-    },
-  };
+  return { MANGA_TO_ANIME_RECIPE: recipe.before! };
 });
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
   ...await original<typeof import('@/lib/prompt-enhancer')>(),
@@ -172,7 +155,7 @@ describe('a run of Manga to anime on Kling 4.5', () => {
     // Signed from where they are stored, in the order they were given.
     expect(reading.imageUrls).toEqual([`${page(1).storagePath}?signed`, `${page(2).storagePath}?signed`]);
     expect(reading.user).toContain('The person\'s note: Ren is the hero.');
-    expect((await run.view()).stageLabel).toBe('Drawing your characters and places');
+    expect((await run.view()).stageLabel).toBe('Colouring the first panel');
     await run.drive('image-1', drew);
     const [frame, film] = run.sent();
     // On a portrait page every panel filmed is a little taller than it is wide.

@@ -112,11 +112,14 @@ describe('reading the script', () => {
   it('takes out what its writer said to itself of the marks, and keeps the marks', () => {
     const motionOf = (bMotion: string) => scriptOf({ ...ANSWER, cShots: ANSWER.cShots.map((shot, index) => (index ? shot : { ...shot, bMotion })) }).shots[0].motion;
     expect(motionOf('The steps meet his back. HIT-STOP is not needed for a second freeze; the steps dent beneath him.')).toBe('The steps meet his back. The steps dent beneath him.');
+    expect(motionOf('No HIT-STOP is needed in these 0.5 seconds. He falls.')).toBe('He falls.');
     for (const kept of [
       'Her heel meets the stone. HIT-STOP: the stone is dented. {a dry crack} Then it bursts.',
       'HELD. His eyes snap up.',
       'HIT-STOP as he meets the steps, his body bent into them. IMPACT {glass exploding} The bay bursts.',
       'She is held by the collar. The impact is heard below; dust falls.',
+      'HIT-STOP is right on the jaw: the head snaps back. IMPACT is white, then black.',
+      'HELD is 0.2 seconds on his open eye, then he falls.',
     ]) expect(motionOf(kept)).toBe(kept);
   });
 
@@ -489,10 +492,83 @@ describe('what the film model is sent', () => {
   it('fits what the film model takes, by taking the last sentences off the longest shots', () => {
     const long = Array.from({ length: 160 }, (_, index) => `THE HERON takes step number ${index} along the wall.`).join(' ');
     const brief = briefOf(scriptOf({ ...ANSWER, cShots: ANSWER.cShots.map((shot) => ({ ...shot, bMotion: long })) }));
-    expect(brief.length).toBeLessThanOrEqual(19_000);
+    // The start puts the list of the pictures before it, and the model takes 20,000 characters in all.
+    expect(brief.length).toBeLessThanOrEqual(18_200);
     expect(brief.length).toBeGreaterThan(18_000);
     expect(brief).toContain('VIDEO-WIDE RULES');
     expect(brief.match(/step number 0 along/g)).toHaveLength(3);
+  });
+});
+
+describe('the edit of a refused script, whole', () => {
+  const told = scriptOf({
+    ...ANSWER, bThing: { aName: 'the bloody spear', bView: 'A spear dripping with blood' },
+    bPlaces: [{ aName: 'the blood pit', bView: 'A pit of corpses' }, ANSWER.bPlaces[1]],
+    cShots: ANSWER.cShots.map((shot, index) => (index ? shot : { ...shot, aTitle: 'The killing', aStands: 'THE ANVIL lies in a pool of blood' })),
+  });
+
+  it('is given everything the refused film was told in', () => {
+    const asked = mangaMotionEditRequest(told);
+    for (const word of ['The killing', 'THE ANVIL lies in a pool of blood', 'the blood pit', 'A pit of corpses', 'the bloody spear', 'dripping', 'Slow to anger']) expect(asked).toContain(word);
+  });
+
+  it('has none of the words that were refused left in the film', () => {
+    const next = applyMangaMotionEdit({
+      bAbout: 'THE ANVIL calls a gate', bCast: [], bPlaces: [{ aName: 'the red pit', bView: 'A pit of red stone' }, { aName: 'the roof', bView: 'A flat wet roof' }],
+      bThing: { aName: 'the long spear', bView: 'A spear with a red shaft' },
+      cShots: told.shots.map(({ motion }, index) => ({ aTitle: index ? 'On' : '', aStands: index ? '' : 'THE ANVIL lies on the ground', bMotion: motion })),
+    }, told, FILM) as MangaMotionScript;
+    const brief = briefOf(next);
+    expect(brief).toContain('THE ANVIL lies on the ground');
+    for (const word of ['killing', 'blood', 'corpses']) expect(brief).not.toContain(word);
+    // Emptied, a title is gone: the refused one never comes back.
+    expect(next.shots[0].title).toBeUndefined();
+    expect(next.places.map(({ name }) => name)).toEqual(['the red pit', 'the roof']);
+    expect(next.thing?.name).toBe('the long spear');
+  });
+});
+
+describe('what the start would stop on', () => {
+  it('has no @name in it but those of its own pictures, whatever a balloon says', () => {
+    const film = { ...FILM, moments: [{ ...FILM.moments[0], lines: [line('THE ANVIL', 'Follow @river_king_07 and @sheet_9!')] }, ...FILM.moments.slice(1)] };
+    const brief = briefOf(scriptOf(ANSWER, film), film);
+    expect(brief).toContain('Follow river_king_07 and sheet_9!');
+    expect(new Set(brief.match(/@[a-z0-9_]+/g))).toEqual(new Set(['@sheet_1', '@sheet_2', '@place_1', '@place_2', '@page_1', '@page_2']));
+  });
+
+  it('has only the first line of a shot under way as the shot opens: an answer waits for its question', () => {
+    const film = { ...FILM, moments: [{ ...FILM.moments[0], seconds: 6, lines: [line('THE HERON', 'Who sent you?'), line('THE ANVIL', 'Nobody.')] }, ...FILM.moments.slice(1)] };
+    const brief = briefOf(scriptOf({ ...ANSWER, cShots: ANSWER.cShots.map((shot, index) => (index ? shot : { ...shot, cSays: [1, 2] })) }, film), film);
+    expect(brief.match(/already (speaking|heard) as the shot opens/g)).toHaveLength(1);
+  });
+
+  it('has nobody where a shot read again shows nobody, and keeps who stands where when it still names them', () => {
+    const shots = ANSWER.cShots.map((shot) => ({ ...shot, aStands: 'THE HERON at the left' }));
+    const again = (bMotion: string) => scriptOf({ ...ANSWER, cShots: shots, dAgain: [{ aShot: 1, dMotion: bMotion, cStands: '' }] }).shots[0];
+    expect(again('The gate alone, tearing up out of the water').stands).toBeUndefined();
+    expect(again('THE HERON turns away').stands).toBe('THE HERON at the left');
+  });
+
+  it('knows its people however their names are spelled', () => {
+    const film = { ...FILM, cast: [{ ...FILM.cast[0], screenName: 'THE GREY HERON' }, FILM.cast[1]] };
+    const script = scriptOf({ ...ANSWER, bCast: [{ aScreenName: 'The Grey-Heron', bLook: 'Teal coat, braid', cManner: '' }], bFaces: [{ aScreenName: 'the grey-heron', aMoment: 3, bFace: 'Jaw set' }] }, film);
+    expect(script.cast[0].look).toBe('Teal coat, braid');
+    expect(script.faces).toHaveLength(1);
+  });
+
+  it('draws no place that no shot is in, and tells a third one in words as its own', () => {
+    const places = [...ANSWER.bPlaces, { aName: 'the long stair', bView: 'A wet stone stair' }];
+    const at = (...all: number[]) => scriptOf({ ...ANSWER, bPlaces: places, cShots: ANSWER.cShots.map((shot, index) => ({ ...shot, aPlace: all[index] })) });
+    const drawn = (script: MangaMotionScript) => planMangaDrawings(FILM, script, 'anime').filter(({ kind }) => kind === 'place').map(({ label }) => label);
+    expect(drawn(at(2, 2, 2))).toEqual(['Place, the roof']);
+    expect(briefOf(at(2, 2, 2))).toContain('@place_1: the place, the roof, for 0-10s');
+    expect(drawn(at(1, 2, 3))).toEqual(['Place, the flooded car park', 'Place, the roof']);
+    expect(briefOf(at(1, 2, 3))).toMatch(/Place for [\d.]+-10s, the long stair: A wet stone stair/);
+  });
+
+  it('films somebody real as they were made up, never as the writer saw them drawn', () => {
+    const film = { ...FILM, cast: [{ ...FILM.cast[0] }, { screenName: 'THE ANVIL', look: 'A made-up bearded smith', real: true }] };
+    expect(scriptOf(ANSWER, film).cast.find(({ screenName }) => screenName === 'THE ANVIL')?.look).toContain('A made-up bearded smith');
   });
 });
 

@@ -33,6 +33,11 @@ export const FILM_JUDGED_AFTER_MS = 60_000;
  * refuses it. It is ours and not the person's, so its words are not written again: the film is made without it.
  */
 export const MOST_DRAWING_REFUSALS = 2;
+/**
+ * And when it breaks: each has sends of its own, for a run may draw eight, and one that never comes must not take
+ * with it the others, which are made and paid for (PR 1254's review).
+ */
+export const MOST_DRAWING_BREAKS = 3;
 
 export type AnimeStudioStep = 'frame' | 'video';
 
@@ -42,6 +47,8 @@ export type AnimeStudioTry = Readonly<{
   errorMessage: string | null;
   /** How long the try took to settle, where that is known. */
   tookMs?: number;
+  /** The person deleted it: sent again, it would be made and charged a second time. */
+  isDeleted?: true;
 }>;
 
 export type AnimeStudioRunState = Readonly<{
@@ -71,6 +78,10 @@ export type AnimeStudioRunState = Readonly<{
    * one being drawn, and never the film's first frame.
    */
   drawingsLeft?: number;
+  /** How many of them are made. */
+  drawingsMade?: number;
+  /** How often the one being drawn has broken before this try. */
+  drawingBreaks?: number;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -102,8 +113,10 @@ export type AnimeStudioAction =
   | { type: 'resend'; step: AnimeStudioStep; refused?: true }
   /** The picture under way is made, and kept for the film. */
   | { type: 'keepDrawing' }
-  /** The image model refused the picture under way: it is asked for once more, or left out. */
-  | { type: 'drawingRefused' }
+  /** The picture under way was refused, by the model or by our own check, or it broke: it is asked for again, or left out. */
+  | { type: 'drawingFailed'; refusedBy?: 'model' | 'check' }
+  /** The person deleted what was under way. */
+  | { type: 'deleted'; step: AnimeStudioStep }
   | { type: 'rewrite'; rewrite: AnimeStudioRewrite }
   | { type: 'advance'; to: 'filming' }
   | { type: 'succeed'; generationId: string }
@@ -232,15 +245,25 @@ function afterFailedTry(
   return rewrite ? { type: 'rewrite', rewrite: { ...rewrite, ...(filmJudged ? { filmJudged } : {}) } } : { type: 'fail', reason: 'refused' };
 }
 
+/**
+ * What becomes of a picture of the template's own that was not made: asked for again, or left out. The run ends only
+ * while it has none at all: then it is the image service that is down, and nothing but the script is paid for.
+ */
+export function afterFailedDrawing(
+  { drawingsMade = 0, drawingBreaks = 0 }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks'>,
+  errorMessage: string | null | undefined,
+): AnimeStudioAction {
+  const refusedBy = errorMessage === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : providerRefusalKind(errorMessage) ? 'model' : null;
+  if (refusedBy) return { type: 'drawingFailed', refusedBy };
+  return drawingsMade === 0 && drawingBreaks + 1 >= MOST_DRAWING_BREAKS ? { type: 'fail', reason: 'provider' } : { type: 'drawingFailed' };
+}
+
 /** The next thing to do for a run that draws its template's pictures, one after another. */
 function nextDrawingAction(state: AnimeStudioRunState): AnimeStudioAction {
   const drawing = state.frame;
   if (!drawing) return state.drawingsLeft ? { type: 'start', step: 'frame' } : { type: 'advance', to: 'filming' };
   if (drawing.status === 'processing') return { type: 'wait', step: 'frame' };
-  if (drawing.status === 'succeeded') return { type: 'keepDrawing' };
-  const sort = sortGenerationFailure(drawing.errorMessage);
-  if (sort === 'glitch' && state.resendsUsed < ANIME_STUDIO_MAX_RESENDS) return { type: 'resend', step: 'frame' };
-  return sort === 'glitch' || sort === 'final' ? { type: 'fail', reason: 'provider' } : { type: 'drawingRefused' };
+  return drawing.status === 'succeeded' ? { type: 'keepDrawing' } : afterFailedDrawing(state, drawing.errorMessage);
 }
 
 /** The next thing to do for a run, from what it holds now. */
@@ -250,6 +273,7 @@ export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAc
       // The writer would tell refused words another way, which is the edit this person turned off.
       return state.ideaRefused && state.editIfRefused === false ? { type: 'fail', reason: 'refused' } : { type: 'write' };
     case 'drawing': {
+      if (state.frame?.isDeleted) return { type: 'deleted', step: 'frame' };
       if (state.drawingsLeft !== undefined) return nextDrawingAction(state);
       const frame = state.frame;
       if (!frame) return { type: 'start', step: 'frame' };
@@ -259,6 +283,7 @@ export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAc
     }
     case 'filming': {
       const video = state.video;
+      if (video?.isDeleted) return { type: 'deleted', step: 'video' };
       if (!video) return { type: 'start', step: 'video' };
       if (video.status === 'processing') return { type: 'wait', step: 'video' };
       if (video.status === 'succeeded') {

@@ -48,6 +48,11 @@ function createStatusClientMock(
 
   const client = {
     from(table: string) {
+      // Nobody here has a studio run, whose pictures say nothing of their own (`studio-picture-notification.test.ts`).
+      if (table === 'anime_studio_runs') {
+        const none = { select: () => none, eq: () => none, order: () => none, limit: async () => ({ data: [], error: null }) };
+        return none;
+      }
       if (table === 'profiles') {
         return {
           select() {

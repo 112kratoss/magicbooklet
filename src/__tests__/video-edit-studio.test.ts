@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { EditApi, EditApiAnswer } from '@/lib/video-edit-api';
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
-import { addText, removeShots, renameEdit, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
+import { addLayer, addText, removeShots, renameEdit, setLayer, setShot, settleSource, trimShot, type ShotPatch } from '@/lib/video-edit-ops';
 import { createEditSaves, editIsHeldBack } from '@/lib/video-edit-saves';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
-import { creationId, editOf } from './video-edit-test-support';
+import { creationId, editOf, fromDatabase } from './video-edit-test-support';
 
 describe('an open edit', () => {
   it('goes back and forward through its changes, and picks what a change made', () => {
@@ -53,6 +53,61 @@ describe('an open edit', () => {
     studio.settle();
     studio.undo();
     expect(studio.getState().doc.texts).toEqual([]);
+  });
+
+  it('takes no step for a press that leaves all as it is: one Undo always takes something back', () => {
+    const studio = createEditStudio(editOf(5));
+    studio.change((doc) => addLayer(doc, 0, { media: 'clip', source: { kind: 'creation', id: creationId(9) }, seconds: 3 }));
+    const [{ id, x, width }] = studio.getState().doc.layers;
+    const fill = () => {
+      studio.change((doc) => setLayer(doc, id, { x: 0.5, y: 0.5, width: 1 }), { gesture: 'fill' });
+      studio.settle();
+    };
+    fill();
+    const { doc: filled } = studio.getState();
+    fill();
+    fill();
+    expect(studio.getState().doc).toBe(filled);
+    studio.undo();
+    expect(studio.getState().doc.layers[0]).toMatchObject({ x, width });
+    // Nor does one take away what can be done again.
+    studio.change((doc) => setLayer(doc, id, { x }));
+    expect(studio.getState().canRedo).toBe(true);
+    studio.redo();
+    expect(studio.getState().doc.layers[0].width).toBe(1);
+    studio.undo();
+    studio.undo();
+    expect(studio.getState()).toMatchObject({ doc: { layers: [] }, canUndo: false });
+  });
+
+  it.each([['just made', (doc: VideoEditDoc) => doc], ['opened again', fromDatabase]])('counts a slider that is put back where it stood as no step, in an edit %s', (_, as) => {
+    const studio = createEditStudio(as(editOf(5)));
+    const { id } = studio.getState().doc.shots[0];
+    const sliders: Array<[name: string, patches: ShotPatch[]]> = [
+      ['volume', [{ volume: 0.4 }, { volume: 1 }]],
+      ['light', [{ look: { light: 30 } }, { look: { light: 0 } }]],
+      ['zoom', [{ frame: { zoom: 2 } }, { frame: { zoom: 1 } }]],
+    ];
+    for (const [name, patches] of sliders) {
+      for (const patch of patches) studio.change((doc) => setShot(doc, id, patch), { gesture: name });
+      studio.settle();
+      expect([name, studio.getState().canUndo]).toEqual([name, false]);
+    }
+  });
+
+  it('leaves what can be done again to a slider that is put back, with what its files have said since', () => {
+    const studio = createEditStudio(editOf(5, 5));
+    const [{ id }] = studio.getState().doc.shots;
+    studio.change((doc) => renameEdit(doc, 'Other'));
+    studio.undo();
+    studio.change((doc) => setShot(doc, id, { volume: 0.4 }), { gesture: 'volume' });
+    expect(studio.getState().canRedo).toBe(false);
+    studio.correct((doc) => settleSource(doc, creationId(2), 5.04));
+    studio.change((doc) => setShot(doc, id, { volume: 1 }), { gesture: 'volume' });
+    studio.settle();
+    expect(studio.getState()).toMatchObject({ canUndo: false, canRedo: true });
+    studio.redo();
+    expect(studio.getState().doc).toMatchObject({ name: 'Other', shots: [{ long: 5 }, { long: 5.04 }] });
   });
 
   it('says what could not be done, twice when it was asked twice, and changes nothing', () => {

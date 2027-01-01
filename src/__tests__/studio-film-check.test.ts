@@ -54,6 +54,18 @@ describe('the look at a finished film', () => {
     expect(JSON.stringify(logged.mock.calls)).not.toContain('swordswoman');
   });
 
+  it('is given up once its tries are used, though the last of them died before it could say so', async () => {
+    // Each try is counted as it begins. One that was killed left the run waiting, and the cron began it again for ever.
+    const run = open({ film_check: { status: 'pending', tries: 3 } });
+    expect(await run.check()).toBeNull();
+    expect(recipe.checksFilm).not.toHaveBeenCalled();
+    expect(run.row()).toMatchObject({ film_check: { status: 'given_up', tries: 3 }, locked_at: null, locked_by: null });
+    // One that is still being looked at is left to whoever is looking.
+    const looking = open({ film_check: { status: 'pending', tries: 3 }, locked_at: ago(60_000), locked_by: 'another' });
+    await looking.check();
+    expect(looking.row()).toMatchObject({ film_check: { status: 'pending', tries: 3 }, locked_by: 'another' });
+  });
+
   it('is left to whoever has it, and to no run that is not done', async () => {
     for (const change of [{ locked_at: ago(60_000), locked_by: 'another' }, { status: 'filming' }, { film_check: null }, { film_check: { status: 'checked', tries: 1 } }, { template: 'another' }]) {
       expect(await open(change).check()).toBeNull();

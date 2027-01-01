@@ -112,6 +112,8 @@ export type StudioDrawing = Readonly<{
    * these, by handle, that was made. It is left out when none was. They stand before it in the scene's list.
    */
   from?: readonly string[];
+  /** Drawn from its words alone, with none of the person's pictures: somebody real, who is not drawn as they are. */
+  alone?: true;
 }>;
 
 export type AnimeStudioScene = Readonly<{

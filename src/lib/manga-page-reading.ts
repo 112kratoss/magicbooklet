@@ -100,7 +100,8 @@ function measuredBox(value: unknown): MeasuredBox | null {
  * units of its own, as if it were 1000 wide and 1600 tall: a page whose places run past 1000 is
  * scaled back onto 1000 whole, so its last row stays its last row. Now and then it counts one page in
  * hundredths and the next in thousandths (2026-12-27): a page whose places all end within 100 is counted
- * so, for what fills a tenth of a page is not all that is on it. The reading order and the place
+ * so, for what fills a tenth of a page is not all that is on it. It did so of the heights alone, beside widths in
+ * thousandths, so each side is told by itself. The reading order and the place
  * the first frame is coloured from both go by them.
  */
 export function readMangaBoxes(found: ReadonlyArray<Readonly<{ page: number; box: unknown }>>): (MangaBox | null)[] {
@@ -475,15 +476,16 @@ export function mangaMostMoments(durationSeconds: number, fromPages = false): nu
 /**
  * Puts the heaviest panel of each page a full film has nothing of in the place of the lightest one of a page it has
  * more of. A plan of nine panels, all of three pages, left out the fourth, and the blow it all led to (2026-12-31).
+ * The panel the plan ends on never gives its place up: it is how the story ends.
  */
-function giveEveryPageAPlace(film: Array<{ panel: MangaPanel; seconds: number }>, panels: readonly MangaPanel[], ending: MangaPanel['lines']): void {
+function giveEveryPageAPlace(film: Array<{ panel: MangaPanel; seconds: number }>, panels: readonly MangaPanel[], ending: MangaPanel['lines'], last: MangaPanel | undefined): void {
   const heaviest = new Map<number, MangaPanel>();
   for (const panel of panels) if (!panel.leaveOut && panel.weight > (heaviest.get(panel.page)?.weight ?? 0)) heaviest.set(panel.page, panel);
   for (const [page, panel] of heaviest) {
     if (film.some((entry) => entry.panel.page === page)) continue;
-    const gives = film.filter((entry) => film.some((other) => other !== entry && other.panel.page === entry.panel.page) && !entry.panel.lines.some((line) => ending.includes(line)))
+    const gives = film.filter((entry) => entry.panel !== last && film.some((other) => other !== entry && other.panel.page === entry.panel.page) && !entry.panel.lines.some((line) => ending.includes(line)))
       .sort((one, other) => one.panel.weight - other.panel.weight || one.seconds - other.seconds)[0];
-    if (!gives) return;
+    if (!gives) break;
     film.splice(film.indexOf(gives), 1, { panel, seconds: SECONDS_PER_PAGE_PANEL });
   }
   film.sort((one, other) => panels.indexOf(one.panel) - panels.indexOf(other.panel));
@@ -509,6 +511,7 @@ export function planMangaMoments(
   const film = [...planned].sort(([a], [b]) => a - b).map(([number, seconds]) => ({ panel: panels[number - 1], seconds }));
   // Too many for the clip: the lightest go, but never the last, which is how the story ends, nor the line it answers.
   const ending = action ? lastExchange(film.map(({ panel }) => panel), durationSeconds, fromPages) : [];
+  const last = film.at(-1)?.panel;
   const spared = film.at(-2)?.panel.lines.some((line) => ending.includes(line)) ? 2 : 1;
   while (film.length > mangaMostMoments(durationSeconds, fromPages)) {
     const lightest = film.slice(0, -spared).reduce((least, { panel }, index) => (panel.weight < film[least].panel.weight ? index : least), 0);
@@ -524,7 +527,7 @@ export function planMangaMoments(
     film.push({ panel: next, seconds: SECONDS_PER_PAGE_PANEL });
     film.sort((one, other) => panels.indexOf(one.panel) - panels.indexOf(other.panel));
   }
-  if (fromPages) giveEveryPageAPlace(film, panels, ending);
+  if (fromPages) giveEveryPageAPlace(film, panels, ending, last);
   const enough = Math.max(2, Math.ceil(mangaMomentCount(durationSeconds) / 2));
   if (film.length < Math.min(enough, panels.filter((panel) => !panel.leaveOut).length)) return null;
   // `shareSeconds` gives each a second before it shares the rest, so a plan that adds up is kept as it is.

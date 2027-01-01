@@ -284,6 +284,9 @@ describe('names', () => {
     expect(guard.speech('REN! BEHIND YOU!')).toBe('BEHIND YOU!');
     expect(guard.speech('Wait. Ren-san! Run!')).toBe('Wait. Run!');
     expect(guard.speech('黒澤さん、走れ！')).toBe('走れ！');
+    // Spanish opens what it cries out.
+    for (const said of ['¡Ren, corre!', '¡Ren! ¡Corre!', '¡Corre, Ren!', '¡Corre! ¡Ren!']) expect(guard.speech(said)).toBe('¡Corre!');
+    expect(guard.speech('¿Dónde estás?')).toBe('¿Dónde estás?');
     expect(guard.speech('行け、黒澤！')).toBe('行け！');
   });
 

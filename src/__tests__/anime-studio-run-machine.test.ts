@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ANIME_STUDIO_MAX_RESENDS,
+  MOST_DRAWING_BREAKS,
   nextAnimeStudioAction,
   rewriteAfterRefusal,
   sortGenerationFailure,
@@ -245,13 +246,26 @@ describe('the pictures a template draws before its film', () => {
 
   it('are asked for again or left out when refused, whatever the tick box says, and never cost the film a rewrite', () => {
     for (const refusal of [STORED_REFUSAL, STORED_REAL_PERSON, GENERATION_PROMPT_BLOCKED_MESSAGE]) {
-      for (const editIfRefused of [true, false]) expect(drawing(failed(refusal), { editIfRefused, rewritesUsed: 2 })).toEqual({ type: 'drawingRefused' });
+      for (const editIfRefused of [true, false]) expect(drawing(failed(refusal), { editIfRefused, rewritesUsed: 2 })).toEqual({ type: 'drawingFailed', refusedBy: refusal === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : 'model' });
+    }
+    // A copyright refusal ends a film, whose characters are what the person asked for. A picture of ours is done without.
+    expect(drawing(failed('This content may violate our copyright policy.'), { drawingsMade: 3 })).toMatchObject({ type: 'drawingFailed' });
+  });
+
+  it('are sent again when one breaks, whatever the run has sent again, and never end a run that has one of them', () => {
+    for (const broke of ['Request timed out', 'Image generation failed', null]) {
+      expect(drawing(failed(broke), { resendsUsed: ANIME_STUDIO_MAX_RESENDS })).toEqual({ type: 'drawingFailed' });
+      // The service left it out (`drawingSettled`): the others are made and paid for.
+      expect(drawing(failed(broke), { drawingBreaks: MOST_DRAWING_BREAKS - 1, drawingsMade: 7 })).toEqual({ type: 'drawingFailed' });
+      // With not one made, the image service is down, and a film without any of them is not what was asked for.
+      expect(drawing(failed(broke), { drawingBreaks: MOST_DRAWING_BREAKS - 1, drawingsMade: 0 })).toEqual({ type: 'fail', reason: 'provider' });
     }
   });
 
-  it('are sent again after a glitch while the run has sends left, and end it otherwise', () => {
-    expect(drawing(failed('Request timed out'))).toEqual({ type: 'resend', step: 'frame' });
-    expect(drawing(failed('Request timed out'), { resendsUsed: ANIME_STUDIO_MAX_RESENDS })).toEqual({ type: 'fail', reason: 'provider' });
-    expect(drawing(failed('Image dimensions are too small'))).toEqual({ type: 'fail', reason: 'provider' });
+  it('are never made again, nor is the film, once the person has deleted what was under way', () => {
+    const gone = { generationId: 'picture-1', status: 'failed' as const, errorMessage: null, isDeleted: true as const };
+    expect(drawing(gone, { drawingsMade: 2 })).toEqual({ type: 'deleted', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'drawing', frame: gone }))).toEqual({ type: 'deleted', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'filming', video: gone }))).toEqual({ type: 'deleted', step: 'video' });
   });
 });

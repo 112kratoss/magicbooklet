@@ -20,3 +20,13 @@ export function made(change: VideoEditChange): VideoEditDoc {
 
 /** An edit of clips of these lengths, numbered from 1. */
 export const editOf = (...seconds: number[]): VideoEditDoc => made(addShots(createVideoEditDoc('Rooftop chase'), seconds.map((length, index) => clip(index + 1, length))));
+
+/** An edit as it comes back from the database: other objects, with their keys in an order of jsonb's own. */
+export function fromDatabase(doc: VideoEditDoc): VideoEditDoc {
+  const ordered = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(ordered);
+    if (typeof value !== 'object' || value === null) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)).map(([key, held]) => [key, ordered(held)]));
+  };
+  return ordered(JSON.parse(JSON.stringify(doc))) as VideoEditDoc;
+}

@@ -28,7 +28,7 @@ export function MangaLanguagePicker({ language, onChange }: { language: MangaLan
 
   return (
     <div>
-      <label htmlFor="manga-language" className="text-sm font-bold text-white">{MANGA_LANGUAGE_LABEL}</label>
+      <label htmlFor="manga-language"><Text as="span" variant="bodySm" className="font-bold text-white">{MANGA_LANGUAGE_LABEL}</Text></label>
       <Text variant="bodySm" id="manga-language-hint" className="mt-1">{MANGA_LANGUAGE_HINT}</Text>
       <select
         ref={listRef}
