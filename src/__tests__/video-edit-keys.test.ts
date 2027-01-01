@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { editCommandFor, keyIsTheFields } from '@/lib/video-edit-keys';
-import { endReach, rulerMarks, seamReach, shotSays, stackBars } from '@/lib/video-edit-lanes';
+import { endReach, endReachOut, rulerMarks, seamReach, shotSays, stackBars } from '@/lib/video-edit-lanes';
 import { fitRow, planVideoEdit } from '@/lib/video-edit-time';
 
 import { editOf } from './video-edit-test-support';
@@ -82,6 +82,10 @@ describe('the strips by the row', () => {
     expect([200, 56, 40, 16, 12, 3].map((width) => endReach(width, 14))).toEqual([14, 14, 10, 4, 3, 0]);
     expect([endReach(40, 5), endReach(8, 5)]).toEqual([5, 2]);
     for (let width = 1; width < 90; width += 1) expect(width - endReach(width, 14) * 2).toBeGreaterThanOrEqual(width / 2);
+    // Out of it, over the room beside it, and over no more than a fourth of what stands there.
+    expect([endReachOut(44, 200, 7), endReachOut(4, 40, 7), endReachOut(2.1, 5.6, 7), endReachOut(0, 3, 7)]).toEqual([7, 7, 3, 0]);
+    // Where a sound was pulled under the shot beside it, its end is in the middle of that one.
+    expect(endReachOut(-20, 60, 7)).toBe(7);
   });
 
   it('marks whole seconds, far enough apart to read', () => {

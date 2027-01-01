@@ -7,7 +7,7 @@ import { Button, Text } from '@/components/DesignSystem';
 import { nextPlace, type RowPlace } from '@/lib/video-edit-row-place';
 import type { VideoEditLayer, VideoEditSound, VideoEditText } from '@/lib/video-edit-doc';
 import { handLed } from '@/lib/video-edit-keys';
-import { endReach, rulerMarks, seamReach, shotSays, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
+import { endReach, endReachOut, rulerMarks, seamReach, shotSays, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
 import { levelsInFilm, moveLevel, putLevel } from '@/lib/video-edit-moments';
 import { addText, holdAt, moveHung, moveShot, reachSound, setSound, splitShotAt, trimItem, trimShot, VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE } from '@/lib/video-edit-ops';
 import {
@@ -248,6 +248,11 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
   }
   const [heardFrom, heardTo] = [row.xAt(placed.from) - tile.x, row.endAt(placed.to) - tile.x];
   const soundEnd = endReach(heardTo - heardFrom, 7);
+  const [before, after] = [row.tiles[index - 1], row.tiles[index + 1]];
+  const out = {
+    from: before ? endReachOut(tile.x + heardFrom - before.x - before.width, before.width, 7) : 7,
+    to: after ? endReachOut(after.x - tile.x - heardTo, after.width, 7) : 7,
+  };
   const reaches = off ? [] : [
     ...(placed.from < placed.start ? [{ edge: 'from', x: row.xAt(placed.from), end: tile.x }] : []),
     ...(placed.to > placed.end ? [{ edge: 'to', x: tile.x + tile.width, end: row.endAt(placed.to) }] : []),
@@ -283,7 +288,7 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
               key={edge}
               title={edge === 'from' ? words.soundStart : words.soundEnd}
               data-edit-reach-handle={edge}
-              style={{ ...OWN_SOUND_HANDLE_STYLE, left: edge === 'from' ? heardFrom : heardTo, width: 7 + soundEnd, marginLeft: edge === 'from' ? -7 : -soundEnd }}
+              style={{ ...OWN_SOUND_HANDLE_STYLE, left: edge === 'from' ? heardFrom : heardTo, width: out[edge] + soundEnd, marginLeft: edge === 'from' ? -out.from : -soundEnd }}
               onPointerDown={(event) => onReach(event, edge)}
             >
               <span style={{ ...ROW_HANDLE_GRIP_STYLE, width: '4px', backgroundColor: 'var(--ui-primary)' }} aria-hidden />

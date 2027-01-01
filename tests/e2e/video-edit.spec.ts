@@ -1076,7 +1076,8 @@ test('shows a film of many shots whole, with no word on it cut off', async ({ pa
   await expect.poll(past).toBe(0);
 });
 
-test('leaves every shot of a very long film room to be pressed, and to be moved', async ({ page }) => {
+test('leaves every shot of a very long film room to be pressed, and to be moved', async ({ page }, info) => {
+  firstClipSounds(info);
   await openFilm(page, Array.from({ length: 80 }, (_, index) => 0.5 + (index % 5) * 0.6), 0.3);
   // What a press in the middle of each would land on, if not on itself.
   const covered = (what: string) => page.locator(what).evaluateAll((all) => all.filter((one) => {
@@ -1091,6 +1092,16 @@ test('leaves every shot of a very long film room to be pressed, and to be moved'
     const bars = all.map((one) => one.getBoundingClientRect());
     return bars.filter((bar) => bars.some((other) => other !== bar && other.top === bar.top && other.left > bar.left && other.left < bar.right - 0.5)).length;
   })).toBe(0);
+
+  // Nor do the ends of a sound that is chosen lie over the sounds beside it, whichever of the lengths it has.
+  const sounds = page.locator('[data-edit-own-sound="on"]');
+  await expect(sounds).toHaveCount(80, EDITOR_COLD_PAGE);
+  for (let index = 29; index < 34; index += 1) {
+    await sounds.nth(index).click();
+    await expect(sounds.nth(index)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-edit-reach-handle]')).toHaveCount(2);
+    expect(await covered('[data-edit-own-sound]:not([aria-pressed="true"])'), `beside sound ${index + 1}`).toBe(0);
+  }
 
   // One of the shortest, chosen and then taken hold of: it is moved, and no shot is made shorter.
   const ids = () => shots(page).evaluateAll((all) => all.map((one) => one.getAttribute('data-edit-shot')));

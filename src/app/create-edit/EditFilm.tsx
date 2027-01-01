@@ -55,9 +55,13 @@ interface FilmDesk {
   sending(place: FilmPlace): void;
   /**
    * Puts the form for this place away, and no other that was opened since: what was asked for in it is on
-   * its way. Where somebody wrote on in it, or has their hand in it, it stays with their words, and false is answered.
+   * its way. Where somebody wrote on in it, or has their hand in its words, it stays with them.
    */
-  done(place: FilmPlace, isHandIn?: boolean): boolean;
+  done(place: FilmPlace): void;
+  /** What is drawn says here what becomes of a shot, until the answer is called. */
+  tells(isHere: (place: FilmPlace) => boolean): () => void;
+  /** Whether what became of this shot is read on the screen now. */
+  isTold(place: FilmPlace): boolean;
   draftOf(place: FilmPlace): Draft;
   keepDraft(place: FilmPlace, draft: Draft): void;
   /** What a shot after the last one costs as it is first offered. Null until it is known. */
@@ -75,11 +79,18 @@ const placeBehind = (place: FilmPlace, { shots }: VideoEditDoc): FilmPlace => {
   return at < 0 ? place : { ...place, shotId: shots[at + 1].id };
 };
 
+/** Somebody is writing what is to be filmed. Only one form is ever drawn, and it is the one that is open. */
+const isHandInForm = (): boolean => document.activeElement?.matches('[data-edit-film] textarea') ?? false;
+
 const DeskContext = createContext<FilmDesk | null>(null);
 export function useFilmDesk(): FilmDesk {
   const desk = useContext(DeskContext);
   if (!desk) throw new Error('useFilmDesk is used outside an open edit.');
   return desk;
+}
+function useTells(isHere: (place: FilmPlace) => boolean): void {
+  const { tells } = useFilmDesk();
+  useEffect(() => tells(isHere));
 }
 
 const pick = (models: readonly FilmModel[], wanted: string | null): FilmModel | null => (
@@ -115,6 +126,12 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     if (all && listed) ensureDetails(listed.split(','));
   }, [all, listed, ensureDetails]);
   const [open, setOpen] = useState<FilmPlace | null>(null);
+  // For what is heard long after the press, from a form that is no longer drawn.
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  const [tellers] = useState(() => new Set<(place: FilmPlace) => boolean>());
   const [drafts] = useState(() => new Map<string, Draft>());
   const [sent] = useState(() => new Map<string, Draft | undefined>());
   const { studio } = useEditRoom();
@@ -136,20 +153,24 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     open,
     setOpen,
     sending: (place) => void sent.set(draftKey(place), drafts.get(draftKey(place))),
-    done(place, isHandIn = false) {
+    done(place) {
       const key = draftKey(place);
       const draft = drafts.get(key);
       drafts.delete(key);
-      if (!isHandIn && draft === sent.get(key)) {
+      if (draft === sent.get(key) && !(sameFilmPlace(openNow.current, place) && isHandInForm())) {
         setOpen((now) => (sameFilmPlace(now, place) ? null : now));
-        return true;
+        return;
       }
       pushToast({ tone: 'success', message: words.goesOn });
       const { shotId } = placeBehind(place, studio.getState().doc);
       if (draft) drafts.set(draftKey({ ...place, shotId }), draft);
       setOpen((now) => (now && sameFilmPlace(now, place) ? { ...now, shotId } : now));
-      return false;
     },
+    tells(isHere) {
+      tellers.add(isHere);
+      return () => void tellers.delete(isHere);
+    },
+    isTold: (place) => [...tellers].some((isHere) => isHere(place)),
     draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
     keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
     nextCost: price.status === 'ready' ? price.quote?.costCredits ?? null : null,
@@ -233,6 +254,7 @@ const whyNot = (trouble: Exclude<NonNullable<FilmState['trouble']>, { why: 'unsu
 /** What became of a press whose form was put away before there was an answer: it is still being sent, or it was not filmed, and why. */
 export function FilmNews({ isHere }: { isHere: (place: FilmPlace) => boolean }) {
   const { starting, trouble } = useEditFilming();
+  useTells(isHere);
   if (starting && isHere(starting)) return <span role="status"><Text as="span" variant="bodySm">{words.sending}</Text></span>;
   return trouble && trouble.why !== 'unsure' && isHere(trouble.place) ? <EditTrouble>{whyNot(trouble)}</EditTrouble> : null;
 }
@@ -288,6 +310,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     desk.keepDraft(place, now);
     if (here) filming.forget();
   };
+  useTells((other) => sameFilmPlace(other, place));
   useEffect(() => {
     field.current?.focus({ preventScroll: true });
   }, []);
@@ -334,12 +357,14 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     desk.sending(place);
     const placed = await filming.film(place, ask, (run) => (sent = webCatalogStartRequest(run, price)));
     if (placed) {
-      desk.done(place, field.current !== null && field.current === document.activeElement);
+      desk.done(place);
       return;
     }
-    const why = filming.getState().trouble?.why;
-    if (why === 'price' && sent) price.costChanged(sent);
-    if (why === 'models') desk.retry();
+    const { trouble: left } = filming.getState();
+    if (left?.why === 'price' && sent) price.costChanged(sent);
+    if (left?.why === 'models') desk.retry();
+    // Gone on to another place meanwhile, or this one is no more: the next shot that is asked for would wipe it unread.
+    if (left && left.why !== 'unsure' && !desk.isTold(place)) pushToast({ tone: 'error', message: words.trouble.elsewhere(whyNot(left)), durationMs: 8000 });
   };
 
   const title = kind === 'gap' ? words.gapTitle : kind === 'next' ? words.nextTitle : words.takeTitle;

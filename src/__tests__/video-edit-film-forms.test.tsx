@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EditFilmDesk } from '@/app/create-edit/EditFilm';
 import EditPanel from '@/app/create-edit/EditPanel';
+import { readFeedbackSnapshot, resetFeedbackState } from '@/components/feedback-state';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { EditRoomProvider, type EditRoom } from '@/lib/use-video-edit';
 import type { VideoEditSource } from '@/lib/video-edit-doc';
 import { createEditFilming } from '@/lib/video-edit-filming-run';
-import { addShots } from '@/lib/video-edit-ops';
+import { addShots, removeItems } from '@/lib/video-edit-ops';
 import type { EditSources } from '@/lib/video-edit-sources';
 import type { StartAnswer } from '@/lib/video-edit-starts';
 import { createEditStudio, type EditStudio } from '@/lib/video-edit-studio';
@@ -82,8 +83,11 @@ const write = (said: string) => fireEvent.change(field(), { target: { value: sai
 const close = () => fireEvent.click(screen.getByRole('button', { name: words.ai.cancel }));
 const clipsOf = (studio: EditStudio) => studio.getState().doc.shots.map(({ source }) => source.id);
 
+/** What was said in passing, and not in the panel. */
+const passing = () => readFeedbackSnapshot().toasts.map(({ message }) => message);
+beforeEach(() => resetFeedbackState());
+
 describe('the form for the part between two shots, while another shot is on its way', () => {
-  beforeEach(() => vi.clearAllMocks());
 
   it('stays under a hand that writes for another place when the first one lands', async () => {
     const { studio, send, answer } = openPanel(8, 6);
@@ -116,6 +120,40 @@ describe('the form for the part between two shots, while another shot is on its 
     act(() => field().blur());
     await answer({ ok: true, creationId: NEW });
     expect(screen.queryByRole('textbox', { name: words.ai.gapWhat })).not.toBeInTheDocument();
+  });
+
+  it('stays under a hand that is back in it, before a letter is typed', async () => {
+    const { studio, send, answer } = openPanel(8, 6);
+    between(studio, 1);
+    openForm();
+    write('They leap.');
+    await send();
+    close();
+    openForm();
+    expect(field()).toHaveFocus();
+    await answer({ ok: true, creationId: NEW });
+    expect(clipsOf(studio)).toEqual([creationId(1), NEW, creationId(2)]);
+    expect(field()).toHaveFocus();
+    expect(passing()).toEqual([words.ai.goesOn]);
+  });
+
+  it('is put away by its next shot after it had stayed for one, also under somebody who writes in another field', async () => {
+    const { studio, send, answer } = openPanel(8, 6);
+    between(studio, 1);
+    openForm();
+    write('They leap.');
+    await send();
+    write('Then they land.');
+    await answer({ ok: true, creationId: NEW });
+    await send();
+    // Whoever writes keeps what is chosen, so nothing but the shot itself takes the form away.
+    const name = document.body.appendChild(document.createElement('textarea'));
+    act(() => name.focus());
+    await answer({ ok: true, creationId: creationId(21) });
+    expect(clipsOf(studio)).toEqual([creationId(1), NEW, creationId(21), creationId(2)]);
+    expect(screen.queryByRole('textbox', { name: words.ai.gapWhat })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: words.join.transition })).toBeInTheDocument();
+    name.remove();
   });
 
   it('keeps what was written on with where the form is now: after the shot that came, and not before it', async () => {
@@ -166,6 +204,47 @@ describe('the form for the part between two shots, while another shot is on its 
     expect(screen.queryByText('These words cannot be filmed.')).not.toBeInTheDocument();
   });
 
+  it('is told in passing of a shot that was not filmed, where that is not said on the screen', async () => {
+    const why = 'These words cannot be filmed.';
+    const { studio, send, answer } = openPanel(8, 6, 5);
+    const ask = async (second: number) => {
+      between(studio, second);
+      openForm();
+      write('They leap.');
+      await send();
+    };
+    // In its own form, and where that was put away: it is read there.
+    await ask(1);
+    await answer({ ok: false, why: 'refused', message: why });
+    await send();
+    close();
+    await answer({ ok: false, why: 'refused', message: why });
+    expect(screen.getByText(why)).toBeInTheDocument();
+    expect(passing()).toEqual([]);
+    // In another form, whose button comes alive by it.
+    openForm();
+    await send();
+    between(studio, 2);
+    openForm();
+    await answer({ ok: false, why: 'refused', message: why });
+    expect(passing()).toEqual([words.ai.trouble.elsewhere(why)]);
+  });
+
+  it('is told of it also where the shot before it was taken out meanwhile', async () => {
+    const why = 'These words cannot be filmed.';
+    const { studio, send, answer } = openPanel(8, 6, 5);
+    between(studio, 2);
+    openForm();
+    write('They leap.');
+    await send();
+    close();
+    act(() => void studio.change((doc) => removeItems(doc, [doc.shots[1].id])));
+    between(studio, 1);
+    await answer({ ok: false, why: 'refused', message: why });
+    expect(screen.queryByText(why)).not.toBeInTheDocument();
+    expect(passing()).toEqual([words.ai.trouble.elsewhere(why)]);
+  });
+
   it('is said to be on its way where its shot will stand, and nowhere else', async () => {
     const { studio, send } = openPanel(8, 6);
     between(studio, 1);
@@ -183,6 +262,8 @@ describe('the form for the part between two shots, while another shot is on its 
 });
 
 describe('a button in the panel that takes itself away as it is pressed', () => {
+  // What the test before this one left for the next picture would hand the keyboard over here.
+  beforeEach(() => new Promise<void>((drawn) => requestAnimationFrame(() => drawn())));
   /** Pressed with Enter: the button has the keyboard, and is gone. */
   const pressWithKey = async (name: string) => {
     const button = screen.getByRole('button', { name });

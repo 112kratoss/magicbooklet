@@ -38,6 +38,9 @@ export const seamReach = (seam: number, narrower: number): number => Math.max(se
 /** How far into a thing each of the two ends reaches that it is trimmed by: a fourth of it at most, so half is left to take hold of the thing itself. */
 export const endReach = (width: number, most: number): number => Math.min(most, Math.floor(width / 4));
 
+/** How far out of it such an end reaches: over the room beside it, and over what stands behind that room no further than that one's own ends reach in. */
+export const endReachOut = (room: number, beside: number, most: number): number => Math.min(most, Math.max(0, Math.floor(room)) + endReach(beside, most));
+
 /** How wide a letter of a shot's label is, about, and one of its digits; and what stands around the words, with the shot's own edges. */
 const LETTER = 5.4;
 const DIGIT = 7;

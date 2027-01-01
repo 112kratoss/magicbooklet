@@ -563,6 +563,7 @@ export const VIDEO_EDIT_WORDS = {
       picture: 'The picture to start from could not be taken. Nothing was charged. Try again.',
       unsure: 'No answer came for the last shot you asked for, so it may have started. Checking again starts it only if it did not, at the price you saw, and never twice.',
       notStarted: 'That shot did not start, and nothing was charged.',
+      elsewhere: (why: string) => `A shot you asked for was not filmed. ${why}`,
       priced: 'The price changed. Look at the new one, then press again.',
       models: 'The list of models changed. Look at the settings, then press again.',
     },
