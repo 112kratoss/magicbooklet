@@ -1502,7 +1502,7 @@ export type RestoredCreationPostSweep = {
  *
  * The posts in question hold the creation, read hidden, and are down for a removal's hide and
  * nothing else (`loadCreationRemovalHides`). Each is restored by the post's own moderation action,
- * which puts back what its hide moved, writes its own audit row and refuses a post that has to
+ * which puts back what its hides moved, writes its own audit row and refuses a post that has to
  * stay down: one that holds another creation still removed (`restoreRefusalForRemovedCreation`).
  *
  * It brings nothing back while the creation reads removed. That is asked here, of the creation as
