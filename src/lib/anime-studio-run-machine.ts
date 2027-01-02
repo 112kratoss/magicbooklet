@@ -4,8 +4,8 @@
  * what it did; nothing here reads the database, calls a model or spends a credit, so every row of
  * the plan's failure table is a unit test (docs/plans/anime-studio-plan-2026-12-21.md).
  *
- * A run walks writing → drawing (only when it draws its own frame) → filming → succeeded. The first
- * film the provider refuses is sent once more as it is; any other refused try sends the run back to
+ * A run walks writing → drawing (only when it draws its own frame, or its template's pictures) → filming
+ * → succeeded. The first film the provider refuses is sent once more as it is; any other refused try sends the run back to
  * writing with a rewrite, at most twice for the whole run.
  */
 
@@ -28,6 +28,23 @@ export const ANIME_STUDIO_MAX_RESENDS = 2;
  */
 export const FILM_JUDGED_AFTER_MS = 60_000;
 
+/**
+ * How often one of the pictures drawn before a film (`StudioRecipe.drawings`) is asked for when the image model
+ * refuses it. It is ours and not the person's, so its words are not written again: the film is made without it.
+ */
+export const MOST_DRAWING_REFUSALS = 2;
+/**
+ * The main character's, for a person who took the tick box off: asked for, then three times more, and then the run ends
+ * (owner, 2027-01-02: "retry 3 times then stop"). A film without it is not the one they asked for.
+ */
+export const MOST_LEAD_REFUSALS = 4;
+/**
+ * And when it breaks: each has sends of its own, for a run may draw eight, and one that never comes must not take
+ * with it the others, which are made and paid for (PR 1254's review). The run ends before its film all the same where
+ * that one is a character's sheet, or the second in a row: the film is what costs, and the image service is down.
+ */
+export const MOST_DRAWING_BREAKS = 3;
+
 export type AnimeStudioStep = 'frame' | 'video';
 
 export type AnimeStudioTry = Readonly<{
@@ -36,6 +53,8 @@ export type AnimeStudioTry = Readonly<{
   errorMessage: string | null;
   /** How long the try took to settle, where that is known. */
   tookMs?: number;
+  /** The person deleted it: sent again, it would be made and charged a second time. */
+  isDeleted?: true;
 }>;
 
 export type AnimeStudioRunState = Readonly<{
@@ -60,6 +79,19 @@ export type AnimeStudioRunState = Readonly<{
   filmsWithoutRefusedFrame?: boolean;
   /** The frame or the film is made from a photo of a real person (`AnimeStudioScene.photographed`). */
   photographed?: boolean;
+  /**
+   * In a template that draws pictures before its film: how many are still to be made. `frame` is then the
+   * one being drawn, and never the film's first frame.
+   */
+  drawingsLeft?: number;
+  /** How many of them are made. */
+  drawingsMade?: number;
+  /** How often the one being drawn has broken before this try. */
+  drawingBreaks?: number;
+  /** Set for one the run ends without: how often it may still be refused, this try too, until it does. */
+  drawingTriesLeft?: number;
+  /** The run ends when this one breaks for good: it is needed (`StudioDrawing.isNeeded`), or the one before it did. */
+  drawingEndsRun?: true;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -89,6 +121,12 @@ export type AnimeStudioAction =
   | { type: 'wait'; step: AnimeStudioStep }
   /** `refused`: a film sent again after a refusal, not after a glitch, which has a count of its own. */
   | { type: 'resend'; step: AnimeStudioStep; refused?: true }
+  /** The picture under way is made, and kept for the film. */
+  | { type: 'keepDrawing' }
+  /** The picture under way was refused, by the model or by our own check, or it broke: it is asked for again, or left out. */
+  | { type: 'drawingFailed'; refusedBy?: 'model' | 'check' }
+  /** The person deleted what was under way. */
+  | { type: 'deleted'; step: AnimeStudioStep }
   | { type: 'rewrite'; rewrite: AnimeStudioRewrite }
   | { type: 'advance'; to: 'filming' }
   | { type: 'succeed'; generationId: string }
@@ -217,6 +255,33 @@ function afterFailedTry(
   return rewrite ? { type: 'rewrite', rewrite: { ...rewrite, ...(filmJudged ? { filmJudged } : {}) } } : { type: 'fail', reason: 'refused' };
 }
 
+/**
+ * What becomes of a picture of the template's own that was not made: asked for again, or left out. The run ends only
+ * for one it is not filmed without (`drawingTriesLeft`, `drawingEndsRun`), and while it has none at all: then it is the
+ * image service that is down, and nothing but the script is paid for.
+ */
+export function afterFailedDrawing(
+  { drawingsMade = 0, drawingBreaks = 0, drawingTriesLeft, drawingEndsRun }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks' | 'drawingTriesLeft' | 'drawingEndsRun'>,
+  errorMessage: string | null | undefined,
+): AnimeStudioAction {
+  const refusedBy = errorMessage === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : providerRefusalKind(errorMessage) ? 'model' : null;
+  if (refusedBy) return afterRefusedDrawing({ drawingTriesLeft }, refusedBy);
+  return (drawingsMade === 0 || drawingEndsRun) && drawingBreaks + 1 >= MOST_DRAWING_BREAKS ? { type: 'fail', reason: 'provider' } : { type: 'drawingFailed' };
+}
+
+/** And of one that was refused, by the image model or by our own check. */
+export function afterRefusedDrawing({ drawingTriesLeft = Infinity }: Pick<AnimeStudioRunState, 'drawingTriesLeft'>, refusedBy: 'model' | 'check'): AnimeStudioAction {
+  return drawingTriesLeft <= 1 ? { type: 'fail', reason: 'refused' } : { type: 'drawingFailed', refusedBy };
+}
+
+/** The next thing to do for a run that draws its template's pictures, one after another. */
+function nextDrawingAction(state: AnimeStudioRunState): AnimeStudioAction {
+  const drawing = state.frame;
+  if (!drawing) return state.drawingsLeft ? { type: 'start', step: 'frame' } : { type: 'advance', to: 'filming' };
+  if (drawing.status === 'processing') return { type: 'wait', step: 'frame' };
+  return drawing.status === 'succeeded' ? { type: 'keepDrawing' } : afterFailedDrawing(state, drawing.errorMessage);
+}
+
 /** The next thing to do for a run, from what it holds now. */
 export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAction {
   switch (state.status) {
@@ -224,6 +289,8 @@ export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAc
       // The writer would tell refused words another way, which is the edit this person turned off.
       return state.ideaRefused && state.editIfRefused === false ? { type: 'fail', reason: 'refused' } : { type: 'write' };
     case 'drawing': {
+      if (state.frame?.isDeleted) return { type: 'deleted', step: 'frame' };
+      if (state.drawingsLeft !== undefined) return nextDrawingAction(state);
       const frame = state.frame;
       if (!frame) return { type: 'start', step: 'frame' };
       if (frame.status === 'processing') return { type: 'wait', step: 'frame' };
@@ -232,6 +299,7 @@ export function nextAnimeStudioAction(state: AnimeStudioRunState): AnimeStudioAc
     }
     case 'filming': {
       const video = state.video;
+      if (video?.isDeleted) return { type: 'deleted', step: 'video' };
       if (!video) return { type: 'start', step: 'video' };
       if (video.status === 'processing') return { type: 'wait', step: 'video' };
       if (video.status === 'succeeded') {

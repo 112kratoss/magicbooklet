@@ -152,9 +152,10 @@ export const MANGA_PANEL_LOOK_PROMPT = [
   'bNearest: the one place where two bodies meet or come nearest: which limb of whom is on, against or in front of what of the other one, and whether there is open air between them.',
   'cBalloons: for each balloon, its first words and whose mouth its tail points at. "" when there is none.',
   'cSound: the lettered sound, if there is one, and what it tells. ブン (bun) and ヒュ (hyu) are a swing through the air that hit nothing; ドゴ (dogo), バキ (baki), ガッ (ga) a blow that landed; ガシ (gashi), パシ (pashi) a catch or a block; ズ (zu) over and over, quick movement; ピッ (pi) or FLICK a flick of the finger.',
-  'dReadings: two different things this drawing could be showing, and which of them every limb in your list agrees with.',
-  'eResult: what became of the strike. "lands" only when it is on the body it was meant for with nothing in its way; with an arm, a hand or a weapon in its path it is "blocked or caught"; with the target somewhere else it "misses". "thrown or knocked away" for a body sent flying or falling. "no strike" for anything else.',
-  'fMoment: one to three sentences in the present tense: who does what to whom, with which limb or thing, what it meets, and the look on the faces. Characters only by the names you are given, with nothing of how they are dressed.',
+  // A door that flies open was told as kicked in, and a tackle as a strike of the hand, by two looks of three (2026-12-31).
+  'dReadings: two different things this drawing could be showing, and which of them every limb in your list agrees with. Of a thing that moves, swings, breaks or falls, ask whose hand, foot or power is on it: when nobody\'s is, nobody struck it, and all you know is that it moves. Of two bodies pressed together, ask which part of the one is on which part of the other, and which way each one\'s face, chest and feet point: whoever drives the other along with the whole body tackles them, and strikes with no hand.',
+  'eResult: what became of the strike. "lands" only when it is on the body it was meant for with nothing in its way, a tackle or a push that carries the body along included; with an arm, a hand or a weapon in its path it is "blocked or caught"; with the target somewhere else it "misses". "thrown or knocked away" for a body sent flying or falling. "no strike" for anything else.',
+  'fMoment: one to three sentences in the present tense: who does what to whom, with which limb or thing, what it meets, which way each of them is turned, and the look on the faces. Characters only by the names you are given, with nothing of how they are dressed.',
   'Answer with JSON in the given schema.',
 ].join('\n');
 

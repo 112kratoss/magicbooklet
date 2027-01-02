@@ -1026,6 +1026,12 @@ describe('mobile shared API v1 contract fixture', () => {
     ]) {
       expect(readAnimeStudioRunView(run)).toEqual(run);
     }
+    // A template's start: its pages, and the look and the language chosen on its screen.
+    const template = mobileApiContract.endpoints.startAnimeStudioRun.requestVariants.template;
+    expect(animeStudioStartBody({
+      idempotencyKey: template.idempotencyKey, idea: '', settings: { durationSeconds: 10, quality: '480p' }, editIfRefused: true, startFrame: null, endFrame: null,
+      pictures: template.pictures, look: template.look, language: template.language, expectedCostCredits: 182,
+    })).toEqual(template);
     // The screen keys its refusals on these codes and reads the new price from cost_changed.
     expect(endpoints.startAnimeStudioRun.errors.costChanged.body).toMatchObject({ code: 'cost_changed', costCredits: 120 });
     expect(endpoints.startAnimeStudioRun.errors.insufficientCredits.body.code).toBe('INSUFFICIENT_CREDITS');

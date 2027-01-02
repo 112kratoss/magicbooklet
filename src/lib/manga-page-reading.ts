@@ -31,6 +31,11 @@ export type MangaLine = Readonly<{
   words: string;
   /** What is said in the clip: the same line in the same language, short, with no name in it. */
   spoken: string;
+  /**
+   * Its page's reader and its page's count both have `speaker` saying it, and the reader did not list them in the panel:
+   * the count saw them `here`, or nobody did and it is said from `outside`.
+   */
+  agreed?: 'here' | 'outside';
 }>;
 
 export type MangaPanel = Readonly<{
@@ -39,6 +44,8 @@ export type MangaPanel = Readonly<{
   box: MangaBox | null;
   /** What is seen and what moves, by screen name. */
   moment: string;
+  /** Everybody who is drawn in it, by screen name. A scene stored before 2026-12-28 has none. */
+  who?: readonly string[];
   /** The framing as drawn: "low wide shot", "extreme close-up of an eye". */
   camera: string;
   lines: readonly MangaLine[];
@@ -96,7 +103,10 @@ function measuredBox(value: unknown): MeasuredBox | null {
 /**
  * Each panel's place, read as readMangaBox reads one. A reader now and then measures a tall page in
  * units of its own, as if it were 1000 wide and 1600 tall: a page whose places run past 1000 is
- * scaled back onto 1000 whole, so its last row stays its last row. The reading order and the place
+ * scaled back onto 1000 whole, so its last row stays its last row. Now and then it counts one page in
+ * hundredths and the next in thousandths (2026-12-27): a page whose places all end within 100 is counted
+ * so, for what fills a tenth of a page is not all that is on it. It did so of the heights alone, beside widths in
+ * thousandths, so each side is told by itself. The reading order and the place
  * the first frame is coloured from both go by them.
  */
 export function readMangaBoxes(found: ReadonlyArray<Readonly<{ page: number; box: unknown }>>): (MangaBox | null)[] {
@@ -105,18 +115,19 @@ export function readMangaBoxes(found: ReadonlyArray<Readonly<{ page: number; box
   found.forEach(({ page }, index) => {
     const box = measured[index];
     if (!box) return;
-    const seen = extents.get(page) ?? { down: 1000, across: 1000 };
+    const seen = extents.get(page) ?? { down: 0, across: 0 };
     extents.set(page, { down: Math.max(seen.down, box.bottom), across: Math.max(seen.across, box.right) });
   });
+  const whole = (far: number) => (far > 0 && far <= 100 ? 100 : Math.max(1000, far));
   return found.map(({ page }, index) => {
     const box = measured[index];
     const extent = extents.get(page);
     if (!box || !extent) return null;
     return readMangaBox({
-      top: (box.top * 1000) / extent.down,
-      left: (box.left * 1000) / extent.across,
-      bottom: (box.bottom * 1000) / extent.down,
-      right: (box.right * 1000) / extent.across,
+      top: (box.top * 1000) / whole(extent.down),
+      left: (box.left * 1000) / whole(extent.across),
+      bottom: (box.bottom * 1000) / whole(extent.down),
+      right: (box.right * 1000) / whole(extent.across),
     });
   });
 }
@@ -242,16 +253,27 @@ export function mangaMomentCount(durationSeconds: number): number {
 
 /** The writing systems a line is measured by the character in: no spaces between words, or a syllable to a character. */
 const SYLLABLE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/gu;
+/** How many of those an actor says in a second: kana, Korean and Thai syllables, and Chinese ones, each a whole word or half of one. */
+const SYLLABLES_A_SECOND = 6.5;
+const CHINESE_A_SECOND = 4.5;
+/** A word of more letters than this is longer to say than a word: "Selbstverständlich!" is two. */
+const LETTERS_A_WORD = 9;
 
 /**
  * How long a line takes to say, at an actor's pace, with a breath after it. In the paid clips six words
  * took 2.4 s, seven 1.6 and eight 2.4 (2026-12-27): room for more is a face that has nothing left to say.
- * Those were English: words in other letters keep the slower pace they had.
+ * Those were English: words in other letters keep the slower pace they had. A kanji is two kana to say where there are
+ * kana beside it, and one Chinese syllable where there are none.
  */
 export function mangaSpeechSeconds(line: string): number {
   const characters = line.match(SYLLABLE_SCRIPT)?.length ?? 0;
-  const words = line.replace(SYLLABLE_SCRIPT, ' ').split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
-  return characters === 0 && words === 0 ? 0 : characters / 6.5 + words / (/\p{Script=Latin}/u.test(line) ? 3 : 2.6) + 0.3;
+  const han = line.match(/\p{Script=Han}/gu)?.length ?? 0;
+  const isChinese = han > 0 && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(line);
+  const words = line.replace(SYLLABLE_SCRIPT, ' ').split(/\s+/)
+    .map((word) => word.match(/[\p{L}\p{N}]/gu)?.length ?? 0)
+    .reduce((all, letters) => all + (letters === 0 ? 0 : Math.max(1, letters / LETTERS_A_WORD)), 0);
+  if (characters === 0 && words === 0) return 0;
+  return (isChinese ? han / CHINESE_A_SECOND : (characters + han) / SYLLABLES_A_SECOND) + words / (/\p{Script=Latin}/u.test(line) ? 3 : 2.6) + 0.3;
 }
 
 /** At most this share of a clip is speech: the rest is the picture's. */
@@ -271,11 +293,19 @@ const ACTION_LINE_SHARE = 0.42;
 const LAST_EXCHANGE_SECONDS = 7.6;
 /** A fight that would be more than half talk for it ends on one line. */
 const LAST_EXCHANGE_SHARE = 0.51;
+/**
+ * Made from the pages, a fight's lines are said over what happens, each as its shot opens: up to half of it may be.
+ * At the share of one told in words a threat was left out of pages 136 to 139, and only its answer heard (2026-12-31).
+ */
+const PAGES_SPEECH_SHARE = 0.5;
+/** And what a line's shot runs beside its words there. */
+export const PAGES_LINE_ONSET_SECONDS = 0.4;
 
 /** Up to how much of a fight this long may be said when it ends on such an exchange; 0 for one too short to. */
-function mostSpeechWithLastExchange(durationSeconds: number): number {
-  if (durationSeconds * LAST_EXCHANGE_SHARE < LAST_EXCHANGE_SECONDS) return 0;
-  return Math.max(LAST_EXCHANGE_SECONDS, mangaMostSpeechSeconds(durationSeconds, true));
+function mostSpeechWithLastExchange(durationSeconds: number, fromPages = false): number {
+  const most = mangaMostSpeechSeconds(durationSeconds, true, fromPages);
+  if (durationSeconds * LAST_EXCHANGE_SHARE < LAST_EXCHANGE_SECONDS) return fromPages ? most : 0;
+  return Math.max(LAST_EXCHANGE_SECONDS, most);
 }
 
 /**
@@ -285,12 +315,12 @@ function mostSpeechWithLastExchange(durationSeconds: number): number {
 const ANSWERING_LINE_RULE = '- A few words that answer what was just done, like the loser\'s surprise at the blow that turned it, are part of the action and not talk: when the pages have them, their panel is in the plan, after the act they answer, before any second exchange that settles nothing.';
 
 /** What whoever plans an action film is told of the lines that belong in it whatever else is cut. */
-export function mangaAnsweringLineRules(durationSeconds: number): string[] {
-  const most = mostSpeechWithLastExchange(durationSeconds);
-  const alone = most > mangaMostSpeechSeconds(durationSeconds, true);
+export function mangaAnsweringLineRules(durationSeconds: number, fromPages = false): string[] {
+  const most = mostSpeechWithLastExchange(durationSeconds, fromPages);
+  const alone = most > mangaMostSpeechSeconds(durationSeconds, true, fromPages);
   return [
     ANSWERING_LINE_RULE,
-    ...(most > 0 ? [`- When the pages' story ends on a line and somebody else's answer to it, the two belong together: their panels are the last two of the plan, or the last one when both are said in it, ${alone ? 'nobody else speaks in the film' : 'they come before anything else that is said'}, and they may take up to ${Math.floor(LAST_EXCHANGE_SECONDS)} seconds together. Room for them is made of other talk and of looks, never of an act: whatever is swung, thrown or brought down on the pages before them is in the plan as well, from the first of it.`] : []),
+    ...(most > 0 ? [`- When the pages' story ends on a line and somebody else's answer to it, the two belong together: their panels are the last two of the plan, or the last one when both are said in it, ${alone ? 'nobody else speaks in the film' : 'they come before anything else that is said'}, and they may take up to ${Math.floor(Math.min(most, LAST_EXCHANGE_SECONDS))} seconds together. Room for them is made of other talk and of looks, never of an act: whatever is swung, thrown or brought down on the pages before them is in the plan as well, from the first of it.`] : []),
   ];
 }
 
@@ -298,12 +328,15 @@ export function mangaAnsweringLineRules(durationSeconds: number): string[] {
 export const MANGA_LINE_ONSET_SECONDS = 0.8;
 
 /** The most of a clip this long that may go to what is said in it; the shortest fight has room for a last word. */
-export function mangaMostSpeechSeconds(durationSeconds: number, action: boolean): number {
+export function mangaMostSpeechSeconds(durationSeconds: number, action: boolean, fromPages = false): number {
   if (!action) return durationSeconds * SPEECH_SHARE;
+  if (fromPages) return durationSeconds * PAGES_SPEECH_SHARE;
   return Math.max(durationSeconds * ACTION_SPEECH_SHARE, Math.min(ACTION_LINE_SECONDS, durationSeconds * ACTION_LINE_SHARE));
 }
 
 const MAX_LINES_PER_MOMENT = 2;
+/** Of a page's own panel, which may hold a whole exchange. */
+const MAX_LINES_PER_PAGE_PANEL = 3;
 
 /** The heaviest panels, spread over the story, back in reading order. */
 function choosePanels(panels: readonly MangaPanel[], count: number): MangaPanel[] {
@@ -363,27 +396,27 @@ function speechSecondsOf(panel: MangaPanel): number {
 }
 
 /** How long lines take of a fight, which waits for the whole of the shot each is said in. */
-function talkSecondsOf(lines: MangaPanel['lines']): number {
-  return lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken) + MANGA_LINE_ONSET_SECONDS, 0);
+function talkSecondsOf(lines: MangaPanel['lines'], fromPages: boolean): number {
+  return lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken) + (fromPages ? PAGES_LINE_ONSET_SECONDS : MANGA_LINE_ONSET_SECONDS), 0);
 }
 
 /**
  * The line a fight ends on and somebody else's answer to it, in the last panel or the last two; empty when it does
  * not end so, or has no time for both.
  */
-function lastExchange(chosen: readonly MangaPanel[], durationSeconds: number): MangaPanel['lines'] {
+function lastExchange(chosen: readonly MangaPanel[], durationSeconds: number, fromPages: boolean): MangaPanel['lines'] {
   const spoken = (panel?: MangaPanel) => (panel?.lines ?? []).filter(({ kind, speaker, spoken: said }) => kind === 'speech' && speaker && mangaSpeechSeconds(said) > 0);
   const own = spoken(chosen.at(-1));
   // Every two lines that follow each other, the last panel's own from its end: an answer may be lettered in two balloons.
   const pairs = [...own.slice(1).map((answer, index) => [own[index], answer]).reverse(), [...spoken(chosen.at(-2)).slice(-1), ...own.slice(0, 1)]];
   const ending = pairs.find(([line, answer]) => line && answer && line.speaker !== answer.speaker) ?? [];
-  return talkSecondsOf(ending) <= mostSpeechWithLastExchange(durationSeconds) ? ending : [];
+  return talkSecondsOf(ending, fromPages) <= mostSpeechWithLastExchange(durationSeconds, fromPages) ? ending : [];
 }
 
 /** The lines of a panel there is time for in one moment: those that must be kept, and then the first ones. */
-function linesHeard({ lines }: MangaPanel, kept: MangaPanel['lines']): MangaPanel['lines'] {
+function linesHeard({ lines }: MangaPanel, kept: MangaPanel['lines'], fromPages: boolean): MangaPanel['lines'] {
   const said = lines.filter((line) => mangaSpeechSeconds(line.spoken) > 0);
-  const most = [...said.filter((line) => kept.includes(line)), ...said.filter((line) => !kept.includes(line))].slice(0, MAX_LINES_PER_MOMENT);
+  const most = [...said.filter((line) => kept.includes(line)), ...said.filter((line) => !kept.includes(line))].slice(0, fromPages ? MAX_LINES_PER_PAGE_PANEL : MAX_LINES_PER_MOMENT);
   return said.filter((line) => most.includes(line));
 }
 
@@ -392,21 +425,21 @@ function linesHeard({ lines }: MangaPanel, kept: MangaPanel['lines']): MangaPane
  * shorter than what is said in it. A long page's speech is cut from its lightest panels first: a
  * clip whose actors talk through every second has no room for the drawing.
  */
-function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, index: number) => number, durationSeconds: number, action: boolean): MangaMoment[] {
+function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, index: number) => number, durationSeconds: number, action: boolean, fromPages: boolean): MangaMoment[] {
   // A fight that ends on a line and its answer keeps both, before anything said earlier.
-  const kept = action ? lastExchange(filmed, durationSeconds) : [];
-  const asLettered = filmed.map((panel) => ({ ...panel, lines: linesHeard(panel, kept) }));
+  const kept = action ? lastExchange(filmed, durationSeconds, fromPages) : [];
+  const asLettered = filmed.map((panel) => ({ ...panel, lines: linesHeard(panel, kept, fromPages) }));
   if (asLettered.length === 0) return [];
 
   const total = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
   const silent = durationSeconds >= asLettered.length ? 1 : 0.5;
   const least = (panels: readonly MangaPanel[]) => panels.map((panel) => Math.max(silent, Math.ceil(speechSecondsOf(panel) * 2) / 2));
   // In an action film a line's whole shot counts: the fight waits for all of it.
-  const spoken = (panels: readonly MangaPanel[]) => total(panels.map((panel) => (action ? talkSecondsOf(panel.lines) : speechSecondsOf(panel))));
+  const spoken = (panels: readonly MangaPanel[]) => total(panels.map((panel) => (action ? talkSecondsOf(panel.lines, fromPages) : speechSecondsOf(panel))));
   const fits = (panels: readonly MangaPanel[], most: number) => spoken(panels) <= most && total(least(panels)) <= durationSeconds;
   const goes = (panel: MangaPanel) => panel.lines.findLast((line) => !kept.includes(line));
   const chosen: MangaPanel[] = [...asLettered];
-  while (chosen.some(goes) && !fits(chosen, mangaMostSpeechSeconds(durationSeconds, action))) {
+  while (chosen.some(goes) && !fits(chosen, mangaMostSpeechSeconds(durationSeconds, action, fromPages))) {
     const lightest = chosen.map((panel, index) => ({ panel, index })).filter(({ panel }) => goes(panel))
       .sort((a, b) => a.panel.weight - b.panel.weight || speechSecondsOf(b.panel) - speechSecondsOf(a.panel))[0];
     const gone = goes(lightest.panel);
@@ -418,12 +451,13 @@ function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, 
 }
 
 /** The moments a clip films by the reader's own weights, in reading order: what is filmed without a plan. */
-export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number, action = false): MangaMoment[] {
+export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number, action = false, fromPages = false): MangaMoment[] {
   return timeMoments(
-    choosePanels(panels, mangaMomentCount(durationSeconds)),
+    choosePanels(panels, fromPages ? mangaMostMoments(durationSeconds, true) : mangaMomentCount(durationSeconds)),
     (panel) => panel.weight + speechSecondsOf(panel) * 1.5,
     durationSeconds,
     action,
+    fromPages,
   );
 }
 
@@ -433,9 +467,33 @@ export type MangaPlannedPanel = Readonly<{ panel: number; seconds: number }>;
 /** A blow is on screen for about this long, so a planned film may hold more of them than panels to look at. */
 const SECONDS_PER_PLANNED_MOMENT = 2.5;
 
-/** The most panels a planned clip of this length films. */
-export function mangaMostMoments(durationSeconds: number): number {
+/** Of the pages themselves: eight and nine panels in 15 s came back whole, each under two seconds (clips 12 and 14, 2026-12-27). */
+const SECONDS_PER_PAGE_PANEL = 1.7;
+/** As many as a script of them stays short enough for. */
+const MOST_PAGE_PANELS = 20;
+
+/** The most panels a planned clip of this length films, told in words or made from the pages. */
+export function mangaMostMoments(durationSeconds: number, fromPages = false): number {
+  if (fromPages) return Math.min(MOST_PAGE_PANELS, Math.max(2, Math.round(durationSeconds / SECONDS_PER_PAGE_PANEL)));
   return Math.max(2, Math.round(durationSeconds / SECONDS_PER_PLANNED_MOMENT));
+}
+
+/**
+ * Puts the heaviest panel of each page a full film has nothing of in the place of the lightest one of a page it has
+ * more of. A plan of nine panels, all of three pages, left out the fourth, and the blow it all led to (2026-12-31).
+ * The panel the plan ends on never gives its place up: it is how the story ends.
+ */
+function giveEveryPageAPlace(film: Array<{ panel: MangaPanel; seconds: number }>, panels: readonly MangaPanel[], ending: MangaPanel['lines'], last: MangaPanel | undefined): void {
+  const heaviest = new Map<number, MangaPanel>();
+  for (const panel of panels) if (!panel.leaveOut && panel.weight > (heaviest.get(panel.page)?.weight ?? 0)) heaviest.set(panel.page, panel);
+  for (const [page, panel] of heaviest) {
+    if (film.some((entry) => entry.panel.page === page)) continue;
+    const gives = film.filter((entry) => entry.panel !== last && film.some((other) => other !== entry && other.panel.page === entry.panel.page) && !entry.panel.lines.some((line) => ending.includes(line)))
+      .sort((one, other) => one.panel.weight - other.panel.weight || one.seconds - other.seconds)[0];
+    if (!gives) break;
+    film.splice(film.indexOf(gives), 1, { panel, seconds: SECONDS_PER_PAGE_PANEL });
+  }
+  film.sort((one, other) => panels.indexOf(one.panel) - panels.indexOf(other.panel));
 }
 
 /**
@@ -448,6 +506,7 @@ export function planMangaMoments(
   plan: readonly MangaPlannedPanel[],
   durationSeconds: number,
   action = false,
+  fromPages = false,
 ): MangaMoment[] | null {
   const planned = new Map<number, number>();
   for (const { panel, seconds } of plan) {
@@ -456,12 +515,24 @@ export function planMangaMoments(
   }
   const film = [...planned].sort(([a], [b]) => a - b).map(([number, seconds]) => ({ panel: panels[number - 1], seconds }));
   // Too many for the clip: the lightest go, but never the last, which is how the story ends, nor the line it answers.
-  const ending = action ? lastExchange(film.map(({ panel }) => panel), durationSeconds) : [];
+  const ending = action ? lastExchange(film.map(({ panel }) => panel), durationSeconds, fromPages) : [];
+  const last = film.at(-1)?.panel;
   const spared = film.at(-2)?.panel.lines.some((line) => ending.includes(line)) ? 2 : 1;
-  while (film.length > mangaMostMoments(durationSeconds)) {
+  while (film.length > mangaMostMoments(durationSeconds, fromPages)) {
     const lightest = film.slice(0, -spared).reduce((least, { panel }, index) => (panel.weight < film[least].panel.weight ? index : least), 0);
     film.splice(lightest, 1);
   }
+  // Made from the pages, a film shows as many of their panels as it has time for: what a plan forgot is added, a page
+  // with nothing in it first. A reader's plan of four pages ended with the third (2026-12-27).
+  while (fromPages && film.length > 0 && film.length < mangaMostMoments(durationSeconds, true)) {
+    const shown = new Set(film.map(({ panel }) => panel.page));
+    const next = panels.filter((panel) => !panel.leaveOut && !film.some((entry) => entry.panel === panel))
+      .sort((one, other) => Number(shown.has(one.page)) - Number(shown.has(other.page)) || other.weight - one.weight)[0];
+    if (!next) break;
+    film.push({ panel: next, seconds: SECONDS_PER_PAGE_PANEL });
+    film.sort((one, other) => panels.indexOf(one.panel) - panels.indexOf(other.panel));
+  }
+  if (fromPages) giveEveryPageAPlace(film, panels, ending, last);
   const enough = Math.max(2, Math.ceil(mangaMomentCount(durationSeconds) / 2));
   if (film.length < Math.min(enough, panels.filter((panel) => !panel.leaveOut).length)) return null;
   // `shareSeconds` gives each a second before it shares the rest, so a plan that adds up is kept as it is.
@@ -470,7 +541,32 @@ export function planMangaMoments(
     (_, index) => Math.max(0, film[index].seconds - 1),
     durationSeconds,
     action,
+    fromPages,
   );
+}
+
+/** The panel a moment films: they share its place on its page, or what happens in it where nobody knows the place. */
+function isPanelOf({ page, box, moment }: MangaPanel, film: MangaPanel): boolean {
+  if (page !== film.page || !box || !film.box) return page === film.page && !box === !film.box && moment === film.moment;
+  return box.top === film.box.top && box.left === film.box.left && box.bottom === film.box.bottom && box.right === film.box.right;
+}
+
+/** The panels that are not filmed, with the moment each comes before, from 0; as many as there are moments for one after the last. */
+export function mangaPanelsLeftOut(panels: readonly MangaPanel[], moments: readonly MangaMoment[]): Array<{ panel: MangaPanel; before: number }> {
+  let before = 0;
+  return panels.flatMap((panel) => {
+    const filmed = moments.findIndex((moment) => isPanelOf(panel, moment));
+    if (filmed >= 0) before = filmed + 1;
+    return filmed >= 0 || panel.leaveOut ? [] : [{ panel, before }];
+  });
+}
+
+/** Every line of the pages that the film has no time for, in their order. */
+export function mangaLinesLeftOut(panels: readonly MangaPanel[], moments: readonly MangaMoment[]): MangaLine[] {
+  return panels.filter(({ leaveOut }) => !leaveOut).flatMap((panel) => {
+    const said = moments.filter((moment) => isPanelOf(panel, moment)).flatMap(({ lines }) => lines.map(({ spoken }) => spoken));
+    return panel.lines.filter((line) => mangaSpeechSeconds(line.spoken) > 0 && !said.includes(line.spoken));
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -502,6 +598,16 @@ export function mangaShapeOfMoments(
     return all + moment.weight * Math.log(((box.right - box.left) / (box.bottom - box.top)) * pageRatio(moment.page));
   }, 0) / weights;
   return nearestShape(Math.exp(mean));
+}
+
+/**
+ * The shape of a film made from the pages: an anime's, whatever the panels' are, for the page itself goes to the film
+ * model and nothing has to be made up around one. Panels both tall and wide came out 4:3 by their mean (2026-12-31).
+ * A webtoon is read on a phone and stays tall, and one drawing by itself keeps its own shape.
+ */
+export function mangaShapeOfPageFilm({ direction, pages, panels }: Readonly<{ direction: MangaDirection; pages: readonly MangaPage[]; panels: ReadonlyArray<Pick<MangaPanel, 'box'>> }>): MangaClipShape {
+  if (direction === 'top-to-bottom') return '9:16';
+  return pages.length === 1 && panels.length === 1 ? mangaShapeOfMoments([{ ...panels[0], page: 1, weight: 1 }], pages) : '16:9';
 }
 
 /** The clip shape nearest to a whole page's. */

@@ -2,8 +2,8 @@
 
 /**
  * Manga to anime on the web: one to four comic pages in story order, a note if the person wants to
- * add one, and one price. The server reads the panels, colours the first and films it
- * (`src/lib/manga-to-anime-writer.ts`); this page only starts the run and follows it (`useStudioRun.ts`).
+ * add one, the look it is made in, the language it is spoken in, and one price. The server reads the panels, draws the characters and
+ * the places, and films the pages (`src/lib/manga-to-anime-writer.ts`); this page only starts the run and follows it (`useStudioRun.ts`).
  * The app's screen is `ugc-mobile/components/manga-to-anime-screen.tsx`.
  */
 
@@ -11,11 +11,15 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ImagePlus, X } from 'lucide-react';
 
 import { MediaFrame, Text } from '@/components/DesignSystem';
+import { MangaLanguagePicker } from '@/components/templates/MangaLanguagePicker';
+import { MangaLookPicker } from '@/components/templates/MangaLookPicker';
 import { StudioIdeaField, StudioTemplatePage, useStudioPageKey } from '@/components/templates/StudioTemplatePage';
 import { useStudioRun } from '@/components/templates/useStudioRun';
 import {
   addMangaPages,
   inPageNameOrder,
+  MANGA_DEFAULT_LANGUAGE,
+  MANGA_DEFAULT_LOOK,
   MANGA_MAX_PAGES,
   MANGA_NOTE_LABEL,
   MANGA_NOTE_PLACEHOLDER,
@@ -26,6 +30,8 @@ import {
   mangaPagesLeftOutNote,
   moveMangaPage,
   removeMangaPage,
+  type MangaLanguageId,
+  type MangaLookId,
   type MangaPageChoice,
 } from '../../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
@@ -87,6 +93,8 @@ function useMangaPages() {
 
 function MangaToAnimePage({ off }: { off: boolean }) {
   const [note, setNote] = useState('');
+  const [look, setLook] = useState<MangaLookId>(MANGA_DEFAULT_LOOK);
+  const [language, setLanguage] = useState<MangaLanguageId>(MANGA_DEFAULT_LANGUAGE);
   const { pages, leftOut, add, remove, move, clear } = useMangaPages();
   const studio = useStudioRun({
     template: MANGA_TO_ANIME_TEMPLATE_ID,
@@ -95,7 +103,7 @@ function MangaToAnimePage({ off }: { off: boolean }) {
     words: note,
     ready: pages.length > 0,
     pictures: pages.map(({ page }) => page.file),
-    given: (pictures) => ({ idea: note, pictures }),
+    given: (pictures) => ({ idea: note, pictures, look, language }),
     onStarted: () => {
       setNote('');
       clear();
@@ -129,6 +137,8 @@ function MangaToAnimePage({ off }: { off: boolean }) {
         </ol>
         {leftOutNote ? <p role="status" className="mt-2 text-sm text-[var(--ui-text-muted)]">{leftOutNote}</p> : null}
       </div>
+      <MangaLookPicker look={look} onChange={setLook} />
+      <MangaLanguagePicker language={language} onChange={setLanguage} />
       <StudioIdeaField id="manga-to-anime-note" label={MANGA_NOTE_LABEL} placeholder={MANGA_NOTE_PLACEHOLDER} value={note} onChange={setNote} />
     </StudioTemplatePage>
   );

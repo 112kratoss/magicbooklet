@@ -298,13 +298,13 @@ function SceneFrame({ aspectRatio, children }: { aspectRatio: string; children: 
 }
 
 /** A picture or clip of a scene, in the scene's shape. */
-function SceneMedia({ aspectRatio, kind, url }: { aspectRatio: string; kind: 'image' | 'video'; url: string }) {
+function SceneMedia({ aspectRatio, kind, url, alt }: { aspectRatio: string; kind: 'image' | 'video'; url: string; /** Of a picture. */ alt?: string }) {
   return (
     <SceneFrame aspectRatio={aspectRatio}>
       {kind === 'video'
         ? <InlineMediaVideo src={url} controls playsInline className="h-full w-full object-contain" />
         // eslint-disable-next-line @next/next/no-img-element
-        : <img src={url} alt="The first frame" className="h-full w-full object-cover" />}
+        : <img src={url} alt={alt} className="h-full w-full object-cover" />}
     </SceneFrame>
   );
 }
@@ -362,12 +362,12 @@ function RunView({ run, name, onResume }: { run: AnimeStudioRunView; name: strin
       {run.video?.url ? (
         <SceneMedia aspectRatio={run.aspectRatio} kind="video" url={run.video.url} />
       ) : run.frame?.url && !updates.some(({ media }) => media?.generationId === run.frame?.generationId) ? (
-        <SceneMedia aspectRatio={run.aspectRatio} kind="image" url={run.frame.url} />
+        <SceneMedia aspectRatio={run.aspectRatio} kind="image" url={run.frame.url} alt="The first frame" />
       ) : null}
       <StudioRunSteps
         key={run.id}
         run={run}
-        renderMedia={({ kind, url }) => <SceneMedia aspectRatio={run.aspectRatio} kind={kind} url={url!} />}
+        renderMedia={({ kind, url, aspectRatio }) => <SceneMedia aspectRatio={aspectRatio ?? run.aspectRatio} kind={kind} url={url!} alt={run.drawsFrame === false ? 'Drawn for the clip' : 'The first frame'} />}
       />
       {run.changeNote ? <StatusCallout tone="info" title={run.changeNote} /> : null}
       {run.status === 'succeeded' ? (

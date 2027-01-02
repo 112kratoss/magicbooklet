@@ -20,7 +20,10 @@ export function fakeStudioDatabase() {
     select() { return this; }
     update(patch: StudioRow) { this.patch = patch; return this; }
     insert(row: StudioRow) { this.inserted = row; return this; }
-    eq(column: string, value: unknown) { return this.where((row) => row[column] === value); }
+    eq(column: string, value: unknown) {
+      const [field, key] = column.split('->>');
+      return this.where((row) => (key ? (row[field] as StudioRow | null | undefined)?.[key] : row[field]) === value);
+    }
     in(column: string, values: unknown[]) { return this.where((row) => values.includes(row[column])); }
     lte(column: string, value: string) { return this.where((row) => String(row[column]) <= value); }
     gte(column: string, value: string) { return this.where((row) => String(row[column]) >= value); }

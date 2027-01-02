@@ -11,6 +11,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import { createServiceClient } from '@/lib/server-helpers';
+import { checkStudioFilm } from '@/lib/studio-film-check';
 
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -18,11 +19,13 @@ type Dependencies = {
   isAuthorizedCronRequest?: typeof isAuthorizedCronRequest;
   createServiceClient?: typeof createServiceClient;
   driveAnimeStudioRun?: typeof driveAnimeStudioRun;
+  checkStudioFilm?: typeof checkStudioFilm;
   runAfterResponse?: RunAfterResponse;
 };
 
 /**
- * Makes one part of one run's write: `?run=<id>`, behind the cron's bearer (`studio-write-wake.ts` calls it).
+ * Makes one part of one run's write: `?run=<id>`, behind the cron's bearer (`studio-write-wake.ts` calls it). Of a run
+ * that is done it looks at the film instead, where its template's films are looked at (`studio-film-check.ts`).
  *
  * Not a scheduled job, so it is not in the backend job registry. It answers before it writes, so whoever woke
  * it learns that it started and does not wait for it. A run somebody holds is left to them.
@@ -38,15 +41,20 @@ export async function getStudioWriteRouteResponse(request: Request, dependencies
 
   (dependencies.runAfterResponse ?? after)(async () => {
     try {
-      await (dependencies.driveAnimeStudioRun ?? driveAnimeStudioRun)({
-        client: (dependencies.createServiceClient ?? createServiceClient)(),
+      const client = (dependencies.createServiceClient ?? createServiceClient)();
+      const lockedBy = `studio-write:${randomUUID()}`;
+      const passEndsAt = startedAt + ANIME_STUDIO_PASS_BUDGET_MS;
+      const driven = await (dependencies.driveAnimeStudioRun ?? driveAnimeStudioRun)({
+        client,
         runId,
-        lockedBy: `studio-write:${randomUUID()}`,
-        passEndsAt: startedAt + ANIME_STUDIO_PASS_BUDGET_MS,
+        lockedBy,
+        passEndsAt,
         // Its run was put off a little for it, so that nobody else would take it first.
         force: true,
         writerCall: true,
       });
+      // A run that is done is nobody's to drive.
+      if (!driven) await (dependencies.checkStudioFilm ?? checkStudioFilm)({ client, runId, lockedBy, endsAt: passEndsAt });
     } catch (error) {
       logBackendError('studio_write_call_failed', { runId, error });
     }

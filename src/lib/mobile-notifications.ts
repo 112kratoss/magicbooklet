@@ -1945,6 +1945,34 @@ async function readReturnedCredits(adminSupabase: SupabaseClient, generationId: 
   }
 }
 
+/**
+ * Whether a picture is one of those a studio run draws for its film (`StudioRecipe.drawings`). A run makes up to eight
+ * and goes on by itself when one fails: its person asked for the film, which is announced. Found by the run, as the
+ * creation's own row does not say it; a run that cannot be read costs an alert too many.
+ */
+async function isDrawnForAFilm(adminSupabase: SupabaseClient, generation: GenerationNotificationSubject): Promise<boolean> {
+  if (generation.category !== 'image') return false;
+  try {
+    const { data, error } = await adminSupabase
+      .from('anime_studio_runs')
+      .select('quote, frame_generation_id, started_generation_id, drawings')
+      .eq('user_id', generation.user_id)
+      .order('updated_at', { ascending: false })
+      .limit(5);
+    if (error) throw error;
+    return ((data ?? []) as Array<{
+      quote?: { drawings?: unknown } | null;
+      frame_generation_id?: string | null;
+      started_generation_id?: string | null;
+      drawings?: ReadonlyArray<Readonly<{ generationId?: string | null; lost?: readonly string[] }>> | null;
+    }>).some(({ quote, frame_generation_id: frame, started_generation_id: started, drawings }) => Boolean(quote?.drawings)
+      && [frame, started, ...(drawings ?? []).flatMap(({ generationId, lost = [] }) => [generationId, ...lost])].includes(generation.id));
+  } catch (error) {
+    logBackendError('generation_notification_studio_run_unread', { generationId: generation.id, error });
+    return false;
+  }
+}
+
 /** The creators' own refund line, word for word, so the push and the screen agree. */
 function withReturnedCredits(body: string, credits: number | null): string {
   return credits ? `${body} Your ${credits} credit${credits === 1 ? ' was' : 's were'} returned.` : body;
@@ -1991,6 +2019,7 @@ export async function notifyGenerationStatus(
     ? await readTemplateRunId(adminSupabase, generation.id)
     : { templateRunId: generation.template_run_id, readable: true };
   const templateRunId = runLookup.templateRunId || null;
+  if (!templateRunId && runLookup.readable && await isDrawnForAFilm(adminSupabase, generation)) return null;
   // A failed creation's push says its credits came back, as its Studio card
   // does. A row that just failed to read is not asked again.
   const returnedCredits = status === 'failed' && !templateRunId && runLookup.readable
@@ -2019,6 +2048,29 @@ export async function notifyGenerationStatus(
     objectType: 'generation',
     objectId: generation.id,
     dedupeKey: `generation:${generation.id}:${status}`,
+  });
+}
+
+/**
+ * Tells the person that a studio run ended before its film was begun, and why. Its pictures are announced neither made
+ * nor failed, so this is the only word that it is over for somebody who has left its page. One that waits for credits
+ * says so in the same way, once for each step it waits at (`waitingAt`). It never throws.
+ */
+export async function notifyStudioRunStopped(
+  adminSupabase: SupabaseClient,
+  params: { runId: string; userId: string; name: string; why: string; waitingAt?: string },
+) {
+  return createMobileNotificationSafely({
+    adminSupabase,
+    userId: params.userId,
+    type: 'generation_failed',
+    category: 'generation',
+    title: `${params.name} ${params.waitingAt ? 'is waiting' : 'stopped'}`,
+    body: params.why,
+    deepLink: buildMobileNotificationDeepLink({ kind: 'notifications' }),
+    objectType: 'studio_run',
+    objectId: params.runId,
+    dedupeKey: `studio-run:${params.runId}:${params.waitingAt ? `waiting:${params.waitingAt}` : 'stopped'}`,
   });
 }
 

@@ -223,7 +223,13 @@ export type AnimeStudioClip = Readonly<{
 }>;
 
 /** What a step made, shown with it: a run may make several, each with its own. */
-export type StudioStepMedia = Readonly<{ kind: 'image' | 'video'; generationId: string; url: string | null }>;
+export type StudioStepMedia = Readonly<{
+  kind: 'image' | 'video';
+  generationId: string;
+  url: string | null;
+  /** Its own shape, where it is not the clip's: a character sheet lies wide beside a tall clip. */
+  aspectRatio?: string;
+}>;
 
 /** One message of a run to the person who started it: what was done, and when. */
 export type StudioUpdate = Readonly<{
@@ -296,11 +302,11 @@ function readStepExtras({ credits, details, media }: Record<string, unknown>): P
     ? details.flatMap((detail) => (typeof detail?.label === 'string' && typeof detail?.text === 'string' ? [{ label: detail.label as string, text: detail.text as string }] : []))
     : [];
   const made = readStep(media);
-  const kind = (media as { kind?: unknown } | null | undefined)?.kind;
+  const { kind, aspectRatio } = (media ?? {}) as { kind?: unknown; aspectRatio?: unknown };
   return {
     ...(typeof credits === 'number' && credits > 0 ? { credits } : {}),
     ...(read.length ? { details: read } : {}),
-    ...(made && (kind === 'image' || kind === 'video') ? { media: { kind, ...made } } : {}),
+    ...(made && (kind === 'image' || kind === 'video') ? { media: { kind, ...made, ...(typeof aspectRatio === 'string' ? { aspectRatio } : {}) } } : {}),
   };
 }
 
@@ -408,6 +414,10 @@ export type StudioGiven = Readonly<{
   endFrame?: AnimeStudioFrame | null;
   /** To write and draw from, in order, in the templates that take them; Anime Studio takes none. */
   pictures?: readonly AnimeStudioFrame[];
+  /** The look chosen, by the template's name for it, in the templates that have several. */
+  look?: string;
+  /** The language its characters speak, by the template's name for it, in the templates that have several. */
+  language?: string;
 }>;
 
 /** The body of POST /api/anime-studio/runs; the key also travels as the Idempotency-Key header. */
@@ -426,6 +436,8 @@ export function animeStudioStartBody(input: StudioGiven & Readonly<{
     ...(input.startFrame ? { startFrame: frameBody(input.startFrame) } : {}),
     ...(input.startFrame && input.endFrame ? { endFrame: frameBody(input.endFrame) } : {}),
     ...(input.pictures?.length ? { pictures: input.pictures.map(frameBody) } : {}),
+    ...(input.look ? { look: input.look } : {}),
+    ...(input.language ? { language: input.language } : {}),
     ...(input.expectedCostCredits !== null ? { expectedCostCredits: input.expectedCostCredits } : {}),
   };
 }

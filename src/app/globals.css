@@ -138,6 +138,8 @@
 @source "../components/templates/CreateTemplateRunClient.tsx";
 @source "../components/templates/InTheHoodCard.tsx";
 @source "../components/templates/InTheHoodClient.tsx";
+@source "../components/templates/MangaLanguagePicker.tsx";
+@source "../components/templates/MangaLookPicker.tsx";
 @source "../components/templates/MangaToAnimeClient.tsx";
 @source "../components/templates/PresetPageClient.tsx";
 @source "../components/templates/StudioRunSteps.tsx";

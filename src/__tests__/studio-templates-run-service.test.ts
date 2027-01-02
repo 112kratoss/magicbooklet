@@ -581,7 +581,7 @@ describe('a frame the person deletes', () => {
   it('ends a run that had yet to film it, rather than film anybody from words, and says why', async () => {
     const { db, deps, films } = await begin();
     // The run waited for credits, or for a busy provider.
-    Object.assign(db.tables.anime_studio_runs[0], { status: 'filming' });
+    Object.assign(db.tables.anime_studio_runs[0], { status: 'filming', started_generation_id: null });
     remove(db, 'frame-1');
     const row = await drive(db, deps);
     expect(row).toMatchObject(ENDED);
@@ -1026,7 +1026,7 @@ describe('a picture our own check could not read', () => {
     expect(await pass()).toMatchObject({ status: 'filming', video_generation_id: 'film-1', unchecked_since: null });
     expect(bodyOf(deps, 2)).toEqual(bodyOf(deps, 1));
 
-    Object.assign(run, { video_generation_id: null });
+    Object.assign(run, { video_generation_id: null, started_generation_id: null });
     deps.start.mockRejectedValue(unchecked());
     const waited: number[] = [];
     for (let tries = 0; tries < 10 && run.status === 'filming'; tries += 1) {
