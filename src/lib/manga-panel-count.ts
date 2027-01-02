@@ -153,9 +153,8 @@ function inCountedOrder(own: readonly MangaLine[], heard: readonly MangaLine[]):
 const HIDDEN_KINDS = new Set(['person', 'group', 'made-up place', 'series']);
 
 /** The names one count found lettered on its page, of somebody or something that is made up. */
-export function readCountedNames(answer: Readonly<Record<string, unknown>>): string[] {
-  const told = Array.isArray(answer.cNames) ? answer.cNames : [];
-  return told.flatMap((one) => (typeof one === 'string' ? textOf(one) : records([one]).filter(({ bKind }) => HIDDEN_KINDS.has(textOf(bKind))).map(({ aName }) => textOf(aName)))).filter(Boolean);
+export function readCountedNames(answer: Readonly<Record<string, unknown>>): Array<{ name: string; isPlace: boolean }> {
+  return records(answer.cNames).filter(({ aName, bKind }) => textOf(aName) && HIDDEN_KINDS.has(textOf(bKind))).map(({ aName, bKind }) => ({ name: textOf(aName), isPlace: bKind === 'made-up place' }));
 }
 
 /** A panel, and which one of its page's reading it is, from 0; null for one that was missed. */
@@ -163,9 +162,10 @@ type Placed = Readonly<{ panel: MangaPanel; from: number | null }>;
 
 /**
  * What of a count is put into a reading. `move`: each missed panel, with the lines that are lettered in it. `stay`: each
- * missed panel, and every line its reader heard where it was heard. `mark`: neither, and only whom both have saying a line.
+ * missed panel, and every line its reader heard where it was heard. `hear`: no panel, and the lines its reader missed in
+ * those it has. `mark`: neither, and only whom both have saying a line.
  */
-export type MangaCountMerge = 'move' | 'stay' | 'mark';
+export type MangaCountMerge = 'move' | 'stay' | 'hear' | 'mark';
 
 /** One page's panels with what its count found: who is where is the count's to say only of what was missed. */
 function onePage(page: number, read: readonly MangaPanel[], counted: readonly CountedPanel[], merge: MangaCountMerge): { placed: Placed[]; added: number; lines: number; agreed: number } {
@@ -173,7 +173,7 @@ function onePage(page: number, read: readonly MangaPanel[], counted: readonly Co
   const pairs = counted.flatMap((panel, at) => read.map((own, index) => ({ at, index, shared: sharedBy(panel.box, own.box!) })))
     .filter(({ at, index, shared }) => shared >= SAME_PANEL || isBeside(counted[at].box, read[index].box!)).sort((one, other) => other.shared - one.shared);
   for (const { at, index } of pairs) if (!ownOf.has(at) && ![...ownOf.values()].includes(index)) ownOf.set(at, index);
-  const missed = counted.map(({ box }, at) => ({ at, area: areaOf(box) })).filter(({ at, area }) => merge !== 'mark' && !ownOf.has(at) && area >= LEAST_PANEL_AREA)
+  const missed = counted.map(({ box }, at) => ({ at, area: areaOf(box) })).filter(({ at, area }) => (merge === 'move' || merge === 'stay') && !ownOf.has(at) && area >= LEAST_PANEL_AREA)
     // Of a page its reader listed nothing of, the count is the only reading there is.
     .sort((one, other) => other.area - one.area).slice(0, read.length ? MOST_ADDED_A_PAGE : undefined).map(({ at }) => at);
 

@@ -1462,9 +1462,9 @@ export async function driveAnimeStudioRun(input: {
     if (recipe) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name: recipe.name, why: studioFailureWords(recipe, row.failure_reason ?? 'provider', row.edit_if_refused !== false) });
   }
   // Nor does one of its pictures say that the next could not be paid for.
-  if (row.status === 'needs_credits' && row.quote?.drawings && row.drawings?.length) {
+  if (row.status === 'needs_credits' && row.quote?.drawings) {
     const name = findStudioRecipe(row.template)?.name;
-    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', isWaiting: true });
+    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', waitingSince: new Date(deps.now()).toISOString() });
   }
   if (row.status === 'succeeded' && row.film_check?.status === 'pending' && deps.canWakeWriter()) {
     // The person has their film. Left alone, the cron starts the look at it (`startStudioFilmChecks`).

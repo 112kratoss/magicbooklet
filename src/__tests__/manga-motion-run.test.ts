@@ -19,6 +19,8 @@ vi.mock('@/lib/manga-panel-cuts', () => ({ cutMangaPanels: vi.fn(async (_pages: 
 /** The reader, the script's writer and the editor of a refused one, told apart by what they are asked. */
 const models = vi.hoisted(() => ({
   reading: '', script: '', scriptDown: false,
+  /** What each model that is asked whether anybody is undressed answers, in turn; nobody answers where there is none. */
+  undressed: [] as Array<Record<string, unknown>>,
   /** What is answered to who is on the pages. */
   who: '',
   /** What is answered to lines left in another language, by their number; nobody answers where there is none. */
@@ -41,6 +43,11 @@ vi.mock('@/lib/prompt-enhancer', async (original) => ({
     if (system.startsWith('You read comic pages')) return { enhancedPrompt: models.reading };
     if (system.startsWith('You count the panels')) return { enhancedPrompt: JSON.stringify(Object.entries(models.counts).find(([name]) => options.imageUrls?.[0].includes(name))?.[1] ?? { aLayout: 'As it was read.', bPanels: [] }) };
     if (system.includes('asks you one thing: what is on the arms')) return { enhancedPrompt: JSON.stringify(models.arms.shift() ?? { aPictures: [], bSleevesEnd: 'not seen', cOnTheArms: 'nothing', dTop: 'A coat.' }) };
+    if (system.includes('asked one thing: whether anybody on it is undressed')) {
+      const answer = models.undressed.shift();
+      if (!answer) throw new Error('Kie API returned 503');
+      return { enhancedPrompt: JSON.stringify(answer) };
+    }
     if (system.includes('gStriker')) return { enhancedPrompt: JSON.stringify(models.fights[by]?.shift() ?? { eResult: 'no strike', fMoment: 'She stands in the rain.', gStriker: '', hTarget: '' }) };
     if (models.scriptDown) throw new Error('Kie API returned 503');
     return { enhancedPrompt: models.script };
@@ -150,7 +157,7 @@ const judged = () => ({ status: 'failed', error_message: FLAGGED, created_at: '2
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('STUDIO_FILM_CHECK', '1');
-  Object.assign(models, { reading: JSON.stringify(READING), script: JSON.stringify(SCRIPT), scriptDown: false, who: JSON.stringify({ aSeen: [], bPeople: [], cAtAGlance: 'Nobody known.' }), arms: [], counts: {}, fights: {}, lines: null, edits: [], asks: [] });
+  Object.assign(models, { reading: JSON.stringify(READING), script: JSON.stringify(SCRIPT), scriptDown: false, who: JSON.stringify({ aSeen: [], bPeople: [], cAtAGlance: 'Nobody known.' }), arms: [], counts: {}, fights: {}, lines: null, edits: [], undressed: [], asks: [] });
 });
 
 describe('a run of Manga to anime, filmed from the pages', () => {
@@ -732,7 +739,7 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     ] });
     models.reading = JSON.stringify({ ...READING, otherNames: ['Rain Cutter', 'Tobiro'], techniques: ['Rain Cutter'], panels: READING.panels.map((panel, index) => (index === 2
       ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'TOBIRO, RUN!', spoken: 'Tobiro, run!' }] } : panel)) });
-    models.counts = { 'page-1.png': { aLayout: 'One row.', cNames: ['Mizuka'], bPanels: [
+    models.counts = { 'page-1.png': { aLayout: 'One row.', cNames: [{ aName: 'Mizuka', bKind: 'person' }], bPanels: [
       { aBox: box(0, 500, 400, 1000), bSeen: 'She stands on a bridge.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [{ aLettering: 'MIZUKA, WAIT!', bSpeaker: 'THE RAIN SWORDSWOMAN', cKind: 'speech', dSpoken: 'Mizuka, wait!' }], eLeaveOut: false },
       { aBox: box(0, 0, 400, 480), bSeen: 'She calls out.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false },
     ] } };
@@ -904,16 +911,25 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     it('to a name that only the count of its page lists', async () => {
       for (const [line, name] of [['Get to Tokyo before dawn!', 'Tokyo'], ['Tell the Boss I am coming!', 'Boss'], ['Tokyo!', 'TOKYO']]) {
         models.reading = say(line, { place: 'The Shibuya crossing in Tokyo at night.' });
-        for (const listed of [[], [name], [{ aName: name, bKind: 'real place' }], [{ aName: name, bKind: 'group' }]]) {
+        for (const listed of [[], ...['real place', 'made-up place', 'group'].map((bKind) => [{ aName: name, bKind }])]) {
           models.counts = names(...listed);
           expect((await (await open()).toFilm()).prompt).toContain(`"${line}"`);
         }
       }
       models.script = JSON.stringify({ ...SCRIPT, bPlaces: [{ aName: 'the crossing', bView: 'The Shibuya crossing in Tokyo at night' }] });
-      models.counts = names('Tokyo', 'Shibuya');
+      models.counts = names({ aName: 'Tokyo', bKind: 'made-up place' }, { aName: 'Shibuya', bKind: 'made-up place' });
       const run = await open();
       await run.toFilm();
       expect(run.sent()[1].prompt).toContain('The Shibuya crossing in Tokyo at night');
+    });
+
+    it('and hides a person\'s name that only the count lists, though the reader\'s own words have its letters in them', async () => {
+      for (const [gist, name, bKind] of [['She stands shaking in the rain.', 'Aki', 'person'], ['The broken bridge.', 'Ken', 'person'], ['Tobiro calls her.', 'Tobiro', 'person'], ['The Kurogane fall.', 'Kurogane', 'group'], ['A string of lights.', 'Rin', 'made-up place']]) {
+        models.reading = JSON.stringify({ ...READING, gist });
+        models.counts = names({ aName: name, bKind });
+        models.script = JSON.stringify({ ...SCRIPT, bAbout: `She waits for ${name} on the bridge.` });
+        expect((await (await open()).toFilm()).prompt).not.toContain(name);
+      }
     });
 
     it('to a technique, however its reader or the count lists it', async () => {
@@ -922,7 +938,7 @@ describe('a run of Manga to anime, filmed from the pages', () => {
         { otherNames: ['Rain Cutter'], techniques: ['Rain Cutter!'] },
       ]) {
         models.reading = say('Rain Cutter!', over);
-        for (const counted of [{}, names('RAIN CUTTER!')]) {
+        for (const counted of [{}, names({ aName: 'RAIN CUTTER!', bKind: 'group' })]) {
           models.counts = counted;
           expect((await (await open()).toFilm()).prompt).toContain('"Rain Cutter!"');
         }
@@ -943,15 +959,54 @@ describe('a run of Manga to anime, filmed from the pages', () => {
   });
 
   it('is not refused for a storyboard\'s word of a clothed figure, and is for the same word of somebody undressed', async () => {
-    const seen = (bSeen: string) => ({ 'page-2.png': { aLayout: 'One.', cNames: [], bPanels: [{ aBox: box(0, 0, 1000, 1000), bSeen, cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false }] } });
+    const seen = (bSeen: string, over: Record<string, unknown> = {}) => ({ 'page-2.png': { aLayout: 'One.', cNames: [], bPanels: [{ aBox: box(0, 0, 1000, 1000), bSeen, cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false, ...over }] } });
+    const [dressed, bare] = [{ aCovered: 'A coat to the knees.', bUndressed: false }, { aCovered: 'Her hair alone.', bUndressed: true }];
+    const asked = () => models.asks.filter(({ system }) => system.includes('whether anybody on it is undressed'));
+    // Two models are shown that page alone, and both have everybody dressed.
     models.counts = seen('She is shown full frontal, sword raised.');
+    for (const reading of [READING, { ...READING, cast: [{ ...READING.cast[0], age: 'teenager' }] }, { ...READING, place: 'A bridge beside a bathhouse, a man with a bare chest on it.' }]) {
+      models.reading = JSON.stringify(reading);
+      models.undressed = [dressed, dressed];
+      models.asks = [];
+      const run = await open();
+      await run.toFilm();
+      expect(asked().map(({ imageUrls }) => imageUrls)).toEqual([[expect.stringContaining('page-2.png')], [expect.stringContaining('page-2.png')]]);
+      expect(new Set(asked().map(({ by }) => by)).size).toBe(2);
+      expect(run.sent().map(({ prompt }) => prompt).join(' ')).not.toMatch(/full frontal/i);
+    }
+    models.reading = JSON.stringify(READING);
+    for (const words of ['only her long hair covers her', 'the sheet has slipped off her', 'her dress lies at her feet', 'he wears only a mask', 'a black bar over his hips', 'censored', 'stepping out of her bath']) {
+      for (const answers of [[bare, dressed], [dressed, bare], [bare, bare]]) {
+        models.counts = seen(`Full frontal, ${words}.`);
+        models.undressed = [...answers];
+        const refused = await open();
+        await refused.drive();
+        expect(refused.sent()).toHaveLength(0);
+        expect(refused.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+      }
+    }
+    // What is drawn to be suggestive, or says more than that, is asked of nobody.
+    models.asks = [];
+    for (const counts of [seen('She is shown full frontal.', { eLeaveOut: true }), seen('She is shown full frontal, nude.')]) {
+      models.counts = counts;
+      models.undressed = [dressed, dressed];
+      const refused = await open();
+      await refused.drive();
+      expect(refused.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+    }
+    expect(asked()).toHaveLength(0);
+  });
+
+  it('neither films nor refuses a page that nobody could look at again', async () => {
+    models.counts = { 'page-2.png': { aLayout: 'One.', cNames: [], bPanels: [{ aBox: box(0, 0, 1000, 1000), bSeen: 'She is shown full frontal, sword raised.', cWho: [], dLines: [], eLeaveOut: false }] } };
+    models.undressed = [{ aCovered: 'A coat.', bUndressed: false }];
     const run = await open();
-    await run.toFilm();
-    expect(run.sent().map(({ prompt }) => prompt).join(' ')).not.toMatch(/full frontal/i);
-    models.counts = seen('She is shown full frontal, stepping out of her bath.');
-    const refused = await open();
-    await refused.drive();
-    expect(refused.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+    await run.drive();
+    expect(run.sent()).toHaveLength(0);
+    expect(run.row()).toMatchObject({ status: 'writing' });
+    models.undressed = [{ aCovered: 'A coat.', bUndressed: false }, { aCovered: 'A coat.', bUndressed: false }];
+    await run.drive();
+    expect(run.sent()).toHaveLength(1);
   });
 
   it('asks the editor of a refused film again when it writes an age nobody saw, and never says that nothing was charged', async () => {
@@ -1006,8 +1061,16 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     run.start.mockRejectedValue(new GenerationServiceError('Not enough credits.', 402, 'insufficient_credits'));
     await run.drive('video-1', drew('sheet'));
     expect(run.row()).toMatchObject({ status: 'needs_credits', resume_status: 'drawing' });
-    expect(notifyStudioRunStopped).toHaveBeenCalledExactlyOnceWith(expect.anything(), { runId: run.row().id, userId: USER, name: 'Manga to anime', why: expect.stringContaining('Top up'), isWaiting: true });
+    expect(notifyStudioRunStopped).toHaveBeenCalledExactlyOnceWith(expect.anything(), { runId: run.row().id, userId: USER, name: 'Manga to anime', why: expect.stringContaining('Top up'), waitingSince: expect.any(String) });
     await run.drive();
+    expect(notifyStudioRunStopped).toHaveBeenCalledTimes(1);
+    vi.mocked(notifyStudioRunStopped).mockClear();
+    // Before its first picture too.
+    const first = await open();
+    first.start.mockRejectedValue(new GenerationServiceError('Not enough credits.', 402, 'insufficient_credits'));
+    await first.drive();
+    expect(first.row().status).toBe('needs_credits');
+    expect(first.row().drawings ?? null).toBeNull();
     expect(notifyStudioRunStopped).toHaveBeenCalledTimes(1);
   });
 

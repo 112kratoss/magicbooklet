@@ -58,12 +58,13 @@ function areTwo(one: readonly string[], other: readonly string[], same: Same): b
   return lacks(one, other) && lacks(other, one);
 }
 
-type Named = Readonly<{ sourceNames: readonly string[]; screenName: string }>;
+type Named = Readonly<{ sourceNames: readonly string[]; screenName: string; namesInside?: readonly string[] }>;
 
 /**
  * The cast and the works with every name `people` are known by, and each word of a name that is theirs alone. Somebody
  * none of the cast shares a name with stands among the works: taken out, and replaced by nobody. `told` is what the
- * reader wrote of the pages: a word it writes in small letters is no name.
+ * reader wrote of the pages: a word it writes in small letters is no name. A name that is an ordinary word as well
+ * ("Violet" of "Violet Mori") is kept apart (`namesInside`), for the guard to take only inside a sentence.
  */
 export function withEveryKnownName<Member extends Named>(
   { cast, sourceWorks }: Readonly<{ cast: readonly Member[]; sourceWorks: readonly string[] }>,
@@ -76,14 +77,14 @@ export function withEveryKnownName<Member extends Named>(
 
   const listed = names.map((list) => list.map(ownWords));
   /** Each of these names with the one it is listed as part of a name of; what is left is somebody else's. */
-  const giveOut = (unclaimed: readonly string[], same: Same): string[] => {
+  const giveOut = (unclaimed: readonly string[], same: Same, isOpen: (index: number) => boolean = () => true): string[] => {
     const all = [...listed.flat(), ...unclaimed.map(ownWords)];
     const has = (words: readonly string[], word: string) => words.some((own) => same(own, word));
     const isShared = (word: string) => all.some((one) => has(one, word) && all.some((other) => has(other, word) && areTwo(one, other, same)));
     return unclaimed.filter((name) => {
       const words = ownWords(name);
       // Where two of the cast each have a word of it, it is theirs who have the first: a family name comes after that.
-      const own = words.filter((word) => !isShared(word)).map((word) => listed.findIndex((list) => list.some((one) => !areTwo(one, words, same) && has(one, word)))).find((index) => index >= 0);
+      const own = words.filter((word) => !isShared(word)).map((word) => listed.findIndex((list, index) => isOpen(index) && list.some((one) => !areTwo(one, words, same) && has(one, word)))).find((index) => index >= 0);
       if (own !== undefined) names[own].push(name);
       return own === undefined;
     });
@@ -91,13 +92,23 @@ export function withEveryKnownName<Member extends Named>(
   // By the words as they are first, each name once more when the others have theirs: once "Ren Kurosawa" is Ren's, the
   // other Kurosawa is whoever is left with it. Only then by words that are spelled nearly so.
   const known = [...new Set(people.map(({ name }) => name))].filter((name) => name && isNameToHide(name) && !isListed(name));
-  const left = giveOut(giveOut(giveOut(known, isSame), isSame), isAlike);
+  const exact = giveOut(giveOut(known, isSame), isSame);
+  // Somebody these people are known by as they are listed is settled: a name that is nearly theirs is somebody else's.
+  const isSettled = cast.map(({ sourceNames }, index) => names[index].length > sourceNames.length || sourceNames.some((name) => people.some((one) => one.name.toLowerCase() === name.toLowerCase())));
+  const left = giveOut(exact, isAlike, (index) => !isSettled[index]);
   const nameless = names.flatMap((list, index) => (list.length === 0 ? [index] : []));
-  // The one nobody could place is the one who has no name, unless it is a relative of somebody who has.
-  const isRelative = (name: string) => ownWords(name).some((word) => listed.flat(2).some((own) => isAlike(own, word)));
-  const isTheirs = left.length === 1 && nameless.length === 1 && !isRelative(left[0]);
+  // The one nobody could place is the one who has no name, unless it may be another spelling of somebody who has.
+  const isMaybeListed = (name: string) => ownWords(name).some((word) => listed.some((list, index) => !isSettled[index] && list.some((one) => one.some((own) => isAlike(own, word)))));
+  const isTheirs = left.length === 1 && nameless.length === 1 && !isMaybeListed(left[0]);
   if (isTheirs) names[nameless[0]].push(left[0]);
   const strangers = isTheirs ? [] : left;
+  const isWord = (name: string) => LATIN_NAME.test(name) && isOrdinary(name) && !TITLES.has(name.toLowerCase());
+  const words = [...new Set(people.map(({ name }) => name))].filter((name) => isWord(name) && !isListed(name));
+  /** The words that are names too: of a name with others that are no words, and the only one left for the one who has none. */
+  const insideOf = (index: number) => [
+    ...names[index].filter((name) => wordsOf(name).some((word) => LATIN_NAME.test(word) && !isOrdinary(word))).flatMap(wordsOf).filter((word) => isWord(word) && !isListed(word)),
+    ...(names[index].length === 0 && nameless.length === 1 && left.length === 0 && words.length === 1 ? words : []),
+  ];
   works.push(...strangers);
 
   const used = new Set(told.join('\n').match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}'’-]*/gu) ?? []);
@@ -110,6 +121,7 @@ export function withEveryKnownName<Member extends Named>(
     cast: cast.map((member, index) => ({
       ...member,
       sourceNames: [...new Set([...names[index], ...parts[index].filter((word) => owners(word) === 1 && !isListed(word))])],
+      ...(insideOf(index).length ? { namesInside: [...new Set(insideOf(index))] } : {}),
     })),
     // A family name that two of them share is nobody's to be called by.
     sourceWorks: [...new Set([...works, ...parts.flat().filter((word) => owners(word) > 1 && !isListed(word)), ...partsOf(strangers).filter((word) => !isListed(word) && !parts.flat().includes(word))])],

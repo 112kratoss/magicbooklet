@@ -76,3 +76,37 @@ describe('a name only who-is-who knows', () => {
     }
   });
 });
+
+describe('two people who-is-who knows by names that are nearly alike', () => {
+  const other = 'THE OLD GUARD';
+
+  it('are two, each with their own act, though only one of them is listed', () => {
+    for (const [listed, known] of [['Takeshi', 'Takashi'], ['Haruka', 'Haruki'], ['Makoto', 'Mikoto'], ['Hiroshi', 'Hitoshi'], ['Yamamoto', 'Yamamori']]) {
+      for (const people of [[listed, known], [known, listed]]) {
+        const cast = [member(other, listed), member(REN)];
+        expect(filmed(cast, people, `${known} cuts the gate in two.`)).toBe(`${REN} cuts the gate in two.`);
+        expect(filmed(cast, people, `${listed} cuts the gate in two.`)).toBe(`${other} cuts the gate in two.`);
+      }
+    }
+  });
+
+  it('are two where one is the other\'s relative and has no name on the pages', () => {
+    const cast = [member(MIKA, 'Mika Kurosawa'), member(REN)];
+    for (const name of ['Ren Kurosawa', 'Ren']) expect(filmed(cast, ['Mika Kurosawa', 'Ren Kurosawa'], `${name} cuts the gate in two.`)).toBe(`${REN} cuts the gate in two.`);
+    expect(filmed(cast, ['Mika Kurosawa', 'Ren Kurosawa'], 'Mika turns, and Kurosawa waits.')).toBe(`${MIKA} turns, and waits.`);
+  });
+});
+
+describe('a name that is an ordinary word as well', () => {
+  it('is somebody\'s where it is written large inside a sentence, and a word wherever it may be one', () => {
+    const cast = [member(MIKA, 'Violet Mori')];
+    expect(filmed(cast, [], 'The glass falls and Violet cuts the gate; then Violet\'s blade drops.')).toBe(`The glass falls and ${MIKA} cuts the gate; then ${MIKA}'s blade drops.`);
+    for (const kept of ['Violet light floods the yard. Violet over the street bursts.', 'A violet light floods the yard.', 'THE GATE IN VIOLET opens.']) expect(filmed(cast, [], kept)).toBe(kept);
+    // Of a name that is nothing but such words, no single one is anybody's.
+    expect(filmed([member(REN, 'Iron Man')], [], 'He runs for the Iron Gate, and Iron Man falls.')).toBe(`He runs for the Iron Gate, and ${REN} falls.`);
+  });
+
+  it('is that of the one who has none, where only who-is-who knows it', () => {
+    expect(filmed([member(MIKA, 'Mika'), member(REN)], ['Mika', 'Ash'], 'Ash over the street bursts, and Ash cuts the gate.')).toBe(`Ash over the street bursts, and ${REN} cuts the gate.`);
+  });
+});

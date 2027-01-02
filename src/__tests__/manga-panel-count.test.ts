@@ -117,6 +117,17 @@ describe('the panels of a page counted again by themselves', () => {
     expect(withCountedPanels(reading, again, 'stay').panels.map(({ lines }) => lines.length)).toEqual([0, 1]);
   });
 
+  it('adds the lines its reader missed to the panels it has, where there is no room for another panel', () => {
+    const reading = { direction: 'left-to-right' as const, pages: [pages[0]], plan: [], panels: [panel(1, box(300, 0, 1000, 1000), 'THE WARDEN falls.', { lines: [says('THE WARDEN', 'RUN!')] })] };
+    const again = new Map([[1, readCountedPanels({ bPanels: [
+      counted(box(0, 0, 280, 1000), 'THE COURIER turns.', { dLines: [{ aLettering: 'Here!', bSpeaker: 'THE COURIER', cKind: 'speech', dSpoken: 'Here!' }] }),
+      counted(box(300, 0, 1000, 1000), 'THE WARDEN falls.', { dLines: [{ aLettering: 'Run!', bSpeaker: 'THE WARDEN', cKind: 'speech', dSpoken: 'Run!' }, { aLettering: 'Now!', bSpeaker: 'THE WARDEN', cKind: 'speech', dSpoken: 'Now!' }] }),
+    ] }, CAST)]]);
+    const spokenIn = (merge: 'hear' | 'mark') => withCountedPanels(reading, again, merge).panels.map(({ lines }) => lines.map(({ spoken }) => spoken));
+    expect(spokenIn('hear')).toEqual([['RUN!', 'Now!']]);
+    expect(spokenIn('mark')).toEqual([['RUN!']]);
+  });
+
   it('brings back a page its reader listed no panel of', () => {
     const reading = { direction: 'left-to-right' as const, pages: [...pages], plan: [{ panel: 1, seconds: 2 }], panels: [panel(2, box(0, 0, 1000, 1000), 'The end.')] };
     const again = new Map([
