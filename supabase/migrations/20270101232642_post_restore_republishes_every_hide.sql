@@ -52,14 +52,25 @@
 --      listing of a post shared by link were put on offer. After two hides the
 --      fault above had hidden all of that by putting nothing back, so change 1
 --      alone would have spread it (max review of this file's PR, findings 1
---      and 2). A restore now puts back only what
---      sync_post_resource_bundle_exposure (20261203195625) would leave on
---      offer: a recipe on a public or link-only post that is not archived,
---      unless its creator retired it, and a listing on a public one. The post
---      itself always comes back. A recipe left a draft because the post was
---      private or archived is published by that same trigger when the post is
---      public or link-only again (a public one if it passes the listing gate);
---      a listing comes back with it only where the recipe has been sold, as
+--      and 2). A restore now puts back a recipe only on a public or link-only
+--      post that is not archived, unless its creator retired it, and a listing
+--      only on a public one that holds no retired recipe. Those are the states
+--      sync_post_resource_bundle_exposure (20261203195625) asks for. Its
+--      listing gate is not asked: a restore does not grade a recipe, as it
+--      never did, so one the creator saved below the gate while the post was
+--      hidden is on offer again on the post. A recipe nobody holds is deleted
+--      when its creator removes it, not retired, and the listing then comes
+--      back without it, as it stays active on a post that was never hidden.
+--
+--      The post itself comes back in every one of these states. One moment is
+--      left: an account deletion asked for while the restore is running can
+--      still fail it, and the same restore sent again goes through.
+--
+--      A recipe left a draft because the post was private or archived is
+--      published by that same trigger when the post is public or link-only
+--      again (a public one if it passes the listing gate), unless the post is
+--      hidden again first: that hide finds a draft and records nothing. A
+--      listing comes back with it only where the recipe has been sold, as
 --      after any archive.
 --
 -- Unchanged: the arguments, the keys of the answer, SECURITY DEFINER, the
@@ -280,8 +291,9 @@ BEGIN
     -- Changed (4). A post that went private or into the archive while it was
     -- hidden offers nothing, nor does one whose account is being deleted (its
     -- recipe's own write rules would refuse, and the restore with them), and a
-    -- listing needs a public post. The post's row is locked, so this holds to
-    -- the end of the transaction.
+    -- listing needs a public post. The post's row is locked, so its visibility
+    -- and its archive hold to the end of the transaction; an account deletion
+    -- asked for after this read is not held back by that lock.
     v_may_offer := v_post.archived_at IS NULL
       AND v_post.visibility IN ('public', 'unlisted')
       AND NOT public.is_account_deletion_requested(v_post.user_id);
