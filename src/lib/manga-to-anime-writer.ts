@@ -124,7 +124,7 @@ import {
   type FightReading,
 } from '@/lib/manga-fight-looks';
 import { mangaSheetCast, planMangaDrawings, withoutHurt } from '@/lib/manga-drawings';
-import { buildMangaLinesPrompt, isLeftAsLettered, isLetteredElsewhere, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
+import { buildMangaLinesPrompt, isLeftAsLettered, isLetteredElsewhere, lettersOf, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
 import {
   applyMangaMotionEdit,
   buildMangaMotionEditPrompt,
@@ -1704,7 +1704,8 @@ export async function readMangaScene(
  * The reading with every line in the language the person chose. A line its reader left in another (a technique it
  * took for a name, a balloon it copied) is asked for by itself; one that cannot be had is no line of this film, and
  * the write is tried again. A shouted name has nothing left to say, and goes. One that only looks copied ("Ah, no, no!")
- * may be right as it is, and stays where nothing else is answered.
+ * may be right as it is, and stays where nothing else is answered; so does a word of
+ * three letters at the most that is answered as it stands: "OK!" is said so everywhere, and no film fails for it.
  */
 async function saidInChosenLanguage(reading: MangaReading, { language, answerBy }: Pick<MangaWriteInput, 'language' | 'answerBy'>, { call, now }: MangaWriterDependencies): Promise<MangaReading> {
   if (!language) return reading;
@@ -1714,7 +1715,8 @@ async function saidInChosenLanguage(reading: MangaReading, { language, answerBy 
   const { enhancedPrompt } = await call(buildMangaLinesPrompt(language), mangaLinesRequest(foreign), { responseSchema: MANGA_LINES_SCHEMA, ...everydayRoom(answerBy - now()) });
   const told = new Map(records(readAnswer(enhancedPrompt, 'lines').lines).map((line) => [Math.round(Number(line.aLine)) - 1, stringOf(line.bSpoken)]));
   const isOnlyAName = (line: MangaLine, index: number) => told.get(index) === '' && line.words.trim().split(/\s+/).length <= 2;
-  if (foreign.some((line, index) => isForeign(line) && !isOnlyAName(line, index) && (!told.get(index) || isForeign({ spoken: told.get(index)! })))) throw new AnimeStudioWriterError('The lines were not written in the chosen language.');
+  const isSaidTheSame = ({ spoken }: MangaLine, index: number) => [...lettersOf(spoken)].length <= 3 && lettersOf(told.get(index) ?? '') === lettersOf(spoken);
+  if (foreign.some((line, index) => isForeign(line) && !isOnlyAName(line, index) && !isSaidTheSame(line, index) && (!told.get(index) || isForeign({ spoken: told.get(index)! })))) throw new AnimeStudioWriterError('The lines were not written in the chosen language.');
   const spoken: MangaReading = {
     ...reading,
     panels: reading.panels.map((panel) => ({ ...panel, lines: panel.lines.flatMap((line) => {
@@ -1927,8 +1929,8 @@ async function countPanels(scene: MangaScene, input: MangaWriteInput, dependenci
   // A line goes with its missed panel only where the film has time for that panel: what was to be said is said.
   const [moved, stayed] = [withCountedPanels(reading, counts), withCountedPanels(reading, counts, false)];
   const said = linesSaid(momentsOf({ ...known, ...moved }, input.durationSeconds, true));
-  const { panels, plan, added, lines } = wasSaid.every((line) => said.includes(line)) ? moved : stayed;
-  if (added + lines + names.length === 0) return asRead;
+  const { panels, plan, added, lines, outside } = wasSaid.every((line) => said.includes(line)) ? moved : stayed;
+  if (added + lines + outside + names.length === 0) return asRead;
   try {
     const again = await saidInChosenLanguage({ ...known, panels, plan }, input, deps);
     return { ...sceneOf({ reading: again, moments: momentsOf(again, input.durationSeconds, true) }, input), counted: { panels: added, lines } };

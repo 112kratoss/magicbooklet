@@ -252,6 +252,15 @@ describe('the pictures a template draws before its film', () => {
     expect(drawing(failed('This content may violate our copyright policy.'), { drawingsMade: 3 })).toMatchObject({ type: 'drawingFailed' });
   });
 
+  it('end the run where it is not filmed without the one that is refused, once its tries are used', () => {
+    // The main character's sheet, with the tick box off (owner, 2027-01-02: "retry 3 times then stop").
+    for (const refusal of [STORED_REFUSAL, STORED_REAL_PERSON, GENERATION_PROMPT_BLOCKED_MESSAGE]) {
+      for (const drawingTriesLeft of [4, 3, 2]) expect(drawing(failed(refusal), { drawingTriesLeft })).toMatchObject({ type: 'drawingFailed' });
+      expect(drawing(failed(refusal), { drawingTriesLeft: 1 })).toEqual({ type: 'fail', reason: 'refused' });
+    }
+    expect(drawing(failed('Request timed out'), { drawingTriesLeft: 1 })).toEqual({ type: 'drawingFailed' });
+  });
+
   it('are sent again when one breaks, whatever the run has sent again, and never end a run that has one of them', () => {
     for (const broke of ['Request timed out', 'Image generation failed', null]) {
       expect(drawing(failed(broke), { resendsUsed: ANIME_STUDIO_MAX_RESENDS })).toEqual({ type: 'drawingFailed' });

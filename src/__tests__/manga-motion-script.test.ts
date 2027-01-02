@@ -129,7 +129,8 @@ describe('reading the script', () => {
     expect(motionOf('「<a sharp breath> はっ！」 HIT-STOP: the stone cracks.')).toBe('「<a sharp breath> はっ！」 HIT-STOP: the stone cracks.');
     expect(motionOf('It bursts. «<shattering breath> Guh!» The stone falls. «<low laugh> Kuku.»')).toBe('It bursts. 「<shattering breath> Guh!」 The stone falls. 「<low laugh> Kuku.」');
     expect(motionOf('It bursts. <a gasp>「うぐっ！」 The stone falls.')).toBe('It bursts. 「<a gasp> うぐっ！」 The stone falls.');
-    expect(motionOf('<a sharp breath> He turns away.')).toBe('<a sharp breath> He turns away.');
+    // What happens after it is no part of the cry.
+    for (const prose of ['<a sharp breath> He turns away.', '<a grunt> The ground cracks!', '<a low laugh> He is gone!']) expect(motionOf(prose)).toBe(prose);
   });
 
   it('is none when a panel has no shot', () => {

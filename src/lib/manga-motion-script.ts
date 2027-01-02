@@ -175,7 +175,7 @@ export function buildMangaMotionPrompt(durationSeconds: number, action = true): 
     '- Whether it is later than the panel before it, or the same instant from another side.',
     '- Who the panel is about and is not drawn in it: kept out of it, until which panel?',
     'Then read them in a row: whoever is down in one panel got there in the one before it, or between the two. What you write in cShots is what you saw here, blow for blow.',
-    'aSpeakers: for every numbered line, the screenName of whoever says it: the one the balloon\'s tail points at; without a tail, the one in its panel whose mouth is open or whose act the words call out. A balloon often lies across two panels: a line is said by somebody in its own panel, and in a panel with one person in it, by them. "" when it is nobody who is seen.',
+    'aSpeakers: for every numbered line, the screenName of whoever says it: the one the balloon\'s tail points at; without a tail, the one in its panel whose mouth is open or whose act the words call out. A balloon often lies across two panels: a line is said by somebody in its own panel, and in a panel with one person in it, by them, unless its tail plainly runs out of the panel to somebody you know from the panels beside it. "" when you cannot tell who that is.',
     '',
     'bAbout: at most 45 words: what happens from the first shot to the last, each act the cause of the next.',
     'bCast: everybody who is seen, by the screenName they are given, spelled exactly so.',
@@ -348,11 +348,14 @@ function withoutRemarks(motion: string): string {
   return motion.replace(SAID_OF_A_MARK, (_, next?: string) => next?.toUpperCase() ?? '').trim();
 }
 
-/** A cry in the brackets the film model reads one by, 「<a sharp breath> はっ！」, which its writer leaves off as often as not. */
+/**
+ * A cry in the brackets the film model reads one by, 「<a sharp breath> はっ！」, which its writer leaves off as often as not.
+ * With no marks of its own it is one word: "<a grunt> The ground cracks!" is a grunt, and then what happens.
+ */
 function withCries(motion: string): string {
   return motion.replace(/«\s*<([^<>]{2,60})>\s*([^<>{}«»「」]{1,24}?)\s*»/gu, '「<$1> $2」')
     .replace(/(?<!「)<([^<>]{2,60})>\s*「([^<>{}「」]{1,24})」/gu, '「<$1> $2」')
-    .replace(/(?<!「)<([^<>]{2,60})>\s*([^<>{}「」.;]{1,24}?[!！?？…]+)/gu, '「<$1> $2」');
+    .replace(/(?<!「)<([^<>]{2,60})>\s*([^<>{}「」.;\s]{1,24}?[!！?？…]+)/gu, '「<$1> $2」');
 }
 
 /** The script as its writer answered it, or why it is none: a moment without a shot is a panel the film would leave out. */
@@ -434,7 +437,8 @@ const CALM_MOVES = [
 /**
  * Who says each line of the film, by its place in `filmLines`: whoever is alone in its panel when somebody is, then
  * whoever the script's writer saw saying it, then the reader's speaker. A balloon often lies across two panels, and
- * a line said in a shot of somebody else is said by somebody who is not in the picture (clip 5, 2026-12-26).
+ * a line said in a shot of somebody else is said by somebody who is not in the picture (clip 5, 2026-12-26). Only where
+ * the reader, the count of its page and the writer all name the same one is it said from outside the panel.
  */
 export function mangaLineSpeakers(film: Pick<MotionFilm, 'moments' | 'cast'>, script: Pick<MangaMotionScript, 'speakers'>): string[] {
   return filmLines(film.moments).map((line, index) => {
@@ -442,6 +446,7 @@ export function mangaLineSpeakers(film: Pick<MotionFilm, 'moments' | 'cast'>, sc
     const alone = who.length === 1 && line.kind !== 'narration'
       ? film.cast.find(({ screenName }) => screenName.toLowerCase() === who[0].trim().toLowerCase())?.screenName
       : undefined;
+    if (line.fromOutside && script.speakers?.[index] === line.speaker) return line.speaker;
     return alone ?? script.speakers?.[index] ?? line.speaker;
   });
 }
@@ -499,7 +504,9 @@ function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: Man
   const { moments, pageCount, durationSeconds, language, action = true } = film;
   const words = MANGA_LOOK_WORDS[look];
   const speakers = mangaLineSpeakers(film, script);
-  const lines = filmLines(moments).map((line, index): MangaLine & { moment: number } => ({ ...line, speaker: speakers[index] }));
+  const lines = filmLines(moments).map(({ fromOutside, ...line }, index): MangaLine & { moment: number } => ({
+    ...line, speaker: speakers[index], ...(fromOutside && speakers[index] === line.speaker ? { fromOutside } : {}),
+  }));
   let at = 0;
   const shots = script.shots.map((shot) => {
     const from = at;

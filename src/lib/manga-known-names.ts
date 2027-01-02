@@ -26,6 +26,10 @@ const ORDINARY = new Set(`light dark power king queen prince princess lord lady 
 const LATIN_NAME = /^\p{Lu}[\p{Script=Latin}'’-]{2,}$/u;
 const wordsOf = (name: string) => name.split(/[\s.,·・]+/).filter(Boolean);
 const isName = (word: string) => [...word].length >= 2 && !ORDINARY.has(word.toLowerCase());
+/** The words of a name that can be somebody's, in small letters. */
+const ownWords = (name: string) => wordsOf(name).filter(isName).map((word) => word.toLowerCase());
+/** Whether two names are two people's: each has a word that the other has not, as those of a brother and a sister have. */
+const areTwo = (one: readonly string[], other: readonly string[]) => one.some((word) => !other.includes(word)) && other.some((word) => !one.includes(word));
 /** One plain word is nobody's name to take out of a script, whoever said it is one. */
 export const isNameToHide = (name: string) => wordsOf(name).length > 1 || isName(name);
 
@@ -45,14 +49,20 @@ export function withEveryKnownName<Member extends Named>(
   const works = [...sourceWorks, ...people.map(({ series }) => series).filter((series) => series && isNameToHide(series))];
   const isListed = (name: string) => [...names.flat(), ...works].some((one) => one.toLowerCase() === name.toLowerCase());
 
-  const strangers: string[] = [];
-  for (const { name } of people) {
-    if (!name || !isNameToHide(name) || isListed(name)) continue;
-    const words = wordsOf(name).filter(isName).map((word) => word.toLowerCase());
-    const own = names.findIndex((list) => list.some((one) => wordsOf(one).some((word) => words.includes(word.toLowerCase()))));
-    if (own >= 0) names[own].push(name);
-    else strangers.push(name);
-  }
+  const listed = names.map((list) => list.map(ownWords));
+  /** Each of these names with the one it is listed as part of a name of; what is left is somebody else's. */
+  const giveOut = (unclaimed: readonly string[]): string[] => {
+    const all = [...listed.flat(), ...unclaimed.map(ownWords)];
+    const isShared = (word: string) => all.some((one) => one.includes(word) && all.some((other) => other.includes(word) && areTwo(one, other)));
+    return unclaimed.filter((name) => {
+      const words = ownWords(name);
+      const own = listed.findIndex((list) => list.some((one) => !areTwo(one, words) && one.some((word) => words.includes(word) && !isShared(word))));
+      if (own >= 0) names[own].push(name);
+      return own < 0;
+    });
+  };
+  // A first name before a family name: once "Ren Kurosawa" is Ren's, the other Kurosawa is whoever is left with it.
+  const strangers = giveOut(giveOut([...new Set(people.map(({ name }) => name))].filter((name) => name && isNameToHide(name) && !isListed(name))));
   const nameless = names.flatMap((list, index) => (list.length === 0 ? [index] : []));
   if (strangers.length === 1 && nameless.length === 1) names[nameless[0]].push(strangers[0]);
   else works.push(...strangers);
@@ -61,7 +71,8 @@ export function withEveryKnownName<Member extends Named>(
   const partsOf = (list: readonly string[]) => [...new Set(list.filter((name) => wordsOf(name).length > 1).flatMap(wordsOf)
     .filter((word) => LATIN_NAME.test(word) && isName(word) && !used.has(word.toLowerCase())))];
   const parts = names.map(partsOf);
-  const owners = (word: string) => parts.filter((list) => list.includes(word)).length;
+  const others = strangers.map((name) => partsOf([name]));
+  const owners = (word: string) => [...parts, ...others].filter((list) => list.includes(word)).length;
   return {
     cast: cast.map((member, index) => ({
       ...member,

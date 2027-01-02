@@ -141,6 +141,7 @@ const judged = () => ({ status: 'failed', error_message: FLAGGED, created_at: '2
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('STUDIO_FILM_CHECK', '1');
   Object.assign(models, { reading: JSON.stringify(READING), script: JSON.stringify(SCRIPT), scriptDown: false, who: JSON.stringify({ aSeen: [], bPeople: [], cAtAGlance: 'Nobody known.' }), arms: [], counts: {}, fights: {}, lines: null, asks: [] });
 });
 
@@ -190,6 +191,17 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     expect(film.prompt).not.toMatch(/\bRen\b|Storm Bridge/);
     await run.drive('video-3', { status: 'succeeded', output_url: 'https://x.supabase.co/clip.mp4' });
     expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: null });
+  });
+
+  it('is looked at by nobody until that is switched on: we say that what a person gives is sent for their result alone', async () => {
+    vi.stubEnv('STUDIO_FILM_CHECK', '');
+    const run = await open();
+    await run.toFilm();
+    Object.assign(run.deps, { canWakeWriter: () => true });
+    await run.drive('video-3', { status: 'succeeded', output_url: 'https://x.supabase.co/clip.mp4' });
+    expect(run.row().status).toBe('succeeded');
+    expect(run.row().film_check ?? null).toBeNull();
+    expect(run.deps.wakeWriter).not.toHaveBeenCalled();
   });
 
   it('is looked at against its pages once the person has it, in a call of its own, and is done whether or not that starts', async () => {
@@ -356,6 +368,36 @@ describe('a run of Manga to anime, filmed from the pages', () => {
       'The image model turned down the character sheet of THE RAIN SWORDSWOMAN. We are asking once more.',
       'The image model turned down the character sheet of THE RAIN SWORDSWOMAN again. We are going on without it.',
     ]));
+  });
+
+  it('with the tick box off, asks three times more for the main character\'s sheet, then ends without a film and says it once', async () => {
+    const run = await open({ pictures: [page(1), page(2)], editIfRefused: false });
+    await run.drive();
+    for (const id of ['video-1', 'video-2', 'video-3']) {
+      expect((await run.drive(id, judged())).status).toBe('drawing');
+    }
+    expect(run.sent()).toHaveLength(4);
+    expect(new Set(run.sent().map(({ prompt }) => prompt)).size).toBe(1);
+    expect(new Set(run.keys()).size).toBe(4);
+    await run.drive('video-4', judged());
+    expect(run.sent()).toHaveLength(4);
+    expect(run.row()).toMatchObject({ status: 'failed', failure_reason: 'refused' });
+    expect((await run.view()).failureMessage).toMatch(/^This scene was refused as it is\./);
+    expect(run.row().updates?.map(({ text }) => text).join(' ')).not.toContain('going on without it');
+  });
+
+  it('with the tick box off, ends the same way when our own check turns the sheet down, and films without any other picture that is refused', async () => {
+    const checked = await open({ pictures: [page(1), page(2)], editIfRefused: false });
+    checked.start.mockRejectedValue(blocked());
+    for (let pass = 0; pass < 4 && checked.row().status !== 'failed'; pass += 1) await checked.drive();
+    expect(checked.start).toHaveBeenCalledTimes(4);
+    expect(checked.row()).toMatchObject({ status: 'failed', failure_reason: 'refused' });
+
+    const run = await open({ pictures: [page(1), page(2)], editIfRefused: false });
+    await run.drive();
+    await run.drive('video-1', drew('sheet'));
+    for (const id of ['video-2', 'video-3']) await run.drive(id, judged());
+    expect(run.films()[0].inputs.map(({ handle }) => handle)).toEqual(['@sheet_1', '@page_1', '@page_2']);
   });
 
   it('sends a picture the image service lost once more, and one our own check refused as it was sent too', async () => {
@@ -799,6 +841,35 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     const film = await run.toFilm();
     expect(film.prompt).toMatch(/THE RAIN SWORDSWOMAN \(already speaking as the shot opens, in English\): "Rain Cutter!"/);
     expect(film.prompt).not.toMatch(/THE BRIDGE GIANT \(/);
+  });
+
+  it('has a line said from outside its panel where the reader, the count of its page and the writer all name the same one', async () => {
+    const giant = { sourceNames: ['Goro'], screenName: 'THE BRIDGE GIANT', look: 'A huge man in grey.', known: true, age: 'adult', realPerson: false };
+    const heard = (speaker: string) => ({ kind: 'speech', speaker, lettering: 'The bridge is gone.', spoken: 'The bridge is gone.' });
+    models.reading = JSON.stringify({
+      ...READING, cast: [...READING.cast, giant],
+      panels: READING.panels.map((panel, index) => (index === 1 ? { ...panel, lines: [heard('THE BRIDGE GIANT')] } : { ...panel, who: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'] })),
+    });
+    const filmWith = async (counted: string, written: string) => {
+      models.counts = { 'page-1.png': { aLayout: 'One row.', bPanels: [
+        { aBox: box(0, 500, 400, 1000), bSeen: 'Two people on a bridge.', cWho: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'], dLines: [], eLeaveOut: false },
+        { aBox: box(0, 0, 400, 480), bSeen: 'She hears it.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [{ aLettering: 'THE BRIDGE IS GONE', bSpeaker: counted, cKind: 'speech', dSpoken: 'The bridge is gone.' }], eLeaveOut: false },
+      ] } };
+      models.script = JSON.stringify({ ...SCRIPT, aSpeakers: [{ aLine: 1, bSpeaker: written }] });
+      return (await (await open()).toFilm()).prompt;
+    };
+    expect(await filmWith('THE BRIDGE GIANT', 'THE BRIDGE GIANT')).toMatch(/THE BRIDGE GIANT \(already heard as the shot opens, off screen, in English\): "The bridge is gone\."/);
+    for (const [counted, written] of [['', 'THE BRIDGE GIANT'], ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'], ['THE BRIDGE GIANT', 'THE RAIN SWORDSWOMAN'], ['THE BRIDGE GIANT', '']]) {
+      expect(await filmWith(counted, written)).toMatch(/THE RAIN SWORDSWOMAN \(already speaking as the shot opens, in English\): "The bridge is gone\."/);
+    }
+  });
+
+  it('films a word of another language that is said the same, and never fails the film for it', async () => {
+    models.reading = JSON.stringify({ ...READING, lettered: 'Japanese', panels: READING.panels.map((panel, index) => (index === 1 ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'OK！', spoken: 'OK！' }] } : panel)) });
+    models.lines = ['OK!'];
+    const run = await open({ pictures: [page(1), page(2)], language: 'ja' });
+    expect((await run.toFilm()).prompt).toContain('"OK！"');
+    expect(models.asks.filter(({ system }) => system.startsWith('You read comic pages'))).toHaveLength(1);
   });
 
   it('has a technique called out as it is lettered', async () => {

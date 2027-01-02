@@ -34,7 +34,7 @@ function open(change: StudioRow = {}) {
   };
 }
 
-beforeEach(() => { vi.clearAllMocks(); recipe.checksFilm.mockReset().mockResolvedValue(FOUND); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('STUDIO_FILM_CHECK', '1'); recipe.checksFilm.mockReset().mockResolvedValue(FOUND); });
 
 describe('the look at a finished film', () => {
   it('is given the film, the pages and what was drawn, by links of their owner\'s, and keeps what it found on the run', async () => {
@@ -101,6 +101,20 @@ describe('the cron\'s part of it', () => {
     expect(wake).toHaveBeenCalledExactlyOnceWith('run-1');
     expect(recipe.checksFilm).not.toHaveBeenCalled();
     expect(await startStudioFilmChecks(run.client, { now: () => NOW, wake: async () => { throw new Error('no'); } })).toEqual({ started: 0 });
+  });
+
+  it('sends nothing of anybody\'s anywhere while it is switched off, not even of a film that waited for it', async () => {
+    for (const value of ['', '0']) {
+      vi.stubEnv('STUDIO_FILM_CHECK', value);
+      const run = open({});
+      expect(await hasStudioFilmsToCheck(run.client, NOW)).toBe(false);
+      const wake = vi.fn(async () => undefined);
+      expect(await startStudioFilmChecks(run.client, { now: () => NOW, wake })).toEqual({ started: 0 });
+      expect(await checkStudioFilm({ client: run.client, runId: 'run-1', lockedBy: 'me', endsAt: NOW + 600_000 }, { now: () => NOW })).toBeNull();
+      expect(wake).not.toHaveBeenCalled();
+      expect(recipe.checksFilm).not.toHaveBeenCalled();
+      expect(run.row().film_check).toEqual({ status: 'pending', tries: 0 });
+    }
   });
 
   it('never takes the job it shares with the runs people wait for down with it', async () => {

@@ -16,6 +16,10 @@ import { wakeStudioWriter } from '@/lib/studio-write-wake';
  *
  * It is made in a server call of its own, the one a part of a write is made in (`studio-write-wake.ts`): the pass that
  * ends the run starts it, and the cron starts it again for a film that is still to be looked at.
+ *
+ * It is switched off unless `STUDIO_FILM_CHECK` is `1`. It sends a person's pictures and their finished film to two AI
+ * models for our own records, while the privacy page and the app's question say that what they give is sent only to make
+ * their result (review of PR 1254): those words are changed before it is switched on.
  */
 
 /** One thing that is wrong with a film. */
@@ -67,6 +71,10 @@ const MOST_STARTED = 1;
 
 export const FILM_CHECK_PENDING: StudioFilmCheckState = { status: 'pending', tries: 0 };
 
+export function isStudioFilmCheckOn(): boolean {
+  return process.env.STUDIO_FILM_CHECK === '1';
+}
+
 type Dependencies = Readonly<{
   now: () => number;
   signMedia: typeof resolveOwnedStoredMediaUrl;
@@ -96,6 +104,7 @@ export async function hasStudioFilmsToCheck(client: SupabaseClient, nowMs: numbe
 }
 
 async function findWaiting(client: SupabaseClient, nowMs: number, limit: number): Promise<Array<{ id: string }>> {
+  if (!isStudioFilmCheckOn()) return [];
   try {
     const { data, error } = await waiting(client, nowMs, limit);
     if (error) throw error;
@@ -157,6 +166,7 @@ export async function checkStudioFilm(
 ): Promise<StudioFilmCheckState | null> {
   const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const { client, runId, lockedBy } = input;
+  if (!isStudioFilmCheckOn()) return null;
   const row = await claim(client, runId, lockedBy, deps.now());
   if (!row) return null;
   const { tries } = row.film_check;

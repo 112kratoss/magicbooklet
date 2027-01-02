@@ -76,7 +76,7 @@ export function isLetteredElsewhere(spoken: string, chosen: MangaLanguageId): bo
 }
 
 /** A line by its letters alone. */
-const lettersOf = (words: string) => words.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const lettersOf = (words: string) => words.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /**
  * Whether a line was copied as it is lettered, where the pages are lettered in another language: "Get behind me!" in a

@@ -112,6 +112,8 @@ export type StudioDrawing = Readonly<{
    * these, by handle, that was made. It is left out when none was. They stand before it in the scene's list.
    */
   from?: readonly string[];
+  /** The one the film is about: with the tick box off, no film is made without it (`MOST_LEAD_REFUSALS`). */
+  isLead?: true;
   /** Drawn from its words alone, with none of the person's pictures: somebody real, who is not drawn as they are. */
   alone?: true;
 }>;

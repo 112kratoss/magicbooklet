@@ -53,9 +53,11 @@ import { getUserOwnedStoredMediaLocation } from '@/lib/storage-ownership';
 import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 import {
   afterFailedDrawing,
+  afterRefusedDrawing,
   FILM_JUDGED_AFTER_MS,
   MOST_DRAWING_BREAKS,
   MOST_DRAWING_REFUSALS,
+  MOST_LEAD_REFUSALS,
   nextAnimeStudioAction,
   rewriteAfterRefusal,
   sortGenerationFailure,
@@ -78,7 +80,7 @@ import {
   type StudioRecipe,
   type StudioRunFailureReason,
 } from '@/lib/studio-recipe';
-import { FILM_CHECK_PENDING, type StudioFilmCheckState } from '@/lib/studio-film-check';
+import { FILM_CHECK_PENDING, isStudioFilmCheckOn, type StudioFilmCheckState } from '@/lib/studio-film-check';
 import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
 import { isStudioTemplateOn } from '@/lib/studio-template-switches';
@@ -154,7 +156,7 @@ type GivenPicture = Readonly<{ url: string; storagePath: string | null }>;
 /** What became of one of the scene's drawings: made, or refused, or broken, so many times so far; and who refused it last. */
 type StudioDrawn = Readonly<{ handle: string; generationId: string | null; refusals?: number; breaks?: number; refusedBy?: 'model' | 'check'; /** The tries that failed, by their creations: none is announced as a failure of the person's. */ lost?: readonly string[] }>;
 /** A drawing with what became of it. */
-type DrawingSoFar = StudioDrawing & Readonly<{ generationId: string | null; refusals: number; breaks: number }>;
+type DrawingSoFar = StudioDrawing & Readonly<{ generationId: string | null; refusals: number; breaks: number; mostRefusals: number }>;
 type WriterCharge = Readonly<{ eventId: string; cost: number; userId: string; remainingCredits: number }>;
 
 export type AnimeStudioRunRow = {
@@ -548,7 +550,7 @@ function tryOf(generation: GenerationRow | undefined, id: string | null): AnimeS
  * priced by a build without them has none, and of a plan dearer than the price only what fits in it. One drawn from
  * another of them (`StudioDrawing.from`) goes with the last of those it could be drawn from.
  */
-function drawingsOf(row: Pick<AnimeStudioRunRow, 'template' | 'scene' | 'quote' | 'drawings'>): DrawingSoFar[] {
+function drawingsOf(row: Pick<AnimeStudioRunRow, 'template' | 'scene' | 'quote' | 'drawings' | 'edit_if_refused'>): DrawingSoFar[] {
   const prices = recipeOf(row).drawings && row.quote?.drawings;
   if (!prices) return [];
   let left = row.quote?.frame ?? 0;
@@ -559,7 +561,10 @@ function drawingsOf(row: Pick<AnimeStudioRunRow, 'template' | 'scene' | 'quote' 
     if (price > left || (drawing.from && all.every((one) => isOver(one) || isGivenUp(one)))) continue;
     left -= price;
     const drawn = row.drawings?.find(({ handle }) => handle === drawing.handle);
-    all.push({ ...drawing, generationId: drawn?.generationId ?? null, refusals: drawn?.refusals ?? 0, breaks: drawn?.breaks ?? 0 });
+    all.push({
+      ...drawing, generationId: drawn?.generationId ?? null, refusals: drawn?.refusals ?? 0, breaks: drawn?.breaks ?? 0,
+      mostRefusals: isNotFilmedWithout(drawing, row) ? MOST_LEAD_REFUSALS : MOST_DRAWING_REFUSALS,
+    });
   }
   return all;
 }
@@ -569,11 +574,18 @@ function drawnFrom(drawing: StudioDrawing | undefined, drawings: ReturnType<type
   return drawing?.from?.flatMap((handle) => drawings.find((drawn) => drawn.handle === handle) ?? [])[0];
 }
 
-function isGivenUp({ generationId, refusals = 0, breaks = 0 }: Omit<StudioDrawn, 'handle'>): boolean {
-  return generationId === null && (refusals >= MOST_DRAWING_REFUSALS || breaks >= MOST_DRAWING_BREAKS);
+/** The main character's sheet, for a person who wants nothing of their scene changed: the run ends when it is refused. */
+function isNotFilmedWithout({ isLead }: StudioDrawing, row: Pick<AnimeStudioRunRow, 'edit_if_refused'>): boolean {
+  return isLead === true && row.edit_if_refused === false;
 }
 
-function isDrawingLeft(drawn: Omit<StudioDrawn, 'handle'>): boolean {
+type DrawingTries = Omit<StudioDrawn, 'handle'> & Pick<DrawingSoFar, 'mostRefusals'>;
+
+function isGivenUp({ generationId, refusals = 0, breaks = 0, mostRefusals }: DrawingTries): boolean {
+  return generationId === null && (refusals >= mostRefusals || breaks >= MOST_DRAWING_BREAKS);
+}
+
+function isDrawingLeft(drawn: DrawingTries): boolean {
   return drawn.generationId === null && !isGivenUp(drawn);
 }
 
@@ -615,6 +627,7 @@ function filmsPhoto(scene: Pick<AnimeStudioScene, 'photographed' | 'withoutPictu
 
 export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): AnimeStudioRunState {
   const drawings = drawingsOf(row);
+  const next = drawings.find(isDrawingLeft);
   // The link of what is under way is cleared with the creation it names.
   const underWay = (step: AnimeStudioStep, id: string | null) => (
     tryOf(generations.get(id ?? ''), id ?? (row.status === (step === 'frame' ? 'drawing' : 'filming') ? row.started_generation_id ?? null : null))
@@ -635,7 +648,8 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     ...(recipeOf(row).drawings ? {
       drawingsLeft: drawings.filter(isDrawingLeft).length,
       drawingsMade: drawings.filter(({ generationId }) => generationId !== null).length,
-      drawingBreaks: drawings.find(isDrawingLeft)?.breaks ?? 0,
+      drawingBreaks: next?.breaks ?? 0,
+      ...(next && isNotFilmedWithout(next, row) ? { drawingTriesLeft: next.mostRefusals - next.refusals } : {}),
     } : {}),
     // Once the pictures are left out, what the film opens on was drawn from words.
     ...(filmsPhoto(row.scene) ? { photographed: true } : {}),
@@ -725,7 +739,7 @@ function drawingTold(row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>, 
     told: drawing.told,
     isAskedAgain: drawing.refusals + drawing.breaks > 0,
     aspectRatio: drawings.kinds[drawing.kind].aspectRatio,
-    ...(now?.generationId === null ? { failed: { by: (now.breaks ?? 0) > drawing.breaks ? 'break' : now.refusedBy ?? 'model', isLeftOut: isGivenUp(now) } } : {}),
+    ...(now?.generationId === null ? { failed: { by: (now.breaks ?? 0) > drawing.breaks ? 'break' : now.refusedBy ?? 'model', isLeftOut: isGivenUp({ ...now, mostRefusals: drawing.mostRefusals }) } } : {}),
   };
 }
 
@@ -1265,7 +1279,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
       case 'prompt_gate':
       case 'content_filter':
       case 'real_person': {
-        if (drawing) return await perform(context, current, { type: 'drawingFailed', refusedBy: sort === 'prompt_gate' ? 'check' : 'model' }, generations);
+        if (drawing) return await perform(context, current, afterRefusedDrawing(toMachineState(current, generations), sort === 'prompt_gate' ? 'check' : 'model'), generations);
         const rewrite = rewriteAfterRefusal(toMachineState(current, generations), step, sort);
         if (!rewrite) return { patch: failPatch(context, 'refused'), continue: false };
         return { patch: { pending_rewrite: rewrite, status: 'writing', [tryField]: tryNumber + 1, ...NOT_WAITING }, continue: true };
@@ -1313,7 +1327,7 @@ async function perform(context: PassContext, row: AnimeStudioRunRow, action: Ani
       return {
         patch: {
           ...settled, status: 'succeeded', finished_at: new Date(context.deps.now()).toISOString(), pending_rewrite: null,
-          ...(recipeOf(row).checksFilm ? { film_check: FILM_CHECK_PENDING } : {}),
+          ...(recipeOf(row).checksFilm && isStudioFilmCheckOn() ? { film_check: FILM_CHECK_PENDING } : {}),
         },
         continue: false,
       };

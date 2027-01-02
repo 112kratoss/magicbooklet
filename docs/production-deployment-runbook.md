@@ -18,8 +18,9 @@ Last updated: 2026-08-10
   with `CRON_SECRET` at `NEXT_PUBLIC_SITE_URL` (`src/lib/studio-write-wake.ts`), and each
   part wakes the next. With either of the two missing, or when the wake fails
   (`anime_studio_writer_call_not_started` in the logs), the pass that found the write due
-  makes it in its own time, as before. For a finished Manga to anime film the same call looks
-  at it against its pages instead (`src/lib/studio-film-check.ts`): what is wrong is kept in
+  makes it in its own time, as before. With `STUDIO_FILM_CHECK=1` (off until the privacy
+  page and the app's AI data question cover it), the same call looks at a finished Manga to
+  anime film against its pages instead (`src/lib/studio-film-check.ts`): what is wrong is kept in
   `anime_studio_runs.film_check` and logged as `studio_film_checked`, and nothing is made or
   charged again. The pass that ends the run wakes it, and the backend-jobs cron wakes one
   that is still to be made, one film a pass and three tries at the most.

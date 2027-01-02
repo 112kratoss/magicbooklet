@@ -34,6 +34,11 @@ export const FILM_JUDGED_AFTER_MS = 60_000;
  */
 export const MOST_DRAWING_REFUSALS = 2;
 /**
+ * The main character's, for a person who took the tick box off: asked for, then three times more, and then the run ends
+ * (owner, 2027-01-02: "retry 3 times then stop"). A film without it is not the one they asked for.
+ */
+export const MOST_LEAD_REFUSALS = 4;
+/**
  * And when it breaks: each has sends of its own, for a run may draw eight, and one that never comes must not take
  * with it the others, which are made and paid for (PR 1254's review).
  */
@@ -82,6 +87,8 @@ export type AnimeStudioRunState = Readonly<{
   drawingsMade?: number;
   /** How often the one being drawn has broken before this try. */
   drawingBreaks?: number;
+  /** Set for one the run ends without: how often it may still be refused, this try too, until it does. */
+  drawingTriesLeft?: number;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -247,15 +254,21 @@ function afterFailedTry(
 
 /**
  * What becomes of a picture of the template's own that was not made: asked for again, or left out. The run ends only
- * while it has none at all: then it is the image service that is down, and nothing but the script is paid for.
+ * for one it is not filmed without (`drawingTriesLeft`), and while it has none at all: then it is the image service that
+ * is down, and nothing but the script is paid for.
  */
 export function afterFailedDrawing(
-  { drawingsMade = 0, drawingBreaks = 0 }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks'>,
+  { drawingsMade = 0, drawingBreaks = 0, drawingTriesLeft }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks' | 'drawingTriesLeft'>,
   errorMessage: string | null | undefined,
 ): AnimeStudioAction {
   const refusedBy = errorMessage === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : providerRefusalKind(errorMessage) ? 'model' : null;
-  if (refusedBy) return { type: 'drawingFailed', refusedBy };
+  if (refusedBy) return afterRefusedDrawing({ drawingTriesLeft }, refusedBy);
   return drawingsMade === 0 && drawingBreaks + 1 >= MOST_DRAWING_BREAKS ? { type: 'fail', reason: 'provider' } : { type: 'drawingFailed' };
+}
+
+/** And of one that was refused, by the image model or by our own check. */
+export function afterRefusedDrawing({ drawingTriesLeft = Infinity }: Pick<AnimeStudioRunState, 'drawingTriesLeft'>, refusedBy: 'model' | 'check'): AnimeStudioAction {
+  return drawingTriesLeft <= 1 ? { type: 'fail', reason: 'refused' } : { type: 'drawingFailed', refusedBy };
 }
 
 /** The next thing to do for a run that draws its template's pictures, one after another. */
