@@ -274,8 +274,6 @@ const nextConfig: NextConfig = {
     ...Object.fromEntries(SHARP_ROUTES.map((route) => [route, SHARP_TRACE])),
     "/api/cron/backend-jobs": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/generation-completions": [...FFMPEG_TRACE, ...SHARP_TRACE],
-    // Draws a layout's clip and encodes it with ffmpeg, its two stills with sharp.
-    "/api/cron/layout-export-draw": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/media-preview-repair": [...FFMPEG_TRACE, ...SHARP_TRACE],
     // Reads stills out of a finished film to hold it against its pages (film-frames.ts).
     "/api/cron/studio-write": [...FFMPEG_TRACE, ...SHARP_TRACE],

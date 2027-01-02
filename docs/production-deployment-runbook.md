@@ -106,11 +106,6 @@ Optional alert delivery can be enabled with `BACKEND_ALERT_DELIVERY_URL`, plus o
 (`/api/mcp` and its posting-only form, `/api/mcp/posts`): `1` answers every call 503 with `Retry-After` before any token is
 read. Leave it unset; see `docs/mcp-server-operations.md`.
 
-`LAYOUT_SERVER_CLIPS_DISABLED` is the optional switch for the layout clips this server draws for an
-agent (`/api/cron/layout-export-draw`): `1` leaves every clip an agent asks for to the creator's own
-open Layout Studio, and the agent is told to have it opened. Leave it unset; see "The kill switch"
-in `docs/mcp-server-operations.md`.
-
 `EDIT_SERVER_FILMS_DISABLED` is the optional switch for the films of video edits this server makes for an
 agent (`/api/cron/video-edit-film`): `1` refuses new ones and begins no run, and the editor's own Export goes
 on. Leave it unset; see "The kill switch" in `docs/mcp-server-operations.md`. That route alone ships the
@@ -1183,8 +1178,6 @@ select generation_id, public.settle_generation_start_failed(
 ) from public.generation_queued_submissions;
 select count(*) from public.generation_queued_submissions;
 ```
-
-**Rolling back past the fights told beat by beat (Layout Studio).** A build from before them refuses every edit of a layout that has a new fight, and draws it wrongly. Nothing stored is lost, but reloading the page does not help while the old build is live: roll forward with a fix instead (`docs/mcp-server-operations.md`, "After a release that adds a field to the layout document").
 
 ### Database Recovery
 

@@ -231,16 +231,6 @@ const REGISTERED_ROUTES = [
   '/api/workflow-canvases/[id]/assistant/messages',
   '/api/workflow-canvases/[id]/assistant/proposals/[proposalId]/apply',
   '/api/workflow-canvases/[id]/assistant/proposals/[proposalId]/discard',
-  // Layout Studio: a creator's 3D layouts, their history and the clips exported from them.
-  // Signed-in accounts only at first (plan decision 8), and nothing here but the assistant spends a credit.
-  '/api/layouts',
-  '/api/layouts/[id]',
-  '/api/layouts/[id]/history',
-  '/api/layouts/[id]/history/[entryId]/restore',
-  '/api/layouts/[id]/exports',
-  // The layout assistant: the one layout route that spends credits, by use (layout-assistant.ts).
-  '/api/layouts/[id]/assistant',
-  '/api/layouts/[id]/export-requests/[requestId]',
   // The video editor: a creator's edits. Its shots are filmed through /api/generations.
   '/api/edits',
   // The voices and sounds an edit has made: the one edit route that spends credits.
@@ -383,8 +373,6 @@ const SERVICE_ROUTES = [
   '/api/cron/generation-completions',
   '/api/cron/generation-model-verification',
   '/api/cron/kie-account-balance',
-  // No scheduled job: request_layout_export wakes it for the one clip it names.
-  '/api/cron/layout-export-draw',
   '/api/cron/media-preview-repair',
   '/api/cron/media-upload-reclaim',
   '/api/cron/mobile-push-receipts',

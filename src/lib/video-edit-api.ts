@@ -1,5 +1,5 @@
 /** `/api/edits` from the browser, with the page's session. */
-import type { LayoutFetch } from './layout-session-fetch';
+import type { PageFetch } from './page-session-fetch';
 import { readJsonResponse } from './read-json-response';
 import { videoEditTextBytes, type VideoEditDoc } from './video-edit-doc';
 import type { EditSoundAsk, EditSoundPrices } from './video-edit-made-sounds';
@@ -56,7 +56,7 @@ export async function inTime<T>(most: number, work: (signal: AbortSignal) => Pro
   }
 }
 
-export function createEditApi(send: LayoutFetch): EditApi {
+export function createEditApi(send: PageFetch): EditApi {
   const ask = async <Body>(path: string, init?: RequestInit, most = MOST_MS): Promise<EditApiAnswer<Body>> => {
     try {
       return await inTime(most, async (signal) => {

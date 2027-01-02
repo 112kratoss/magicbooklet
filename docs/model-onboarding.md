@@ -135,8 +135,7 @@ Only when it applies:
 | The model joins the GPT Image 2.5 family | `src/lib/models.ts` | `isGptImage25ModelId` |
 | The model joins the Seedance 2 family | `ugc-mobile/lib/model-catalog/seedance-assets.ts` (shared; `src/lib/seedance-assets.ts` re-exports it) | `isSeedance2VideoModelId` |
 | Reference clips or audio have a length cap | `src/lib/generation-model-catalog.ts` | `referenceAssetCapSeconds` |
-| It takes reference clips: the words it reads one by ("Video 1", "Video1"), which the start writes in place of the creator's @handle and which make its slots `supportsNaming` | `ugc-mobile/lib/layout-reference/layout-reference.ts` | `LAYOUT_GRAMMAR_BY_MODEL` |
-| It takes reference tracks and no clip: the same words for a track (`reference-media-names.test.ts` fails until every model that takes either has them) | `src/lib/reference-media-names.ts` | `TRACK_ONLY_GRAMMAR` |
+| It takes reference clips or tracks: the words it reads one by ("Video 1", "Video1"), which the start writes in place of the creator's @handle and which make its slots `supportsNaming` (`reference-media-names.test.ts` fails until every model that takes either has them) | `src/lib/reference-media-names.ts` | `REFERENCE_GRAMMAR_BY_MODEL` |
 
 - **Image request body.** When the body is settings mapped to fields, reference images as one URL
   array, and a text or reference variant, give the model a `KIE_TASK_IMAGE_ADAPTER_CONFIGS` entry.

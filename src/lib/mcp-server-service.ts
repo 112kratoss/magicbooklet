@@ -44,9 +44,7 @@ import {
 } from '@/lib/agent-upload-publish-request';
 import {
   AGENT_PUBLISH_RECORD_CODES,
-  countAgentLayoutExportRequestsSince,
   countAgentPublicPublishesSince,
-  hasOtherAgentChangedLayoutsSince,
   nextUtcMidnight,
   startOfUtcDay,
   sumAgentSpendSince,
@@ -67,14 +65,7 @@ import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
-import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
-import type { drawLayoutPictures } from '@/lib/layout-pictures';
-import { chooseLayoutClipDrawer, isLayoutClipThisServers, wakeLayoutClipDrawing } from '@/lib/layout-server-clip';
-import type { LayoutDoc } from '@/lib/layout-doc-limits';
-import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
-import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
 import { MCP_EDIT_INSTRUCTIONS, MCP_EDIT_TOOLS } from '@/lib/mcp-edit-tools';
-import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
 import { isValidElementHandle } from '@/lib/image-elements';
@@ -148,7 +139,7 @@ import { RECIPE_TITLE_MIN_LENGTH } from '../../ugc-mobile/lib/post-publish-polic
  */
 
 export const MCP_SERVER_NAME = 'magicbooklet';
-export const MCP_SERVER_VERSION = '1.6.0';
+export const MCP_SERVER_VERSION = '1.7.0';
 
 /**
  * The route's own limit (`maxDuration` in `src/app/api/mcp/route.ts`, which Next reads as a
@@ -228,13 +219,6 @@ export type McpToolName =
   | 'get_post'
   | 'delete_post'
   | 'enhance_prompt'
-  | 'list_layout_assets'
-  | 'list_layouts'
-  | 'create_layout'
-  | 'get_layout'
-  | 'edit_layout'
-  | 'request_layout_export'
-  | 'get_layout_export'
   | 'list_edits'
   | 'create_edit'
   | 'get_edit'
@@ -288,28 +272,6 @@ export type McpToolServices = {
   countAgentPublicPublishesSince: typeof countAgentPublicPublishesSince;
   /** The credits agents spent for the account since the day began: the daily spend cap's count. */
   sumAgentSpendSince: typeof sumAgentSpendSince;
-  /** Whether another agent changed the account's layouts lately: whether an edit may join the one before. */
-  hasOtherAgentChangedLayoutsSince: typeof hasOtherAgentChangedLayoutsSince;
-  /** The creator's 3D layouts, read and written as the studio's routes do (`mcp-layout-tools.ts`). */
-  listLayoutProjects: typeof listLayoutProjects;
-  readLayoutProject: typeof readLayoutProject;
-  createLayoutFromOps: typeof createLayoutFromOps;
-  editLayoutWithOps: typeof editLayoutWithOps;
-  /** A layout's shots drawn for the answer; loaded when first asked for, since it brings three.js. */
-  drawLayoutPictures: typeof drawLayoutPictures;
-  /** Clips of a layout an agent asks for (`layout-export-request-service.ts`). */
-  requestLayoutExport: typeof requestLayoutExport;
-  /** The day's clips agents asked for, for the account: the count a deleted layout takes nothing from. */
-  countAgentLayoutExportRequestsSince: typeof countAgentLayoutExportRequestsSince;
-  /** Whether this server draws that clip or an open studio must, and the start of its drawing (`layout-server-clip.ts`). */
-  chooseLayoutClipDrawer: typeof chooseLayoutClipDrawer;
-  wakeLayoutClipDrawing: typeof wakeLayoutClipDrawing;
-  /** Whether a request that waits is this server's to draw. */
-  isLayoutClipThisServers: typeof isLayoutClipThisServers;
-  /** From a few frames drawn now; loaded when first asked for, as the pictures are. */
-  estimateLayoutClipMs: (doc: LayoutDoc, shotId: string) => Promise<number>;
-  readLayoutExportRequest: typeof readLayoutExportRequest;
-  readRequestedLayoutClip: typeof readRequestedLayoutClip;
   /** The creator's video edits, read and written as the editor's routes do (`mcp-edit-tools.ts`). */
   listVideoEdits: typeof listVideoEdits;
   readEditForAgent: typeof readEditForAgent;
@@ -447,20 +409,6 @@ export function defaultMcpToolServices(): McpToolServices {
     readCreationForPublish,
     countAgentPublicPublishesSince,
     sumAgentSpendSince,
-    hasOtherAgentChangedLayoutsSince,
-    listLayoutProjects,
-    readLayoutProject,
-    createLayoutFromOps,
-    editLayoutWithOps,
-    drawLayoutPictures: async (...asked) => (await import('@/lib/layout-pictures')).drawLayoutPictures(...asked),
-    requestLayoutExport,
-    countAgentLayoutExportRequestsSince,
-    chooseLayoutClipDrawer,
-    wakeLayoutClipDrawing,
-    isLayoutClipThisServers,
-    estimateLayoutClipMs: async (doc, shotId) => (await import('@/lib/layout-clip-render')).estimateLayoutClipMs(doc, shotId),
-    readLayoutExportRequest,
-    readRequestedLayoutClip,
     listVideoEdits,
     readEditForAgent,
     createEditFromOps,
@@ -2946,14 +2894,13 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   getPostTool,
   deletePostTool,
   enhancePromptTool,
-  ...MCP_LAYOUT_TOOLS,
   ...MCP_EDIT_TOOLS,
 ];
 
 /**
  * The posting-only server's tools (`mcp-surfaces.ts`): staging a file, publishing, reading and
  * deleting a post, and listing the creator's creations. No tool here starts a run, prices one,
- * reads the model catalog, enhances a prompt or touches a layout or an edit, so nothing on that server
+ * reads the model catalog, enhances a prompt or touches an edit, so nothing on that server
  * generates media or spends a credit; `mcp-server-service.test.ts` holds the list to that.
  */
 export const MCP_POSTS_TOOL_NAMES: ReadonlyArray<McpToolName> = [
@@ -2994,7 +2941,6 @@ export const MCP_SERVER_INSTRUCTIONS = [
   'Every run spends the creator\'s credits; a failed run refunds them. Never promise a result before get_generation says succeeded.',
   `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} of a creator\'s credits per UTC day, all connected apps together; past that create_media and enhance_prompt answer RATE_LIMITED with reset_at.`,
   UNTRUSTED_POST_TEXT_INSTRUCTION,
-  MCP_LAYOUT_INSTRUCTIONS,
   MCP_EDIT_INSTRUCTIONS,
 ].join(' ');
 

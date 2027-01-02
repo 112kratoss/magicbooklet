@@ -449,7 +449,7 @@ export function newVideoEditItemId(letter: 's' | 'l' | 't' | 'm', now: number = 
   return `${letter}${now.toString(36)}${made.toString(36).padStart(2, '0')}${tail}`.slice(0, 24);
 }
 
-/** Half of a character that is written with two: the database takes none (layout-doc-limits.ts). */
+/** Half of a character that is written with two: the database takes none. */
 const HALF = /\p{Surrogate}/u;
 
 /** Plain words of a length: no control characters but a line break where one is allowed, and no half of a character. */

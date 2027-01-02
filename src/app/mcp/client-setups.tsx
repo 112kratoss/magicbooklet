@@ -26,7 +26,6 @@ import { Code, type SetupStep } from './setup-parts';
 export const PLUGIN_SKILLS = [
   { name: 'post', does: 'Posts what you just made, with Magic Booklet or any other tool.' },
   { name: 'create-ugc-ad', does: 'Takes a UGC ad from a short brief to the finished video or image.' },
-  { name: 'stage-a-shot', does: 'Stages a shot in 3D, so you can see it move before you film it.' },
   { name: 'publish-creation', does: 'Publishes something from your library.' },
   { name: 'post-outside-media', does: 'Posts pictures and clips made elsewhere.' },
   { name: 'share-a-skill', does: 'Shares a skill, a prompt or a guide as a text post.' },
@@ -63,7 +62,7 @@ function OpenApp({ href, children }: { href: string; children: ReactNode }) {
 
 function skillList(): SetupMore {
   return {
-    title: 'What the six skills do',
+    title: 'What the five skills do',
     text: (
       <span className="block space-y-2">
         {PLUGIN_SKILLS.map((skill) => (
@@ -150,7 +149,7 @@ export function clientSetup(surface: McpClientSurface, clientId: string): Client
             code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' },
           },
           {
-            text: 'Install the plugin. It brings the server and six ready-made skills.',
+            text: 'Install the plugin. It brings the server and five ready-made skills.',
             code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' },
           },
           {
@@ -190,7 +189,7 @@ export function clientSetup(surface: McpClientSurface, clientId: string): Client
             code: { value: MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the Codex marketplace command' },
           },
           {
-            text: 'Install the plugin. It brings the server and six ready-made skills.',
+            text: 'Install the plugin. It brings the server and five ready-made skills.',
             code: { value: MCP_CODEX_PLUGIN_INSTALL_COMMAND, label: 'the Codex plugin install command' },
           },
           {
@@ -239,7 +238,7 @@ export function clientSetup(surface: McpClientSurface, clientId: string): Client
             // Cursor has no plugin of ours, so the skills come by themselves and use the server above.
             text: (
               <>
-                Add the six ready-made skills: run this in a project, or add <Code>-g</Code> to it to have them in every
+                Add the five ready-made skills: run this in a project, or add <Code>-g</Code> to it to have them in every
                 project.
               </>
             ),

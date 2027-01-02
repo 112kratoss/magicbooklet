@@ -37,7 +37,7 @@ type AnySchema = z.ZodObject<z.ZodRawShape>;
 const defineTool = <Schema extends AnySchema>(definition: McpToolDefinition<Schema>): McpToolDefinition => definition;
 
 const EDIT_ID = z.uuid().describe('The edit_id create_edit or list_edits gave.');
-/** As a layout's key is written out, and for its reason: no all-zero UUID to copy (`mcp-layout-tools.ts`). */
+/** A key is written out with no all-zero UUID beside it for an agent to copy. */
 const CREATE_KEY = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/u, 'a UUID');
 const TITLE = z.string().trim().refine((value) => isVideoEditText(value, VIDEO_EDIT_LIMITS.nameLength), `1 to ${VIDEO_EDIT_LIMITS.nameLength} characters of plain text`);
 /** Operations as the tool list has them: a name, and fields the server's own reader judges. */

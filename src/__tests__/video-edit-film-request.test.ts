@@ -10,7 +10,7 @@ import { FilmFileMissing, FilmStorageAway, type FilmCreations, type FilmCreation
 import { openFilmFiles } from '@/lib/video-edit-film-storage';
 import { stockSource, type VideoEditDoc, type VideoEditSource } from '@/lib/video-edit-doc';
 
-import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
+import { fakeSupabase } from './fixtures/fake-supabase';
 import { creationId, editOf } from './video-edit-test-support';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendEvent: vi.fn(), logBackendInfo: vi.fn(), logBackendWarning: vi.fn() }));

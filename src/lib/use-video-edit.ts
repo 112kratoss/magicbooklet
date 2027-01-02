@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 
-import type { LayoutSessionFetch } from './layout-session-fetch';
+import type { PageSessionFetch } from './page-session-fetch';
 import type { EditApi } from './video-edit-api';
 import { sourceKey, type VideoEditDoc, type VideoEditSource } from './video-edit-doc';
 import type { EditFiles } from './video-edit-files';
@@ -30,7 +30,7 @@ export interface EditRoom {
   filming: EditFilming;
   making: EditMaking;
   api: EditApi;
-  requests: LayoutSessionFetch;
+  requests: PageSessionFetch;
   /** The page's own family of letters, by the name its stylesheet gives it: what words are drawn in. */
   siteFamily: string;
   /** A document from before its clips were read, with what has been read of them since: how long each is, and the film's rate. */

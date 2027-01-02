@@ -1,5 +1,4 @@
 import { isValidElementHandle } from '@/lib/image-elements';
-import { layoutGrammarForModel, type LayoutGrammar } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 
 /**
  * What each video model calls its reference clips and tracks in a prompt.
@@ -9,16 +8,49 @@ import { layoutGrammarForModel, type LayoutGrammar } from '../../ugc-mobile/lib/
  * start writes the model's own name where the prompt mentions the handle, as it does for the
  * pictures of Kling 4.0 (kling-4-prompt.ts) and Muse (muse-prompt.ts).
  *
- * A clip's name is written in the grammar its layout lines use (`LAYOUT_GRAMMAR_BY_MODEL`), so a
- * model has one way of naming "Video 1". Sources: happywan.md and wan-3-0.md (Image1 / Video1 /
+ * Each name is as the model's prompt-enhancer playbook writes attachments
+ * (`src/lib/prompt-enhancer-playbooks.ts`). Sources: happywan.md and wan-3-0.md (Image1 / Video1 /
  * Audio1), Kie's wan/2-7-r2v page ("video 1"), MiniMax's own H3 reference guide (Video N and
  * Audio N, each kind numbered on its own), and the playbooks for Seedance and MAGI-2.
  */
+type ReferenceGrammar =
+  /** "Video 1": the Seedance family, MAGI-2 and MiniMax H3 name files by kind and place in the upload order. */
+  | 'numbered'
+  /** "Video1": Wan 3.0 and HappyWan read positional names with no space. */
+  | 'joined'
+  /** "video 1": Wan 2.7 addresses assets positionally in lower case. */
+  | 'lowercase'
+  /** By role, with no number: Gemini Omni takes one clip and refers to attachments by role. */
+  | 'role';
 
-/** Models that take reference tracks and no clip, which the layout list, one of clip models, leaves out. */
-const TRACK_ONLY_GRAMMAR: Readonly<Record<string, LayoutGrammar>> = {
-  'happywan-prime': 'joined',
+/**
+ * Every model that takes reference clips or tracks, with its grammar. Kling 3.0 Cinematic is not
+ * here: its clips are named video elements. `reference-media-names.test.ts` fails for a model that
+ * is missing.
+ */
+const REFERENCE_GRAMMAR_BY_MODEL: Readonly<Record<string, ReferenceGrammar>> = {
+  'seedance-2': 'numbered',
+  'seedance-2-fast': 'numbered',
+  'seedance-2-mini': 'numbered',
+  'seedance-2-5': 'numbered',
+  // Takes tracks and no clip.
   'seedance-2-5-flash': 'numbered',
+  // Seedance 2.5's request and prompt guide field for field (2026-12-22).
+  'seedance-2-6': 'numbered',
+  // Seedance 2.6's request with fewer references.
+  'seedance-2-6-flash': 'numbered',
+  'wan-3.0': 'joined',
+  'wan-3.0-prime': 'joined',
+  'happywan': 'joined',
+  // Takes tracks and no clip.
+  'happywan-prime': 'joined',
+  'wan-2.7': 'lowercase',
+  'minimax-h3': 'numbered',
+  'gemini-omni-video': 'role',
+  'gemini-omni-1.1-flash': 'role',
+  // Each kind numbered on its own, "Video 1" and "Image 1", as Runware's guide to the model writes
+  // them (docs/model-api-references/magi-2.md).
+  'magi-2': 'numbered',
 };
 
 /**
@@ -27,10 +59,9 @@ const TRACK_ONLY_GRAMMAR: Readonly<Record<string, LayoutGrammar>> = {
  * which it reads by their own @names.
  */
 export function referenceMediaName(modelId: string, kind: 'video' | 'audio', place: number): string | null {
-  const grammar = layoutGrammarForModel(modelId) ?? TRACK_ONLY_GRAMMAR[modelId] ?? null;
+  const grammar = Object.hasOwn(REFERENCE_GRAMMAR_BY_MODEL, modelId) ? REFERENCE_GRAMMAR_BY_MODEL[modelId] : null;
   switch (grammar) {
     case 'numbered':
-    case 'controls':
       return `${kind === 'video' ? 'Video' : 'Audio'} ${place}`;
     case 'joined':
       return `${kind === 'video' ? 'Video' : 'Audio'}${place}`;

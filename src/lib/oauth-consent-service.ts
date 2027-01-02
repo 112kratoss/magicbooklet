@@ -35,10 +35,6 @@ export const AGENT_ACCESS = [
     detail: 'Your library, with its prompts, settings and links. Nothing of anyone else\'s.',
   },
   {
-    title: 'Build and edit your 3D layouts',
-    detail: 'Make layouts in Layout Studio, and read and change the ones you have. They stay private to your account, and none of it spends credits.',
-  },
-  {
     title: 'Make and change your video edits',
     detail: 'Join your clips into films in the video editor, read and change the edits you have, and make their films, which are kept in your library. They stay private to your account, and none of it spends credits.',
   },

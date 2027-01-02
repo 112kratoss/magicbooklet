@@ -7,8 +7,7 @@ import { describe, expect, it } from 'vitest';
 // The video editor's player, row and panels, and the encoder that writes its films, are code no
 // other page uses. The editor rides in one chunk that only /create-edit fetches, and only once an
 // edit is opened (EditEntry.tsx); the encoder (Mediabunny) rides in a second, behind
-// lib/video-edit-media.ts. This holds both in source, as layout-studio-lazy-boundary.test.ts does
-// for the 3D studio.
+// lib/video-edit-media.ts. This holds both in source.
 const SRC = path.join(process.cwd(), 'src');
 const EDITOR = path.join(SRC, 'app/create-edit');
 const ENTRY = path.join(EDITOR, 'EditEntry.tsx');
@@ -109,6 +108,11 @@ describe("the video editor's lazy boundary", () => {
     expect(lazily.map(relative).every(isEditorCode)).toBe(true);
     expect(closureOf([path.join(EDITOR, 'EditEditor.tsx')]).packages).not.toContain('mediabunny');
     expect(importsOf(path.join(SRC, MEDIA)).runtime).toContain('mediabunny');
+    // And two of the server's, which read a film's files: no page can hold them.
+    const readers = ['lib/video-edit-film-files.ts', 'lib/video-edit-film-sources.ts'];
+    const users = sourcesUnder(SRC).filter((file) => [...importsOf(file).runtime, ...importsOf(file).dynamic].includes('mediabunny'));
+    expect(users.map(relative).sort()).toEqual([...readers, MEDIA]);
+    for (const file of readers) expect(importsOf(path.join(SRC, file)).runtime, file).toContain('server-only');
   });
 
   it('has its films made on the server by files no page can hold, and only the film’s own route loads the canvas', () => {

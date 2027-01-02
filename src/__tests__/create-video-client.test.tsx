@@ -32,7 +32,6 @@ import { supabase } from '@/lib/supabase';
 import { TemporaryMediaReadUrlError } from '@/lib/temporary-media-upload';
 // What the server quotes when it starts a run: for "the price of the run the page sends".
 import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
-import { layoutRoleLines, withLayoutBlock } from '../../ugc-mobile/lib/layout-reference/layout-reference';
 import { quoteStandIn } from './fixtures/web-quote-stand-in';
 import { priceListStandIn, pricedBy } from './fixtures/quote-prices-stand-in';
 import { chooseSetting as chooseAspectRatio, costShown, generateButton, openSettings, queryGenerateButton } from './fixtures/creator-column-bar';
@@ -1488,23 +1487,6 @@ describe('CreateVideoClient Kling video elements', () => {
           // Kept as they now read, so the next visit has them so too.
           await waitFor(() => expect(setPersistedMediaRecordsMock.mock.calls.filter(([key]) => key === 'create-video:reference-videos:user-1').at(-1)?.[1].map((record) => record.handle)).toEqual([clips]));
           expect(setPersistedImageElementRecordsMock.mock.calls.at(-1)?.[1].map((record) => record.handle) ?? ['@dance']).toEqual([pictures]);
-        });
-
-        it('keeps a clip marked as the layout first and the only one, with its lines in the prompt', async () => {
-          const answerSaved = holdSavedReferences();
-          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
-          await KINDS.clip.pick(view.container);
-          fireEvent.click(await screen.findByRole('button', { name: 'Use as layout: Video reference 1' }));
-          await screen.findByRole('button', { name: 'Unmark layout: Video reference 1' });
-          const lines = (promptField() as HTMLTextAreaElement).value;
-          expect(lines).not.toBe('');
-
-          await answerSaved({ clips: savedClips('Harbour', 'Pier').map((clip, index) => (index === 0 ? { ...clip, role: 'layout' as const } : clip)) });
-
-          expect(shown()).toEqual(['Video reference 1', 'Harbour', 'Pier']);
-          expect(screen.getAllByRole('button', { name: /^Unmark layout/ })).toHaveLength(1);
-          expect(promptField()).toHaveValue(lines);
-          expect(setPersistedMediaRecordsMock.mock.calls.at(-1)?.[1].map((record) => record.role ?? null)).toEqual(['layout', null, null]);
         });
 
         it.each([
@@ -3935,7 +3917,7 @@ describe('CreateVideoClient Kling video elements', () => {
             ...(answer.owner ? { inputMedia: [] } : {}),
           });
           render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
-          await screen.findByRole('button', { name: `Use as layout: ${answer.clips[0].label}` });
+          await screen.findByRole('button', { name: `Remove ${answer.clips[0].label}` });
           fireEvent.click(generateButton());
           await waitFor(() => expect(postedRun()).toBeDefined());
           return (postedRun().inputs as Array<{ slot: string; label: string; url: string; assetId?: string | null }>)
@@ -3973,74 +3955,6 @@ describe('CreateVideoClient Kling video elements', () => {
           expect(await sentClips({
             owner: false, clips: [clip('first'), clip('second')], assets: [prepared('asset-first'), prepared('asset-second')],
           })).toEqual([['first', true, 'asset-first'], ['second', true, 'asset-second']]);
-        });
-      });
-
-      // The layout role (owner, 2026-12-20). Its rules have unit tests of their own
-      // (`creator-layout-reference.test.ts`, `use-remix-source-read.test.tsx`): these hold the page to them.
-      describe('of a layout run, or with a clip marked as the layout', () => {
-        const WORDS = 'A courier runs through a night market, handheld.';
-        const LINES = layoutRoleLines('numbered');
-
-        // The answer leaves out a clip that was never kept, so a run's second clip can come first in it.
-        it.each([
-          ['Seedance 2.5', 'seedance-2-5', 'numbered'],
-          ['Wan 2.7', 'wan-2.7', 'lowercase'],
-        ] as const)('marks a %s run’s first clip by its place in the run, and no other clip', async (_name, model, grammar) => {
-          const prompt = withLayoutBlock(WORDS, grammar);
-          const run = (runPlace: number) => referenceRun(model, { prompt, video: { elements: [], referenceVideos: [{ ...CLIP, runPlace }] } });
-
-          const second = renderRemix(run(1));
-          expect(await screen.findByRole('button', { name: 'Use as layout: Camera move' })).toBeInTheDocument();
-          expect(promptBox()).toHaveValue(WORDS);
-          second.unmount();
-
-          renderRemix(run(0));
-          expect(await screen.findByRole('button', { name: 'Unmark layout: Camera move' })).toBeInTheDocument();
-          expect(promptBox()).toHaveValue(prompt);
-        });
-
-        /** A form whose remix has not answered, on a model the creator picked, their own clip marked as its layout. */
-        async function markWhileItLoads() {
-          modelCatalogState.summaries = [{ id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Test multimodal video model' }];
-          let release: () => void = () => undefined;
-          stubRemix(
-            referenceRun('seedance-2-5', { prompt: WORDS, video: { elements: [], referenceVideos: [{ ...CLIP, runPlace: 0 }] } }),
-            { hold: new Promise<void>((resolve) => { release = resolve; }) },
-          );
-          const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
-          await waitFor(() => expect(remixReads()).toHaveLength(1));
-          chooseModel(view.container, 'Seedance 2.5');
-          await chooseInputs('References');
-          fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="file"][accept="video/*"]')!, {
-            target: { files: [new File(['video'], 'blocking.mp4', { type: 'video/mp4' })] },
-          });
-          fireEvent.click(await screen.findByRole('button', { name: 'Use as layout: Video reference 1' }));
-          await waitFor(() => expect(promptBox()).toHaveValue(`${LINES}\n\n`));
-          return {
-            /** The remix answers, and its own clip joins the creator's. */
-            answer: async () => {
-              await act(async () => release());
-              expect(await screen.findByRole('button', { name: 'Use as layout: Camera move' })).toBeInTheDocument();
-              expect(screen.getByRole('button', { name: 'Unmark layout: Video reference 1' })).toBeInTheDocument();
-            },
-          };
-        }
-
-        it('brings the original’s words in under the lines of a clip marked while it loads', async () => {
-          const { answer } = await markWhileItLoads();
-          await answer();
-          expect(promptBox()).toHaveValue(`${LINES}\n\n${WORDS}`);
-        });
-
-        it.each([
-          ['over the lines', `${LINES}\n\nA rooftop chase at dawn.`],
-          ['in place of the lines, which stay deleted', 'A rooftop chase at dawn.'],
-        ])('leaves the creator’s own words as they typed them, %s', async (_case, typed) => {
-          const { answer } = await markWhileItLoads();
-          fireEvent.change(promptBox(), { target: { value: typed } });
-          await answer();
-          expect(promptBox()).toHaveValue(typed);
         });
       });
 

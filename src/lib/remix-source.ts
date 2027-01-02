@@ -212,11 +212,8 @@ export function klingSubjectDescriptors(workflowSettings: Record<string, unknown
 export function hasCreatorEditedPromptDuringRemix(
   currentPrompt: string,
   promptWhenRemixStarted: string,
-  /** The creator's part of a prompt the page writes in too (a layout clip's lines): all of it unless given. */
-  creatorWordsOf: (prompt: string) => string = (prompt) => prompt,
 ): boolean {
-  const words = creatorWordsOf(currentPrompt);
-  return words.trim().length > 0 && words !== creatorWordsOf(promptWhenRemixStarted);
+  return currentPrompt.trim().length > 0 && currentPrompt !== promptWhenRemixStarted;
 }
 
 export function normalizeRemixMediaAssetDescriptor(

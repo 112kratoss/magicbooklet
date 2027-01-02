@@ -491,24 +491,10 @@ export const AGENT_CATALOG_READ_RATE_LIMIT = {
 } as const;
 
 /**
- * The layout tools of the MCP server, per account, all connected agents together: looking up what
- * a layout can hold and reading layouts, and making and changing them. Apart from the studio's
- * own limits (`LAYOUT_SAVE_RATE_LIMIT`), so an agent in a loop cannot spend the creator's
- * autosaves. An agent building a scene sends a batch and reads its report, a few a minute.
+ * An agent's reads and writes of the creator's video edits (`mcp-edit-tools.ts`), per account, all
+ * connected agents together. Apart from the editor's own limits (`VIDEO_EDIT_SAVE_RATE_LIMIT`), so an
+ * agent in a loop cannot spend the creator's autosaves.
  */
-export const AGENT_LAYOUT_READ_RATE_LIMIT = {
-  scope: 'agent:layout-read',
-  limit: 300,
-  windowSeconds: 10 * 60,
-} as const;
-
-export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
-  scope: 'agent:layout-write',
-  limit: 120,
-  windowSeconds: 10 * 60,
-} as const;
-
-/** An agent's reads and writes of the creator's video edits (`mcp-edit-tools.ts`), as many as of layouts. */
 export const AGENT_EDIT_READ_RATE_LIMIT = {
   scope: 'agent:edit-read',
   limit: 300,
@@ -518,17 +504,6 @@ export const AGENT_EDIT_READ_RATE_LIMIT = {
 export const AGENT_EDIT_WRITE_RATE_LIMIT = {
   scope: 'agent:edit-write',
   limit: 120,
-  windowSeconds: 10 * 60,
-} as const;
-
-/**
- * Answers with a picture, of either kind of layout call above and beside its own count: a picture is drawn
- * here and costs far more than the text it comes with (up to `LAYOUT_PICTURE_LIMITS.work`). Past
- * it the text is answered and the picture refused, with when the next may be asked for.
- */
-export const AGENT_LAYOUT_PICTURE_RATE_LIMIT = {
-  scope: 'agent:layout-picture',
-  limit: 60,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -838,23 +813,9 @@ export const PROFILE_UPDATE_RATE_LIMIT = {
 } as const;
 
 /**
- * Layout Studio, per account. The studio autosaves 1.5 s after a gesture ends, so an hour of
- * steady editing is a few hundred saves; 600 in ten minutes is one a second, which no hand makes.
+ * The video editor, per account. It autosaves shortly after a change, so an hour of steady editing
+ * is a few hundred saves; 600 in ten minutes is one a second, which no hand makes.
  */
-export const LAYOUT_SAVE_RATE_LIMIT = {
-  scope: 'layout:save',
-  limit: 600,
-  windowSeconds: 10 * 60,
-} as const;
-
-/** Creating, deleting and restoring a layout. */
-export const LAYOUT_PROJECT_MUTATION_RATE_LIMIT = {
-  scope: 'layout:mutate',
-  limit: 60,
-  windowSeconds: 10 * 60,
-} as const;
-
-/** The video editor, per account: it autosaves as Layout Studio does, and the same count holds. */
 export const VIDEO_EDIT_SAVE_RATE_LIMIT = {
   scope: 'video-edit:save',
   limit: 600,
@@ -873,70 +834,6 @@ export const VIDEO_EDIT_FILM_RATE_LIMIT = {
   scope: 'video-edit:film',
   limit: 30,
   windowSeconds: 24 * 60 * 60,
-} as const;
-
-/** Recording an exported clip: each is an upload the account has already paid its byte budget for. */
-export const LAYOUT_EXPORT_RATE_LIMIT = {
-  scope: 'layout:export',
-  limit: 60,
-  windowSeconds: 60 * 60,
-} as const;
-
-/**
- * Messages to the layout assistant. Each may ask a model up to four times and is charged by use,
- * so this is a brake on a loop, not the price: a creator at work sends a few a minute.
- */
-export const LAYOUT_ASSISTANT_RATE_LIMIT = {
-  scope: 'layout:assistant',
-  limit: 30,
-  windowSeconds: 10 * 60,
-} as const;
-
-/**
- * Messages to the layout assistant that asked a model and were charged nothing: no writer
- * answered in time, the batch was refused twice, the layout moved on, or it failed. The sender
- * pays nothing for those and Kie may bill each call, a given-up one included, so they have a much
- * smaller allowance than messages have: the route counts one before it asks and gives it back when
- * the message is charged or nobody was asked. A creator whose messages work never reaches it.
- */
-export const LAYOUT_ASSISTANT_UNPAID_RATE_LIMIT = {
-  scope: 'layout:assistant:unpaid',
-  limit: 5,
-  windowSeconds: 10 * 60,
-} as const;
-
-/**
- * Calls of the layout assistant's that were given up at their timeout, whatever became of the
- * message: Kie may write such a call on and bill it, and says nothing of what. Counted apart from
- * the messages nobody paid for, because a message that is charged can hold one too (the first
- * writer is given up, the second answers). Six calls in ten minutes is three messages in which
- * both writers were given up, a bad patch at Kie after which waiting is the right thing anyway,
- * and 24 a day; of 21 honest calls measured on 2026-12-22 none came near the 45 s a call is
- * waited for. A given-up call that wrote on for four minutes would cost about 8.5 Kie credits, so
- * an account can cost about 200 Kie credits a day this way at the most, about a dollar. The route
- * counts one before anybody is asked, gives it back when no call was given up, and counts the
- * second one of a message after it.
- */
-export const LAYOUT_ASSISTANT_GIVEN_UP_RATE_LIMIT = {
-  scope: 'layout:assistant:given-up',
-  limit: 6,
-  windowSeconds: 10 * 60,
-} as const;
-
-export const LAYOUT_ASSISTANT_GIVEN_UP_DAILY_RATE_LIMIT = {
-  scope: 'layout:assistant:given-up:day',
-  limit: 24,
-  windowSeconds: 24 * 60 * 60,
-} as const;
-
-/**
- * An open studio taking an agent's request for a clip, saying it is still at it (every 45 s while
- * it draws and sends) and finishing it. Requests themselves are counted by the table, by the day.
- */
-export const LAYOUT_EXPORT_REQUEST_RATE_LIMIT = {
-  scope: 'layout:export-request',
-  limit: 240,
-  windowSeconds: 60 * 60,
 } as const;
 
 export const WORKFLOW_ASSISTANT_RATE_LIMIT = {

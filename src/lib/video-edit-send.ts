@@ -5,7 +5,7 @@
 import { isAmbiguousWebStartFailure, requestWebGenerationStart, WebCatalogRequestError } from './generation-model-client';
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import { announceGenerationStarted } from './generation-status-client';
-import type { LayoutFetch } from './layout-session-fetch';
+import type { PageFetch } from './page-session-fetch';
 import { inTime, START_MOST_MS, type EditApi } from './video-edit-api';
 import type { EditSoundAsk } from './video-edit-made-sounds';
 import type { StartAnswer } from './video-edit-starts';
@@ -48,7 +48,7 @@ async function sendStart(start: () => Promise<{ generationId: string | null; rem
 }
 
 /** A shot, sent as the video creator sends its own. */
-export const sendShot = (fetcher: LayoutFetch, run: CatalogGenerationRequestPayload, key: string): Promise<StartAnswer> => (
+export const sendShot = (fetcher: PageFetch, run: CatalogGenerationRequestPayload, key: string): Promise<StartAnswer> => (
   sendStart(() => inTime(START_MOST_MS, (signal) => requestWebGenerationStart(run, { idempotencyKey: key, fetcher: fetcher as typeof fetch, signal })))
 );
 

@@ -3,7 +3,7 @@
  * from their library with the page's session, which answers their creations and nobody else's. What a
  * creation is played from is read each time and stored nowhere.
  */
-import type { LayoutFetch } from './layout-session-fetch';
+import type { PageFetch } from './page-session-fetch';
 import { readJsonResponse } from './read-json-response';
 import { plainVideoEditText } from './video-edit-doc';
 
@@ -76,7 +76,7 @@ export function readEditCreation(row: Record<string, unknown>): EditCreation | n
   };
 }
 
-export function createEditLibrary(send: LayoutFetch): EditLibrary {
+export function createEditLibrary(send: PageFetch): EditLibrary {
   const read = async (params: Record<string, string>): Promise<{ rows: Record<string, unknown>[]; next: string | null }> => {
     const response = await send(`/api/generations?${new URLSearchParams({ detail: 'summary', ...params }).toString()}`);
     const answer = await readJsonResponse<{ generations?: unknown; pagination?: { nextCursor?: unknown } }>(response);

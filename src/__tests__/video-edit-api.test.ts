@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { LayoutFetch } from '@/lib/layout-session-fetch';
+import type { PageFetch } from '@/lib/page-session-fetch';
 import { createEditApi, inTime } from '@/lib/video-edit-api';
 import { addText } from '@/lib/video-edit-ops';
 
@@ -8,7 +8,7 @@ import { editOf, made } from './video-edit-test-support';
 
 const answering = (answer: () => Promise<Response> | Response) => {
   const send = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async () => answer());
-  return { api: createEditApi(send as unknown as LayoutFetch), send };
+  return { api: createEditApi(send as unknown as PageFetch), send };
 };
 
 describe('an answer to the editor', () => {
@@ -26,7 +26,7 @@ describe('an answer to the editor', () => {
     const slow = createEditApi(((_path: string, init?: RequestInit) => {
       signal = init?.signal;
       return new Promise<Response>(() => {});
-    }) as unknown as LayoutFetch);
+    }) as unknown as PageFetch);
     const ended = vi.fn();
     void slow.save('e1', 3, editOf(5)).then(ended);
     void api.list().then(ended);
