@@ -11,21 +11,20 @@
 -- restore ended with the recipe 'draft'.
 --
 -- This file replaces apply_admin_post_moderation. The body is 20260819030000's
--- with three things changed, each marked "Changed" below, and nothing else:
+-- with four things changed, each marked "Changed" below, and nothing else:
 --
 --   1. What a restore puts back: the recipes and listings recorded by every
 --      hide written after the post's last restore, or by every hide when the
 --      post was never restored. As before, only a recipe that still reads
---      'draft' and a listing that still reads 'unlisted' is touched, so
---      whatever the creator changed since is left as they left it, and a hide
---      from before the last restore puts nothing back: a recipe the creator
---      drafted themselves after that restore stays a draft. Nothing is put
---      back after a take-down, because that restore is still refused above.
+--      'draft' and a listing that still reads 'unlisted' is touched, and a
+--      hide from before the last restore puts nothing back: a recipe the
+--      creator drafted themselves after that restore stays a draft. Nothing is
+--      put back after a take-down, because that restore is still refused above.
 --
 --   2. What the restore's own audit row records: the recipes and listings this
---      restore itself put back, so drafted_bundle_ids and unlisted_asset_ids
---      mean on every row what the table says of them, "the paid surfaces this
---      action actually moved". It used to copy the latest hide's lists, whether
+--      restore itself put back, so that from here on drafted_bundle_ids and
+--      unlisted_asset_ids mean what the table says of them, "the paid surfaces
+--      this action actually moved". It used to copy the latest hide's lists, whether
 --      or not anything was put back. affected_bundle_count and
 --      affected_asset_count in the answer are counted from the same lists, so
 --      the console's "N paid surfaces moved with it" is now true of a restore.
@@ -41,6 +40,27 @@
 --      shares one start. referral_partner_rates.created_at is written from
 --      the clock for the same reason (20261216115516). posts.reviewed_at and
 --      the updated_at columns keep the transaction's start, as before.
+--
+--   4. What the post may offer as it stands when it is restored. A post can
+--      change while it is hidden: its creator archives it, deletes it (a sold
+--      one stays as a private tombstone), removes its recipe or asks for the
+--      account's deletion, and a post of several that comes out of the archive
+--      comes back private. The restore asked nothing of this. A private post's
+--      recipe, or one of an account being deleted, is refused by the recipe's
+--      own write rules, which failed the whole restore and left the post
+--      hidden for good; an archived post's recipe, a retired one, and the
+--      listing of a post shared by link were put on offer. After two hides the
+--      fault above had hidden all of that by putting nothing back, so change 1
+--      alone would have spread it (max review of this file's PR, findings 1
+--      and 2). A restore now puts back only what
+--      sync_post_resource_bundle_exposure (20261203195625) would leave on
+--      offer: a recipe on a public or link-only post that is not archived,
+--      unless its creator retired it, and a listing on a public one. The post
+--      itself always comes back. A recipe left a draft because the post was
+--      private or archived is published by that same trigger when the post is
+--      public or link-only again (a public one if it passes the listing gate);
+--      a listing comes back with it only where the recipe has been sold, as
+--      after any archive.
 --
 -- Unchanged: the arguments, the keys of the answer, SECURITY DEFINER, the
 -- search path, who may call it, the table, the hide and the take-down, the
@@ -75,6 +95,9 @@ DECLARE
   -- Changed (1): the post's last restore, when it has one.
   v_last_restore_at timestamptz;
   v_last_restore_id uuid;
+  -- Changed (4): what the post may offer as it stands.
+  v_may_offer boolean;
+  v_may_list boolean;
   v_reason text := btrim(coalesce(p_reason, ''));
   v_key text := btrim(coalesce(p_idempotency_key, ''));
   v_status_after text;
@@ -254,13 +277,26 @@ BEGIN
     ORDER BY restores.created_at DESC, restores.id DESC
     LIMIT 1;
 
+    -- Changed (4). A post that went private or into the archive while it was
+    -- hidden offers nothing, nor does one whose account is being deleted (its
+    -- recipe's own write rules would refuse, and the restore with them), and a
+    -- listing needs a public post. The post's row is locked, so this holds to
+    -- the end of the transaction.
+    v_may_offer := v_post.archived_at IS NULL
+      AND v_post.visibility IN ('public', 'unlisted')
+      AND NOT public.is_account_deletion_requested(v_post.user_id);
+    v_may_list := v_may_offer AND v_post.visibility = 'public';
+
     -- Changed (2). What this restore itself puts back is what its own audit
     -- row records and what its answer counts.
     WITH republished AS (
       UPDATE public.post_resource_bundles AS bundles
       SET status = 'published',
           updated_at = v_now
-      WHERE bundles.status = 'draft'
+      WHERE v_may_offer
+        AND bundles.post_id = p_post_id
+        AND bundles.status = 'draft'
+        AND bundles.retired_at IS NULL
         AND bundles.id IN (
           SELECT unnest(removals.drafted_bundle_ids)
           FROM public.admin_post_moderation_actions AS removals
@@ -279,7 +315,15 @@ BEGIN
       UPDATE public.marketplace_assets AS assets
       SET status = 'active',
           updated_at = v_now
-      WHERE assets.status = 'unlisted'
+      WHERE v_may_list
+        AND assets.post_id = p_post_id
+        AND assets.status = 'unlisted'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.post_resource_bundles AS retired
+          WHERE retired.post_id = p_post_id
+            AND retired.retired_at IS NOT NULL
+        )
         AND assets.id IN (
           SELECT unnest(removals.unlisted_asset_ids)
           FROM public.admin_post_moderation_actions AS removals

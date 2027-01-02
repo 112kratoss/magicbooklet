@@ -12,24 +12,24 @@ const original = read('20260819030000_admin_post_moderation_actions.sql');
 const migration = read('20270101232642_post_restore_republishes_every_hide.sql');
 
 /** The function's statement in a migration, from its CREATE to the end of its body. */
-function functionLines(sql: string): string[] {
+function functionText(sql: string): string {
   const start = sql.indexOf('CREATE OR REPLACE FUNCTION public.apply_admin_post_moderation(');
   const end = sql.indexOf('\n$$;', start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
-  return sql.slice(start, end).split('\n');
+  return sql.slice(start, end + '\n$$;'.length);
 }
 
-/** Whether `wanted` are all lines of `lines`, in that order (other lines may sit between them). */
-function firstLineMissingInOrder(wanted: string[], lines: string[]): string | null {
-  let at = 0;
-  for (const line of wanted) {
-    const found = lines.indexOf(line, at);
-    if (found === -1) return line;
-    at = found + 1;
-  }
-  return null;
+/** `text` without the part from `from` up to the end of the branch it sits in, and that part. */
+function cutToEndOfBranch(text: string, from: string): { rest: string; part: string } {
+  const start = text.indexOf(from);
+  const end = text.indexOf('\n  END IF;', start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  return { rest: text.slice(0, start) + text.slice(end), part: text.slice(start, end) };
 }
+
+const RESTORE_PUTS_BACK = '    -- Changed (1). Reverse what every removal since the post\'s last restore';
 
 const SINCE_THE_LAST_RESTORE = [
   '          WHERE removals.post_id = p_post_id',
@@ -57,7 +57,10 @@ describe('post restore republishes every hide migration', () => {
     // The fault was the latest hide read alone: a hide of a post that is already
     // hidden records nothing, and the hide before it holds the lists.
     expect(migration).toContain([
-      "      WHERE bundles.status = 'draft'",
+      '      WHERE v_may_offer',
+      '        AND bundles.post_id = p_post_id',
+      "        AND bundles.status = 'draft'",
+      '        AND bundles.retired_at IS NULL',
       '        AND bundles.id IN (',
       '          SELECT unnest(removals.drafted_bundle_ids)',
       '          FROM public.admin_post_moderation_actions AS removals',
@@ -70,13 +73,32 @@ describe('post restore republishes every hide migration', () => {
 
   it('puts back the listings of every hide since that restore, and only ones that still read unlisted', () => {
     expect(migration).toContain([
-      "      WHERE assets.status = 'unlisted'",
+      '      WHERE v_may_list',
+      '        AND assets.post_id = p_post_id',
+      "        AND assets.status = 'unlisted'",
+      '        AND NOT EXISTS (',
+      '          SELECT 1',
+      '          FROM public.post_resource_bundles AS retired',
+      '          WHERE retired.post_id = p_post_id',
+      '            AND retired.retired_at IS NOT NULL',
+      '        )',
       '        AND assets.id IN (',
       '          SELECT unnest(removals.unlisted_asset_ids)',
       '          FROM public.admin_post_moderation_actions AS removals',
       SINCE_THE_LAST_RESTORE,
       '        )',
       '      RETURNING assets.id',
+    ].join('\n'));
+  });
+
+  it('offers only what the post may offer as it stands, so a restore never fails for its recipe', () => {
+    // A recipe's write rules refuse a private post and an account being deleted,
+    // and the refusal used to take the whole restore with it.
+    expect(migration).toContain([
+      '    v_may_offer := v_post.archived_at IS NULL',
+      "      AND v_post.visibility IN ('public', 'unlisted')",
+      '      AND NOT public.is_account_deletion_requested(v_post.user_id);',
+      "    v_may_list := v_may_offer AND v_post.visibility = 'public';",
     ].join('\n'));
   });
 
@@ -103,25 +125,61 @@ describe('post restore republishes every hide migration', () => {
     expect(migration).toMatch(/v_key,\n {4}-- Changed \(3\)\.\n {4}v_recorded_at\n {2}\)/);
   });
 
-  it('changes nothing else of the function', () => {
-    // Every line of the function as first written, but for the restore's reading
-    // of the hides and three lines the changes above replace, is still there in
-    // the same order: the hide, the take-down, the refusals, the replay and the
-    // answer.
-    const before = functionLines(original);
-    const from = before.indexOf('    -- Reverse exactly what the most recent removal moved, and nothing else.');
-    const to = before.indexOf('  END IF;', from);
-    expect(from).toBeGreaterThan(0);
-    expect(to).toBeGreaterThan(from);
+  it('changes nothing else of the function, by a line taken out or a line put in', () => {
+    // With the restore's reading of the hides cut out of both, and the lines the
+    // changes add undone one by one, the two functions are the same text: the
+    // hide, the take-down, the refusals, the replay, a restored post's own
+    // status and the answer.
+    const before = cutToEndOfBranch(
+      functionText(original),
+      '    -- Reverse exactly what the most recent removal moved, and nothing else.',
+    );
+    const after = cutToEndOfBranch(functionText(migration), RESTORE_PUTS_BACK);
 
-    const replaced = new Set([
-      '  v_last_removal public.admin_post_moderation_actions%ROWTYPE;',
-      '    idempotency_key',
-      '    v_key',
+    const undone: Array<[added: string, was: string]> = [
+      [
+        [
+          "  -- Changed (3): this action's place in the post's history.",
+          '  v_recorded_at timestamptz;',
+          "  -- Changed (1): the post's last restore, when it has one.",
+          '  v_last_restore_at timestamptz;',
+          '  v_last_restore_id uuid;',
+          '  -- Changed (4): what the post may offer as it stands.',
+          '  v_may_offer boolean;',
+          '  v_may_list boolean;',
+          '',
+        ].join('\n'),
+        '',
+      ],
+      [
+        [
+          "  -- Changed (3). Read from the clock now that the post's lock is held, so the",
+          '  -- audit rows of one post are in the order their actions were applied. The',
+          '  -- restore below depends on that order.',
+          "  v_recorded_at := timezone('utc'::text, clock_timestamp());",
+          '',
+          '',
+        ].join('\n'),
+        '',
+      ],
+      ['    idempotency_key,\n    created_at\n  ) VALUES (', '    idempotency_key\n  ) VALUES ('],
+      ['    v_key,\n    -- Changed (3).\n    v_recorded_at\n  )', '    v_key\n  )'],
+    ];
+    let rest = after.rest;
+    for (const [added, was] of undone) {
+      expect(rest.split(added)).toHaveLength(2);
+      rest = rest.replace(added, () => was);
+    }
+    const lastRemoval = '  v_last_removal public.admin_post_moderation_actions%ROWTYPE;\n';
+    expect(before.rest).toContain(lastRemoval);
+    expect(rest).toBe(before.rest.replace(lastRemoval, ''));
+
+    // And the part cut out writes to the recipes and the listings, once each.
+    const writes = after.part.split('\n').filter((line) => /\b(UPDATE|INSERT INTO|DELETE FROM) /.test(line));
+    expect(writes.map((line) => line.trim())).toEqual([
+      'UPDATE public.post_resource_bundles AS bundles',
+      'UPDATE public.marketplace_assets AS assets',
     ]);
-    const kept = [...before.slice(0, from), ...before.slice(to)].filter((line) => !replaced.has(line));
-    expect(kept.length).toBeGreaterThan(200);
-    expect(firstLineMissingInOrder(kept, functionLines(migration))).toBeNull();
   });
 
   it('keeps the signature, the definer rights, the search path and the service-role-only grant', () => {
@@ -146,13 +204,16 @@ describe('post restore republishes every hide migration', () => {
     );
   });
 
-  it('replaces one function and touches no table, index or stored row', () => {
-    const statements = migration
+  it('holds that one function and its grant, and no other statement', () => {
+    const beside = migration
+      .replace(functionText(migration), () => '')
       .split('\n')
-      .filter((line) => !line.trimStart().startsWith('--'))
-      .join('\n');
-    expect(statements.match(/CREATE OR REPLACE FUNCTION/g)).toHaveLength(1);
-    expect(statements).not.toMatch(/\b(ALTER|DROP|TRUNCATE|CREATE (TABLE|INDEX|UNIQUE INDEX|TRIGGER|POLICY))\b/);
-    expect(statements).not.toMatch(/DELETE FROM/);
+      .filter((line) => line.trim() !== '' && !line.startsWith('--'));
+    expect(beside).toEqual([
+      'REVOKE ALL ON FUNCTION public.apply_admin_post_moderation(uuid, uuid, text, text, text)',
+      '  FROM PUBLIC, anon, authenticated;',
+      'GRANT EXECUTE ON FUNCTION public.apply_admin_post_moderation(uuid, uuid, text, text, text)',
+      '  TO service_role;',
+    ]);
   });
 });
