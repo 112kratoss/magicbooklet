@@ -1321,7 +1321,7 @@ section 9) has the sources.
 ### The setup page
 
 `/mcp` (`src/app/mcp/`; owner, 2026-12-31, after Higgsfield's page): a tab for each app, and under
-it the app's setup in three steps beside an example of asking, then six prompts to copy or open in
+it the app's setup in three steps beside an example of asking, then five prompts to copy or open in
 the app, how the account and its credits stay in the creator's hands, the questions, and the
 server's facts. It is public and indexable (`createMetadata`, in the sitemap), drawn with
 `globals.css` alone, and static: every app's panel is in the page, and the chosen tab is the

@@ -33,7 +33,6 @@ import {
   codexPluginServerEntry,
   isPendingClientId,
 } from '@/lib/mcp-client-directory';
-import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { hashGenerationStartRequest } from '@/lib/generation-start-idempotency';
 import { MCP_TOOLS } from '@/lib/mcp-server-service';
 import {
@@ -48,7 +47,6 @@ import {
   repositoryOfRemote,
   versionProblem,
 } from '../../scripts/ops/plugin-mirror.mjs';
-import { buildUnifiedGenerationQuoteInput, parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
 import {
   POST_RESOURCE_CARD_DESCRIPTION_MAX_LENGTH,
   POST_RESOURCE_MIN_PAID_PRICE_USD_CENTS,
