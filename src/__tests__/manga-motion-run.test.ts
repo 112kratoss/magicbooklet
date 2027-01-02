@@ -23,6 +23,8 @@ const models = vi.hoisted(() => ({
   who: '',
   /** What is answered to lines left in another language, by their number; nobody answers where there is none. */
   lines: null as null | string[],
+  /** What the editor of a refused script adds to each of its shots, in turn. */
+  edits: [] as string[],
   /** What each look at somebody's arms answers, in turn. */
   arms: [] as Array<Record<string, unknown>>,
   /** What the count of each page answers, by its picture's address; a page that is not here could not be counted. */
@@ -48,7 +50,8 @@ vi.mock('@/lib/prompt-enhancer', async (original) => ({
     if (models.lines && system.includes('lines of a short animated film')) return { enhancedPrompt: JSON.stringify({ lines: models.lines.map((bSpoken, index) => ({ aLine: index + 1, bSpoken })) }) };
     if (!system.startsWith('A video service turned down')) throw new Error('Kie API returned 503');
     const { cShots } = JSON.parse(user) as { cShots: Array<{ bMotion: string }> };
-    return { enhancedPrompt: JSON.stringify({ bAbout: '', bCast: [], cShots: cShots.map(({ bMotion }) => ({ bMotion: `${bMotion} Told again.` })) }) };
+    const added = models.edits.shift() ?? 'Told again.';
+    return { enhancedPrompt: JSON.stringify({ bAbout: '', bCast: [], cShots: cShots.map(({ bMotion }) => ({ bMotion: `${bMotion} ${added}` })) }) };
   }),
 }));
 
@@ -130,9 +133,14 @@ async function open(body: StudioRow = { pictures: [page(1), page(2)] }) {
     while (!films().length) await drive(`video-${starts}`, drew(starts === 1 ? 'sheet' : 'place'));
     return films()[0];
   };
+  /** A picture the image service lost, and the wait before it is asked for again. */
+  const lose = async (id: string) => {
+    await drive(id, { status: 'failed', error_message: 'Image generation failed.' });
+    if (row().status === 'drawing' && !row().frame_generation_id) await drive();
+  };
   const forget = (id: string) => db.tables.generations.splice(db.tables.generations.findIndex((generation) => generation.id === id), 1);
   const keys = () => deps.start.mock.calls.map(([{ body: { idempotencyKey } }]) => idempotencyKey as string);
-  return { drive, sent, films, toFilm, forget, keys, start: deps.start, deps, row, view: async () => await toAnimeStudioRunDto(db.client, row(), { signMedia: deps.signMedia }) };
+  return { drive, lose, sent, films, toFilm, forget, keys, start: deps.start, deps, row, view: async () => await toAnimeStudioRunDto(db.client, row(), { signMedia: deps.signMedia }) };
 }
 const drew = (name: string) => ({ status: 'succeeded', output_url: `https://x.supabase.co/${name}.png`, cost: 12, model: 'nano-banana-2' });
 const blocked = () => new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked');
@@ -142,7 +150,7 @@ const judged = () => ({ status: 'failed', error_message: FLAGGED, created_at: '2
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('STUDIO_FILM_CHECK', '1');
-  Object.assign(models, { reading: JSON.stringify(READING), script: JSON.stringify(SCRIPT), scriptDown: false, who: JSON.stringify({ aSeen: [], bPeople: [], cAtAGlance: 'Nobody known.' }), arms: [], counts: {}, fights: {}, lines: null, asks: [] });
+  Object.assign(models, { reading: JSON.stringify(READING), script: JSON.stringify(SCRIPT), scriptDown: false, who: JSON.stringify({ aSeen: [], bPeople: [], cAtAGlance: 'Nobody known.' }), arms: [], counts: {}, fights: {}, lines: null, edits: [], asks: [] });
 });
 
 describe('a run of Manga to anime, filmed from the pages', () => {
@@ -403,7 +411,7 @@ describe('a run of Manga to anime, filmed from the pages', () => {
   it('sends a picture the image service lost once more, and one our own check refused as it was sent too', async () => {
     const run = await open();
     await run.drive();
-    await run.drive('video-1', { status: 'failed', error_message: 'The provider timed out.' });
+    await run.lose('video-1');
     expect(run.sent()).toHaveLength(2);
     // The film keeps its own sends.
     expect(run.row()).toMatchObject({ resends_used: 0, frame_generation_id: 'video-2', drawings: [{ handle: '@sheet_1', generationId: null, breaks: 1 }] });
@@ -439,13 +447,12 @@ describe('a run of Manga to anime, filmed from the pages', () => {
   });
 
   it('says once that it ended before its film was begun, and nothing of it otherwise', async () => {
-    const broke = { status: 'failed', error_message: 'Image generation failed.' };
     const down = await open();
     await down.drive();
-    for (const id of ['video-1', 'video-2']) await down.drive(id, broke);
+    for (const id of ['video-1', 'video-2']) await down.lose(id);
     expect(down.row().drawings).toEqual([{ handle: '@sheet_1', generationId: null, refusals: 0, breaks: 2, lost: ['video-1', 'video-2'] }]);
     expect(notifyStudioRunStopped).not.toHaveBeenCalled();
-    await down.drive('video-3', broke);
+    await down.lose('video-3');
     expect(notifyStudioRunStopped).toHaveBeenCalledExactlyOnceWith(expect.anything(), { runId: down.row().id, userId: USER, name: 'Manga to anime', why: expect.any(String) });
     vi.mocked(notifyStudioRunStopped).mockClear();
     const gone = await open();
@@ -460,16 +467,15 @@ describe('a run of Manga to anime, filmed from the pages', () => {
   });
 
   it('goes on without a picture that never comes once others are made, and ends where not one is', async () => {
-    const broke = { status: 'failed', error_message: 'Image generation failed.' };
     const run = await open();
     await run.drive();
     await run.drive('video-1', drew('sheet'));
-    for (const id of ['video-2', 'video-3', 'video-4']) await run.drive(id, broke);
+    for (const id of ['video-2', 'video-3', 'video-4']) await run.lose(id);
     expect(run.row()).toMatchObject({ status: 'filming', drawings: [{ generationId: 'video-1' }, { handle: '@place_1', generationId: null, breaks: 3 }] });
     expect(run.films()[0].inputs.map(({ handle }) => handle)).toEqual(['@sheet_1', '@page_1', '@page_2']);
     const down = await open();
     await down.drive();
-    for (const id of ['video-1', 'video-2', 'video-3']) await down.drive(id, broke);
+    for (const id of ['video-1', 'video-2', 'video-3']) await down.lose(id);
     expect(down.row()).toMatchObject({ status: 'failed', failure_reason: 'provider' });
     expect(down.sent()).toHaveLength(3);
   });
@@ -870,6 +876,139 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     const run = await open({ pictures: [page(1), page(2)], language: 'ja' });
     expect((await run.toFilm()).prompt).toContain('"OK！"');
     expect(models.asks.filter(({ system }) => system.startsWith('You read comic pages'))).toHaveLength(1);
+  });
+
+  it('has it so too where the count sees them in a panel whose reader forgot them, and where the line goes to a panel the reader missed', async () => {
+    const giant = { sourceNames: ['Goro'], screenName: 'THE BRIDGE GIANT', look: 'A huge man in grey.', known: true, age: 'adult', realPerson: false };
+    const gone = { kind: 'speech', speaker: 'THE BRIDGE GIANT', lettering: 'The bridge is gone.', spoken: 'The bridge is gone.' };
+    const counted = { aLettering: 'THE BRIDGE IS GONE', bSpeaker: 'THE BRIDGE GIANT', cKind: 'speech', dSpoken: 'The bridge is gone.' };
+    const first = { aBox: box(0, 500, 400, 1000), bSeen: 'Two people on a bridge.', cWho: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'], dLines: [], eLeaveOut: false };
+    models.script = JSON.stringify({ ...SCRIPT, aSpeakers: [{ aLine: 1, bSpeaker: 'THE BRIDGE GIANT' }] });
+    // He is in her panel, and only the count has him there.
+    models.reading = JSON.stringify({ ...READING, cast: [...READING.cast, giant], panels: READING.panels.map((panel, index) => (index === 1 ? { ...panel, lines: [gone] } : panel)) });
+    models.counts = { 'page-1.png': { aLayout: 'One row.', bPanels: [first, { aBox: box(0, 0, 400, 480), bSeen: 'They face each other.', cWho: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'], dLines: [counted], eLeaveOut: false }] } };
+    expect((await (await open()).toFilm()).prompt).toMatch(/THE BRIDGE GIANT \(already speaking as the shot opens, in English\): "The bridge is gone\."/);
+    // The reader heard it in the first panel, where he is drawn, and never saw the second, where she hears it.
+    models.reading = JSON.stringify({ ...READING, cast: [...READING.cast, giant], panels: [{ ...READING.panels[0], who: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'], lines: [gone] }, READING.panels[2]] });
+    models.counts = { 'page-1.png': { aLayout: 'One row.', bPanels: [first, { aBox: box(0, 0, 400, 480), bSeen: 'She hears it.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [counted], eLeaveOut: false }] } };
+    expect((await (await open()).toFilm()).prompt).toMatch(/THE BRIDGE GIANT \(already heard as the shot opens, off screen, in English\): "The bridge is gone\."/);
+  });
+
+  describe('loses no line, and no place', () => {
+    const say = (spoken: string, over: Record<string, unknown> = {}) => JSON.stringify({ ...READING, ...over, panels: READING.panels.map((panel, index) => (index === 1 ? { ...panel, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: spoken.toUpperCase(), spoken }] } : panel)) });
+    const names = (...cNames: unknown[]) => ({ 'page-1.png': { aLayout: 'One row.', cNames, bPanels: [
+      { aBox: box(0, 500, 400, 1000), bSeen: 'She stands on a bridge.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false },
+      { aBox: box(0, 0, 400, 480), bSeen: 'She calls out.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false },
+    ] } });
+
+    it('to a name that only the count of its page lists', async () => {
+      for (const [line, name] of [['Get to Tokyo before dawn!', 'Tokyo'], ['Tell the Boss I am coming!', 'Boss'], ['Tokyo!', 'TOKYO']]) {
+        models.reading = say(line, { place: 'The Shibuya crossing in Tokyo at night.' });
+        for (const listed of [[], [name], [{ aName: name, bKind: 'real place' }], [{ aName: name, bKind: 'group' }]]) {
+          models.counts = names(...listed);
+          expect((await (await open()).toFilm()).prompt).toContain(`"${line}"`);
+        }
+      }
+      models.script = JSON.stringify({ ...SCRIPT, bPlaces: [{ aName: 'the crossing', bView: 'The Shibuya crossing in Tokyo at night' }] });
+      models.counts = names('Tokyo', 'Shibuya');
+      const run = await open();
+      await run.toFilm();
+      expect(run.sent()[1].prompt).toContain('The Shibuya crossing in Tokyo at night');
+    });
+
+    it('to a technique, however its reader or the count lists it', async () => {
+      for (const over of [
+        { otherNames: [{ name: 'Rain Cutter', kind: 'technique' }] }, { otherNames: [{ name: 'RAIN-CUTTER', kind: 'weapon' }] },
+        { otherNames: ['Rain Cutter'], techniques: ['Rain Cutter!'] },
+      ]) {
+        models.reading = say('Rain Cutter!', over);
+        for (const counted of [{}, names('RAIN CUTTER!')]) {
+          models.counts = counted;
+          expect((await (await open()).toFilm()).prompt).toContain('"Rain Cutter!"');
+        }
+      }
+      models.counts = {};
+      models.reading = say('Tobiro, run!', { otherNames: [{ name: 'Tobiro', kind: 'person' }] });
+      expect((await (await open()).toFilm()).prompt).toContain('"Run!"');
+    });
+
+    it('to a panel the count adds to a film that is full', async () => {
+      const step = (index: number, over: Record<string, unknown> = {}) => ({ ...READING.panels[0], page: 1, box: box(index * 140, 0, index * 140 + 130, 1000), moment: `She is at step ${index + 1}.`, weight: 5, lines: [], ...over });
+      const panels = Array.from({ length: 6 }, (_, index) => step(index, index === 5 ? { weight: 1, lines: [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'I WILL NOT RUN.', spoken: 'I will not run.' }] } : {}));
+      models.reading = JSON.stringify({ ...READING, isActionStory: true, panels });
+      models.script = JSON.stringify({ ...SCRIPT, cShots: [1, 2, 3, 4, 5, 6].map((aMoment) => ({ ...SCRIPT.cShots[0], aMoment, cSays: aMoment === 6 ? [1] : [], dSeconds: 1.6 })) });
+      models.counts = { 'page-1.png': { aLayout: 'Seven rows.', bPanels: Array.from({ length: 7 }, (_, index) => ({ aBox: box(index * 140, 0, index * 140 + 130, 1000), bSeen: `She is at step ${index + 1}.`, cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false })) } };
+      expect((await (await open()).toFilm()).prompt).toContain('"I will not run."');
+    });
+  });
+
+  it('is not refused for a storyboard\'s word of a clothed figure, and is for the same word of somebody undressed', async () => {
+    const seen = (bSeen: string) => ({ 'page-2.png': { aLayout: 'One.', cNames: [], bPanels: [{ aBox: box(0, 0, 1000, 1000), bSeen, cWho: ['THE RAIN SWORDSWOMAN'], dLines: [], eLeaveOut: false }] } });
+    models.counts = seen('She is shown full frontal, sword raised.');
+    const run = await open();
+    await run.toFilm();
+    expect(run.sent().map(({ prompt }) => prompt).join(' ')).not.toMatch(/full frontal/i);
+    models.counts = seen('She is shown full frontal, stepping out of her bath.');
+    const refused = await open();
+    await refused.drive();
+    expect(refused.row()).toMatchObject({ status: 'failed', failure_reason: 'input:sexual-pages' });
+  });
+
+  it('asks the editor of a refused film again when it writes an age nobody saw, and never says that nothing was charged', async () => {
+    models.reading = JSON.stringify({ ...READING, cast: [{ ...READING.cast[0], look: 'A tall woman with long hair in a blue bikini.' }] });
+    models.edits = ['A schoolgirl turns.'];
+    const run = await open();
+    await run.toFilm();
+    await run.drive('video-3', judged());
+    for (let pass = 0; pass < 4 && run.films().length < 3; pass += 1) {
+      const last = run.sent().length;
+      await run.drive(`video-${last}`, run.row().status === 'filming' ? judged() : {});
+      expect(run.row().failure_reason ?? '').not.toBe('input:sexual-pages');
+    }
+    expect(run.films().length).toBeGreaterThanOrEqual(3);
+    expect(run.films().map(({ prompt }) => prompt).join(' ')).not.toContain('schoolgirl');
+  });
+
+  it('waits before it asks again for a picture the service lost, and is not filmed without a character\'s sheet or once two in a row never came', async () => {
+    const broke = { status: 'failed', error_message: 'Image generation failed.' };
+    const giant = { sourceNames: ['Goro'], screenName: 'THE BRIDGE GIANT', look: 'A huge man in grey.', known: true, age: 'adult', realPerson: false };
+    models.reading = JSON.stringify({ ...READING, cast: [...READING.cast, giant], panels: READING.panels.map((panel) => ({ ...panel, who: ['THE RAIN SWORDSWOMAN', 'THE BRIDGE GIANT'] })) });
+    const two = await open();
+    await two.drive();
+    await two.drive('video-1', drew('sheet'));
+    for (const [id, least] of [['video-2', 50_000], ['video-3', 110_000]] as const) {
+      const from = two.deps.now();
+      two.start.mockClear();
+      await two.drive(id, broke);
+      expect(two.start).not.toHaveBeenCalled();
+      expect(Date.parse((two.row() as unknown as { next_attempt_at: string }).next_attempt_at) - from).toBeGreaterThan(least);
+      await two.drive();
+      expect(two.start).toHaveBeenCalledTimes(1);
+    }
+    await two.drive('video-4', broke);
+    expect(two.row()).toMatchObject({ status: 'failed', failure_reason: 'provider' });
+    expect(two.films()).toHaveLength(0);
+
+    // One picture is made, and then the service is down: the place and the picture after it never come.
+    models.script = JSON.stringify({ ...SCRIPT, bPlaces: [...SCRIPT.bPlaces, { aName: 'the far bank', bView: 'A muddy bank under pines' }], cShots: SCRIPT.cShots.map((shot, index) => ({ ...shot, aPlace: index === 2 ? 2 : 1 })) });
+    models.reading = JSON.stringify(READING);
+    const down = await open();
+    await down.drive();
+    await down.drive('video-1', drew('sheet'));
+    for (let sent = 2; sent < 12 && down.row().status === 'drawing'; sent += 1) await down.lose(`video-${sent}`);
+    expect(down.row()).toMatchObject({ status: 'failed', failure_reason: 'provider' });
+    expect(down.films()).toHaveLength(0);
+  });
+
+  it('tells the person once that it waits for credits, for its pictures say nothing of their own', async () => {
+    const run = await open();
+    await run.drive();
+    run.start.mockRejectedValue(new GenerationServiceError('Not enough credits.', 402, 'insufficient_credits'));
+    await run.drive('video-1', drew('sheet'));
+    expect(run.row()).toMatchObject({ status: 'needs_credits', resume_status: 'drawing' });
+    expect(notifyStudioRunStopped).toHaveBeenCalledExactlyOnceWith(expect.anything(), { runId: run.row().id, userId: USER, name: 'Manga to anime', why: expect.stringContaining('Top up'), isWaiting: true });
+    await run.drive();
+    expect(notifyStudioRunStopped).toHaveBeenCalledTimes(1);
   });
 
   it('has a technique called out as it is lettered', async () => {

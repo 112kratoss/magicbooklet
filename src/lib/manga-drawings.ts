@@ -101,6 +101,7 @@ export function planMangaDrawings(film: Pick<MotionFilm, 'moments' | 'pageCount'
     told: `the character sheet of ${member.screenName}`,
     prompt: sheetPrompt(member, { ...film, person: film.cast.find(({ screenName }) => screenName === member.screenName)?.person !== false, real: isReal(member.screenName, film) }, look),
     ...(index === 0 ? { isLead: true as const } : {}),
+    isNeeded: true as const,
     ...(isReal(member.screenName, film) ? { alone: true as const } : {}),
   }));
   const places = script.places.slice(0, MOST_MANGA_PLACES).map(({ name, view }, index) => ({

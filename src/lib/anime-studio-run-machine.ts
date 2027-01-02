@@ -40,7 +40,8 @@ export const MOST_DRAWING_REFUSALS = 2;
 export const MOST_LEAD_REFUSALS = 4;
 /**
  * And when it breaks: each has sends of its own, for a run may draw eight, and one that never comes must not take
- * with it the others, which are made and paid for (PR 1254's review).
+ * with it the others, which are made and paid for (PR 1254's review). The run ends before its film all the same where
+ * that one is a character's sheet, or the second in a row: the film is what costs, and the image service is down.
  */
 export const MOST_DRAWING_BREAKS = 3;
 
@@ -89,6 +90,8 @@ export type AnimeStudioRunState = Readonly<{
   drawingBreaks?: number;
   /** Set for one the run ends without: how often it may still be refused, this try too, until it does. */
   drawingTriesLeft?: number;
+  /** The run ends when this one breaks for good: it is needed (`StudioDrawing.isNeeded`), or the one before it did. */
+  drawingEndsRun?: true;
 }>;
 
 export type AnimeStudioRewrite = Readonly<{
@@ -254,16 +257,16 @@ function afterFailedTry(
 
 /**
  * What becomes of a picture of the template's own that was not made: asked for again, or left out. The run ends only
- * for one it is not filmed without (`drawingTriesLeft`), and while it has none at all: then it is the image service that
- * is down, and nothing but the script is paid for.
+ * for one it is not filmed without (`drawingTriesLeft`, `drawingEndsRun`), and while it has none at all: then it is the
+ * image service that is down, and nothing but the script is paid for.
  */
 export function afterFailedDrawing(
-  { drawingsMade = 0, drawingBreaks = 0, drawingTriesLeft }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks' | 'drawingTriesLeft'>,
+  { drawingsMade = 0, drawingBreaks = 0, drawingTriesLeft, drawingEndsRun }: Pick<AnimeStudioRunState, 'drawingsMade' | 'drawingBreaks' | 'drawingTriesLeft' | 'drawingEndsRun'>,
   errorMessage: string | null | undefined,
 ): AnimeStudioAction {
   const refusedBy = errorMessage === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : providerRefusalKind(errorMessage) ? 'model' : null;
   if (refusedBy) return afterRefusedDrawing({ drawingTriesLeft }, refusedBy);
-  return drawingsMade === 0 && drawingBreaks + 1 >= MOST_DRAWING_BREAKS ? { type: 'fail', reason: 'provider' } : { type: 'drawingFailed' };
+  return (drawingsMade === 0 || drawingEndsRun) && drawingBreaks + 1 >= MOST_DRAWING_BREAKS ? { type: 'fail', reason: 'provider' } : { type: 'drawingFailed' };
 }
 
 /** And of one that was refused, by the image model or by our own check. */

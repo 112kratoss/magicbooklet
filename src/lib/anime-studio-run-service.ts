@@ -122,6 +122,8 @@ const WRITER_RETRY_MS = 60_000;
 /** How soon a waiting run is looked at again when no webhook wakes it first. */
 const WAIT_MS = 45_000;
 const BUSY_RETRY_MS = 60_000;
+/** Before a picture the image service lost is asked for again, and twice as long the next time: it may be down for a moment. */
+const BROKEN_RETRY_MS = 60_000;
 /** A start the provider keeps turning away is given up after this long. */
 const BUSY_GIVE_UP_MS = 30 * 60_000;
 /**
@@ -585,6 +587,11 @@ function isGivenUp({ generationId, refusals = 0, breaks = 0, mostRefusals }: Dra
   return generationId === null && (refusals >= mostRefusals || breaks >= MOST_DRAWING_BREAKS);
 }
 
+/** Given up because the image service lost it each time. */
+function hasBroken(drawn: DrawingTries | undefined): boolean {
+  return drawn?.generationId === null && (drawn.breaks ?? 0) >= MOST_DRAWING_BREAKS;
+}
+
 function isDrawingLeft(drawn: DrawingTries): boolean {
   return drawn.generationId === null && !isGivenUp(drawn);
 }
@@ -650,6 +657,7 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
       drawingsMade: drawings.filter(({ generationId }) => generationId !== null).length,
       drawingBreaks: next?.breaks ?? 0,
       ...(next && isNotFilmedWithout(next, row) ? { drawingTriesLeft: next.mostRefusals - next.refusals } : {}),
+      ...(next?.isNeeded || hasBroken(drawings[drawings.findIndex((one) => one === next) - 1]) ? { drawingEndsRun: true as const } : {}),
     } : {}),
     // Once the pictures are left out, what the film opens on was drawn from words.
     ...(filmsPhoto(row.scene) ? { photographed: true } : {}),
@@ -1315,8 +1323,12 @@ async function perform(context: PassContext, row: AnimeStudioRunRow, action: Ani
     }
     case 'keepDrawing':
       return { patch: drawingSettled(row, row.frame_generation_id!), continue: true };
-    case 'drawingFailed':
-      return { patch: { ...drawingSettled(row, { refusedBy: action.refusedBy }), ...NOT_WAITING }, continue: true };
+    case 'drawingFailed': {
+      const patch = { ...drawingSettled(row, { refusedBy: action.refusedBy }), ...NOT_WAITING };
+      const broke = nextDrawing(row);
+      const isAskedAgain = !action.refusedBy && broke !== undefined && broke.breaks + 1 < MOST_DRAWING_BREAKS;
+      return isAskedAgain ? { patch, continue: false, waitMs: BROKEN_RETRY_MS * 2 ** broke.breaks } : { patch, continue: true };
+    }
     case 'deleted':
       return { patch: failPatch(context, action.step === 'frame' ? STUDIO_FRAME_DELETED : STUDIO_FILM_DELETED), continue: false };
     case 'rewrite':
@@ -1448,6 +1460,11 @@ export async function driveAnimeStudioRun(input: {
   if (row.status === 'failed' && row.quote?.drawings && row.drawings?.length && !row.video_generation_id && ![STUDIO_FRAME_DELETED, STUDIO_FILM_DELETED].includes(row.failure_reason ?? '')) {
     const recipe = findStudioRecipe(row.template);
     if (recipe) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name: recipe.name, why: studioFailureWords(recipe, row.failure_reason ?? 'provider', row.edit_if_refused !== false) });
+  }
+  // Nor does one of its pictures say that the next could not be paid for.
+  if (row.status === 'needs_credits' && row.quote?.drawings && row.drawings?.length) {
+    const name = findStudioRecipe(row.template)?.name;
+    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', isWaiting: true });
   }
   if (row.status === 'succeeded' && row.film_check?.status === 'pending' && deps.canWakeWriter()) {
     // The person has their film. Left alone, the cron starts the look at it (`startStudioFilmChecks`).

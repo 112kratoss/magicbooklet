@@ -752,15 +752,15 @@ export function clock(seconds: number): string {
 }
 
 /** Whether somebody is seen saying a line. */
-function isSeenSaid({ kind, speaker, fromOutside }: MangaLine, away: readonly string[]): boolean {
-  return kind === 'speech' && speaker !== '' && !fromOutside && !away.includes(speaker);
+function isSeenSaid({ kind, speaker, agreed }: MangaLine, away: readonly string[]): boolean {
+  return kind === 'speech' && speaker !== '' && agreed !== 'outside' && !away.includes(speaker);
 }
 
 /** A line as the film model reads it; one that `opens` its shot says so, or the model has its speaker act first and wait. */
 export function spokenLine(line: MangaLine, language: string, away: readonly string[], opens = false, voice = ''): string {
   const speaker = line.speaker || (line.kind === 'narration' ? 'A NARRATOR' : 'A VOICE OFF SCREEN');
   const at = opens ? `already ${isSeenSaid(line, away) ? 'speaking' : 'heard'} as the shot opens, ` : '';
-  const how = away.includes(line.speaker) ? `${opens ? '' : 'heard, '}the face unseen, ` : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker || line.fromOutside ? 'off screen, ' : '';
+  const how = away.includes(line.speaker) ? `${opens ? '' : 'heard, '}the face unseen, ` : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker || line.agreed === 'outside' ? 'off screen, ' : '';
   return `${speaker} (${at}${how}in ${language}${voice ? `, voice: ${voice}` : ''}): "${line.spoken.replace(/"/g, '\'')}"`;
 }
 

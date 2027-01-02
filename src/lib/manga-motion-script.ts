@@ -336,9 +336,10 @@ function timed(shots: readonly MotionShot[], film: Pick<MotionFilm, 'moments' | 
 
 /**
  * A word of whether a mark is needed, to the end of its clause. What a freeze does ("HIT-STOP is right on the jaw: the
- * head snaps back") is the film's, and a point inside a number ("0.2 seconds") ends nothing.
+ * head snaps back"), and where it is not ("IMPACT never comes: the fist stops at her nose"), is the film's, and a point
+ * inside a number ("0.2 seconds") ends nothing.
  */
-const SAID_OF_A_MARK = /\b(?:[Nn]o\s+)?(?:HIT-STOP|HELD|IMPACT)\b\s+(?:here\s+)?(?:(?:is|are|was|would|should|can|need)\s+)?(?:be\s+)?(?:not|never|isn't|aren't|needed|used|unneeded|unnecessary|saved|reserved|left\s+out)\b(?:[^.;{}]|\.(?=\d))*[.;](?!\d)\s*(\p{Ll})?/gu;
+const SAID_OF_A_MARK = /\b(?:(?:[Nn]o|[Tt]he|[Aa]n?)\s+)?(?:HIT-STOP|HELD|IMPACT)\b\s+(?:here\s+)?(?:(?:is|are|was|would|should|can|need)\s+)?(?:(?:not|never|isn't|aren't)\s+)?(?:be\s+)?(?:needed|used|necessary|required|called\s+for|unneeded|unused|unnecessary|saved|reserved|left\s+out)\b(?:[^.;{}]|\.(?=\d))*[.;](?!\d)\s*(\p{Ll})?/gu;
 
 /**
  * A shot without what its writer said to itself of the marks it was told to use, which the film model would take for
@@ -438,7 +439,7 @@ const CALM_MOVES = [
  * Who says each line of the film, by its place in `filmLines`: whoever is alone in its panel when somebody is, then
  * whoever the script's writer saw saying it, then the reader's speaker. A balloon often lies across two panels, and
  * a line said in a shot of somebody else is said by somebody who is not in the picture (clip 5, 2026-12-26). Only where
- * the reader, the count of its page and the writer all name the same one is it said from outside the panel.
+ * the reader, the count of its page and the writer all name the same one is it theirs, in the picture or out of it.
  */
 export function mangaLineSpeakers(film: Pick<MotionFilm, 'moments' | 'cast'>, script: Pick<MangaMotionScript, 'speakers'>): string[] {
   return filmLines(film.moments).map((line, index) => {
@@ -446,7 +447,7 @@ export function mangaLineSpeakers(film: Pick<MotionFilm, 'moments' | 'cast'>, sc
     const alone = who.length === 1 && line.kind !== 'narration'
       ? film.cast.find(({ screenName }) => screenName.toLowerCase() === who[0].trim().toLowerCase())?.screenName
       : undefined;
-    if (line.fromOutside && script.speakers?.[index] === line.speaker) return line.speaker;
+    if (line.agreed && script.speakers?.[index] === line.speaker) return line.speaker;
     return alone ?? script.speakers?.[index] ?? line.speaker;
   });
 }
@@ -504,8 +505,8 @@ function writeMotionBrief(film: MotionFilm, script: MangaMotionScript, look: Man
   const { moments, pageCount, durationSeconds, language, action = true } = film;
   const words = MANGA_LOOK_WORDS[look];
   const speakers = mangaLineSpeakers(film, script);
-  const lines = filmLines(moments).map(({ fromOutside, ...line }, index): MangaLine & { moment: number } => ({
-    ...line, speaker: speakers[index], ...(fromOutside && speakers[index] === line.speaker ? { fromOutside } : {}),
+  const lines = filmLines(moments).map(({ agreed, ...line }, index): MangaLine & { moment: number } => ({
+    ...line, speaker: speakers[index], ...(agreed && speakers[index] === line.speaker ? { agreed } : {}),
   }));
   let at = 0;
   const shots = script.shots.map((shot) => {

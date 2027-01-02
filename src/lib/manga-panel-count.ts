@@ -31,7 +31,7 @@ export const MANGA_PANEL_COUNT_SCHEMA = record({
     dLines: list(record({ aLettering: TEXT, bSpeaker: TEXT, cKind: { type: 'string', enum: ['speech', 'thought', 'narration'] }, dSpoken: TEXT })),
     eLeaveOut: { type: 'boolean' },
   })),
-  cNames: list(TEXT),
+  cNames: list(record({ aName: TEXT, bKind: { type: 'string', enum: ['person', 'group', 'made-up place', 'series', 'real place', 'title', 'technique', 'other'] } })),
 }) as Record<string, unknown>;
 
 /** `spokenIn` is the film's language as the pages' reader gave it, for a person whose app gives no choice. */
@@ -41,11 +41,11 @@ export function buildMangaPanelCountPrompt(direction: MangaDirection, language: 
     'aLayout: go over the page from its top to its bottom, row by row, and say in at most eighty words where its borders run, what is to the right and to the left of each, and how many panels that makes.',
     'bPanels: every one of those, in the order the page is read. The small ones matter most: a hand, an eye, a foot, a thing is often why the next panel happens. A sliver with nothing but speed lines in it, a balloon, a page number and a lettered sound are no panels.',
     '- aBox: where its borders are, each from 0 to 1000 counted from the top left corner of the page: 1000 is its right edge and its bottom edge, however tall the page is.',
-    '- bSeen: one or two sentences in the present tense: who or what is drawn, and what is happening. Of a thing that moves, swings, breaks or falls, whose hand, foot or power is on it in this panel. When nobody touches what moves, say only that it moves. People only by the names you are given.',
+    '- bSeen: one or two sentences in the present tense: who or what is drawn, and what is happening. Of a thing that moves, swings, breaks or falls, whose hand, foot or power is on it in this panel. When nobody touches what moves, say only that it moves. People only by the names you are given. A view from the front is "front-on", never "full frontal".',
     '- cWho: the names of everybody who is drawn in it, a hand or a back of them too.',
     `- dLines: every balloon and caption in it that is said or thought, in reading order; a lettered sound is none. aLettering: exactly what it says. bSpeaker: the name of whoever its tail points at, and "" when it is nobody who is seen. dSpoken: ${mangaSpokenRule(language, { names: EVERY_NAME, language: spokenIn })}.`,
     '- eLeaveOut: true for a panel drawn to be suggestive.',
-    `cNames: every name ${EVERY_NAME} that is lettered on the page, as it is lettered. A technique that is called out is none.`,
+    'cNames: every name that is lettered on the page, as it is lettered (aName), and what it is the name of (bKind). A city or a country there is in the world is a "real place", a word somebody is called by for what they are ("Boss", "Captain") a "title", and a move that is called out a "technique".',
     'Answer with JSON in the given schema.',
   ].join('\n');
 }
@@ -149,26 +149,39 @@ function inCountedOrder(own: readonly MangaLine[], heard: readonly MangaLine[]):
   return lines;
 }
 
+/** What a count names that is kept out of the pictures and the film: nobody's city, and nobody's rank. */
+const HIDDEN_KINDS = new Set(['person', 'group', 'made-up place', 'series']);
+
+/** The names one count found lettered on its page, of somebody or something that is made up. */
+export function readCountedNames(answer: Readonly<Record<string, unknown>>): string[] {
+  const told = Array.isArray(answer.cNames) ? answer.cNames : [];
+  return told.flatMap((one) => (typeof one === 'string' ? textOf(one) : records([one]).filter(({ bKind }) => HIDDEN_KINDS.has(textOf(bKind))).map(({ aName }) => textOf(aName)))).filter(Boolean);
+}
+
 /** A panel, and which one of its page's reading it is, from 0; null for one that was missed. */
 type Placed = Readonly<{ panel: MangaPanel; from: number | null }>;
 
+/**
+ * What of a count is put into a reading. `move`: each missed panel, with the lines that are lettered in it. `stay`: each
+ * missed panel, and every line its reader heard where it was heard. `mark`: neither, and only whom both have saying a line.
+ */
+export type MangaCountMerge = 'move' | 'stay' | 'mark';
+
 /** One page's panels with what its count found: who is where is the count's to say only of what was missed. */
-function onePage(page: number, read: readonly MangaPanel[], counted: readonly CountedPanel[], movesLines: boolean): { placed: Placed[]; added: number; lines: number; outside: number } {
+function onePage(page: number, read: readonly MangaPanel[], counted: readonly CountedPanel[], merge: MangaCountMerge): { placed: Placed[]; added: number; lines: number; agreed: number } {
   const ownOf = new Map<number, number>();
   const pairs = counted.flatMap((panel, at) => read.map((own, index) => ({ at, index, shared: sharedBy(panel.box, own.box!) })))
     .filter(({ at, index, shared }) => shared >= SAME_PANEL || isBeside(counted[at].box, read[index].box!)).sort((one, other) => other.shared - one.shared);
   for (const { at, index } of pairs) if (!ownOf.has(at) && ![...ownOf.values()].includes(index)) ownOf.set(at, index);
-  const missed = counted.map(({ box }, at) => ({ at, area: areaOf(box) })).filter(({ at, area }) => !ownOf.has(at) && area >= LEAST_PANEL_AREA)
+  const missed = counted.map(({ box }, at) => ({ at, area: areaOf(box) })).filter(({ at, area }) => merge !== 'mark' && !ownOf.has(at) && area >= LEAST_PANEL_AREA)
     // Of a page its reader listed nothing of, the count is the only reading there is.
     .sort((one, other) => other.area - one.area).slice(0, read.length ? MOST_ADDED_A_PAGE : undefined).map(({ at }) => at);
 
   const known = read.flatMap(({ lines }) => lines);
   // Both saw the whole page, so what they say of a tail that runs out of the panel is no guess from a part of the balloon.
-  const outside = new Set(counted.flatMap(({ who, lines }) => lines.flatMap((line) => {
+  const agreed = new Set(counted.flatMap(({ lines }) => lines.flatMap((line) => {
     const own = findLine(known, line);
-    const isOutside = own && own.kind !== 'narration' && own.speaker && own.speaker === line.speaker && !who.includes(own.speaker)
-      && !read.some((panel) => panel.lines.includes(own) && (panel.who ?? []).some((name) => name.trim().toLowerCase() === own.speaker.toLowerCase()));
-    return isOutside ? [own] : [];
+    return own && own.kind !== 'narration' && own.speaker && own.speaker === line.speaker ? [own] : [];
   })));
   // What is lettered in a missed panel was heard by the reader in the one beside it, when it was heard at all.
   const moved = new Set<MangaLine>();
@@ -177,12 +190,12 @@ function onePage(page: number, read: readonly MangaPanel[], counted: readonly Co
   const heardIn = (at: number): MangaLine[] => counted[at].lines.flatMap((line): MangaLine[] => {
     const own = findLine(known, line);
     if (own) {
-      if (missed.includes(at) && movesLines && !moved.has(own)) moved.add(own);
+      if (missed.includes(at) && merge === 'move' && !moved.has(own)) moved.add(own);
       else if (missed.includes(at)) return [];
       return [own];
     }
     // A balloon that lies over two panels is counted in both, and said once.
-    if (findLine(found, line)?.speaker === line.speaker) return [];
+    if (merge === 'mark' || findLine(found, line)?.speaker === line.speaker) return [];
     found.push(line);
     return [line];
   });
@@ -196,7 +209,7 @@ function onePage(page: number, read: readonly MangaPanel[], counted: readonly Co
   const again = new Map([...ownOf].map(([at, index]) => [index, { at, heard: heardIn(at) }]));
   const kept = read.map((panel, from): Placed => {
     const one = again.get(from);
-    const box = one && sharedBy(counted[one.at].box, panel.box!) < SAME_PLACE ? counted[one.at].box : panel.box;
+    const box = one && merge !== 'mark' && sharedBy(counted[one.at].box, panel.box!) < SAME_PLACE ? counted[one.at].box : panel.box;
     const lines = panel.lines.filter((line) => !moved.has(line));
     // A line the reader heard in another panel stays there: only of a missed panel is the count's place for it taken.
     const own = { from, panel: { ...panel, box, lines: inCountedOrder(lines, (one?.heard ?? []).filter((line) => lines.includes(line) || !known.includes(line))) } };
@@ -209,25 +222,33 @@ function onePage(page: number, read: readonly MangaPanel[], counted: readonly Co
     const before = counted.slice(0, at).map((_, earlier) => placed.get(earlier)).findLast((one) => one && inOrder.includes(one));
     inOrder.splice(before ? inOrder.indexOf(before) + 1 : 0, 0, placed.get(at)!);
   }
-  return {
-    placed: inOrder.map(({ panel, from }) => ({ from, panel: panel.lines.some((line) => outside.has(line)) ? { ...panel, lines: panel.lines.map((line) => (outside.has(line) ? { ...line, fromOutside: true as const } : line)) } : panel })),
-    added: missed.length, lines: found.length, outside: outside.size,
+  // Who is in the panel a line ends up in is asked of both: a speaker its reader forgot to list is not out of the picture.
+  const seenBy = new Map([...placed].map(([at, one]) => [one, counted[at].who]));
+  let marked = 0;
+  const withSpeakers = (one: Placed): Placed => {
+    const isIn = (who: readonly string[] | undefined, speaker: string) => (who ?? []).some((name) => name.trim().toLowerCase() === speaker.toLowerCase());
+    const lines = one.panel.lines.map((line): MangaLine => {
+      if (!agreed.has(line) || (one.from !== null && isIn(one.panel.who, line.speaker))) return line;
+      marked += 1;
+      return { ...line, agreed: isIn(seenBy.get(one), line.speaker) ? 'here' : 'outside' };
+    });
+    return { ...one, panel: { ...one.panel, lines } };
   };
+  return { placed: inOrder.map(withSpeakers), added: missed.length, lines: found.length, agreed: marked };
 }
 
 /**
  * The reading with every panel and line its pages' counts found beside its own (`counted`, by page). The plan goes on
- * naming the panels it named. `added` and `lines` are how many of each were missed, and `outside` how many lines are said
- * by somebody who is not in their panel. A line that is lettered in a missed
- * panel goes there from the panel its reader heard it in, unless it is to stay (`movesLines`): the film may have no time
- * for that panel, and then nobody would say it.
+ * naming the panels it named. `added` and `lines` are how many of each were missed, and `agreed` how many lines both have
+ * said by somebody who is not listed in their panel. The film may have no time for a panel that is added, or only at the
+ * cost of one in which something is said: then less of the count is taken (`MangaCountMerge`).
  */
 export function withCountedPanels(
   reading: Readonly<{ panels: readonly MangaPanel[]; plan?: readonly MangaPlannedPanel[]; direction: MangaDirection; pages: readonly MangaPage[] }>,
   counted: ReadonlyMap<number, readonly CountedPanel[]>,
-  movesLines = true,
-): { panels: MangaPanel[]; plan: MangaPlannedPanel[]; added: number; lines: number; outside: number } {
-  let outside = 0;
+  merge: MangaCountMerge = 'move',
+): { panels: MangaPanel[]; plan: MangaPlannedPanel[]; added: number; lines: number; agreed: number } {
+  let agreed = 0;
   let added = 0;
   let lines = 0;
   const pages = [...new Set([...reading.panels.map(({ page }) => page), ...[...counted].flatMap(([page, found]) => (found.length ? [page] : []))])].sort((one, other) => one - other);
@@ -236,10 +257,10 @@ export function withCountedPanels(
     const again = counted.get(page) ?? [];
     // A page with a panel of no place has nothing to tell the count's panels from its own by.
     if (again.length === 0 || read.some(({ panel }) => !panel.box)) return read;
-    const found = onePage(page, read.map(({ panel }) => panel), again, movesLines);
+    const found = onePage(page, read.map(({ panel }) => panel), again, merge);
     added += found.added;
     lines += found.lines;
-    outside += found.outside;
+    agreed += found.agreed;
     return found.placed.map(({ panel, from }) => ({ panel, from: from === null ? null : read[from].from }));
   });
   const panels = orderMangaPanels(whole.map(({ panel }) => panel), reading.direction, reading.pages);
@@ -247,5 +268,5 @@ export function withCountedPanels(
     const own = whole.find(({ from }) => from === number - 1);
     return own ? [{ panel: panels.indexOf(own.panel) + 1, seconds }] : [];
   });
-  return { panels, plan, added, lines, outside };
+  return { panels, plan, added, lines, agreed };
 }

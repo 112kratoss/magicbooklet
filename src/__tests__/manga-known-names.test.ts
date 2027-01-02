@@ -34,3 +34,45 @@ describe('the names of two who share a family name', () => {
     for (const listed of ['Ren', 'Kurosawa']) expect(filmed([member(REN, listed), member(MIKA, 'Mika')], ['Ren Kurosawa'], 'Ren Kurosawa waits, and Kurosawa turns.')).toBe(`${REN} waits, and ${REN} turns.`);
   });
 });
+
+describe('one person whose name is spelled two ways', () => {
+  const guard = member('THE OLD GUARD');
+
+  it('is one person, and never somebody without a name', () => {
+    for (const [listed, known] of [['Ren Kurosawa', 'Ren Kurosava'], ['Shoji Tanigawa', 'Shōji Tanigawa'], ['Shouji Tanigawa', 'Shoji Tanigawa'], ['Jean-Luc Moreau', 'Jean Luc Moreau']]) {
+      const cast = [member(REN, listed), guard];
+      for (const name of [listed, known]) expect([name, filmed(cast, [known], `${name} cuts the gate in two.`)]).toEqual([name, `${REN} cuts the gate in two.`]);
+    }
+    expect(filmed([member(REN, 'Ren Kurosawa'), guard], ['Ren Kurosava'], 'Ren cuts the gate in two, and Kurosava turns.')).toBe(`${REN} cuts the gate in two, and ${REN} turns.`);
+  });
+
+  it('is two people where their first names are short and only alike, as those of two sisters are', () => {
+    for (const [listed, known] of [['Mika', 'Mina'], ['Kenta', 'Kento']]) {
+      expect(filmed([member(MIKA, `${listed} Kurosawa`), guard], [`${known} Kurosawa`], `${known} Kurosawa cuts the gate in two.`)).not.toMatch(/Mina|Kento|Kurosawa|GIRL|GUARD/);
+    }
+  });
+
+  it('goes to whoever has the first of its words, where two of the cast each have one', () => {
+    for (const cast of [[member('THE FATHER', 'Kurosawa'), member(REN, 'Ren')], [member(REN, 'Ren'), member('THE FATHER', 'Kurosawa')]]) {
+      expect(filmed(cast, ['Ren Kurosawa'], 'Ren Kurosawa cuts the gate in two.')).toBe(`${REN} cuts the gate in two.`);
+    }
+  });
+});
+
+describe('a name only who-is-who knows', () => {
+  it('is whole and in each of its words that of the one who has none', () => {
+    const cast = [member(REN, 'Ren'), member('THE OLD GUARD')];
+    for (const name of ['Goro Ishida', 'Goro', 'Ishida']) expect(filmed(cast, ['Ren Kurosawa', 'Goro Ishida'], `${name} lifts the shield.`)).toBe('THE OLD GUARD lifts the shield.');
+  });
+
+  it('is never an ordinary word a sentence begins with, nor what somebody is', () => {
+    for (const word of ['All', 'Flash', 'Metal', 'Smoke', 'Dust', 'Ash', 'Back', 'Top', 'Hat', 'Spark', 'Shock', 'Debris']) {
+      const text = `${word} over the street bursts at once.`;
+      expect(filmed([member(REN, `${word} Kurosawa`)], [], text)).toBe(text);
+      expect(filmed([member(REN, `${word} Kurosawa`)], [], `${word} Kurosawa turns.`)).toBe(`${REN} turns.`);
+    }
+    for (const described of ['the boy', 'The Old Man', 'a guard', 'boy with a scar']) {
+      expect(filmed([member(REN, 'Ren')], [described], 'He throws the boy with a scar over the old man and a guard.')).toBe('He throws the boy with a scar over the old man and a guard.');
+    }
+  });
+});

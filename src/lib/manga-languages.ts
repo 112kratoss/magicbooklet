@@ -52,7 +52,7 @@ export function mangaLanguageRule(chosen: MangaLanguageId | null): string {
 }
 
 /** For whoever is given no list of names to go by. */
-export const EVERY_NAME = 'of a person, a group, a place or a series';
+export const EVERY_NAME = 'of a character, and of a group, a place or a series that is made up (a real city or country, and a title like "Boss", stay)';
 
 /**
  * How a line is turned into what an actor says, after "spoken: what an actor says in the film: ". `names` are those

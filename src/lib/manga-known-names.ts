@@ -7,31 +7,56 @@
  */
 
 import type { MangaKnownPerson } from '@/lib/manga-who-is-who';
+import { STORYBOARD_WORDS } from '@/lib/storyboard-words';
 
-/**
- * Words that are a name only as a part of one, and that a script begins a sentence with or writes large: with "Light"
- * taken for somebody, "Light floods the yard" would be filmed as that person flooding it.
- */
-const ORDINARY = new Set(`light dark power king queen prince princess lord lady sir master mister miss captain doctor major general soldier knight
-  warrior hunter killer hero champion ace angel demon devil god ghost spirit shadow death blood bone beast monster dragon wolf tiger lion bear hawk
-  eagle crow raven fox cat dog bat spider snake bull horse bird fish giant kid boy girl man woman men women child children baby father mother brother
-  sister son daughter uncle aunt old young big little small great grand super mega ultra iron steel stone rock sand snow ice fire flame storm thunder
-  lightning wind rain cloud sky star sun moon earth sea ocean river lake mountain hill forest tree leaf flower rose lily night day dawn dusk morning
-  evening spring summer autumn fall winter north south east west red black white blue green yellow silver gold golden grey gray brown pink purple orange
-  sword blade knife spear arrow bow gun shield hammer axe fist hand foot arm leg head face eye eyes hair heart soul mind one two three four five six
-  seven eight nine ten first second third last half the and for from with will may june march april august hope faith joy grace punch kick strike break
-  crash blast beam bomb wave might rage fury wild free bright swift silent broken lost fallen hidden secret ancient eternal holy evil pure true real
-  air water world house tower bridge gate wall street road city town school park ring crown mask chain cross circle square`.split(/\s+/));
+/** Words in a name that say nothing of whose it is: two kings are not one person. */
+const TITLES = new Set(`the an of de von van king queen prince princess lord lady sir master mister miss mr mrs ms dr captain general major commander
+  professor old young big little san kun chan sama sensei senpai`.split(/\s+/));
 
 const LATIN_NAME = /^\p{Lu}[\p{Script=Latin}'’-]{2,}$/u;
+const ARTICLE = /^(?:the|an?)\s/i;
 const wordsOf = (name: string) => name.split(/[\s.,·・]+/).filter(Boolean);
-const isName = (word: string) => [...word].length >= 2 && !ORDINARY.has(word.toLowerCase());
-/** The words of a name that can be somebody's, in small letters. */
-const ownWords = (name: string) => wordsOf(name).filter(isName).map((word) => word.toLowerCase());
+const isOrdinary = (word: string) => /^[aio]$/i.test(word) || STORYBOARD_WORDS.has(word.toLowerCase());
+
+/**
+ * Whether this is a name to take out of a script, whoever said it is one. One plain word is nobody's ("Boss"), and what
+ * somebody is no name ("the boy", "The Old Man"), or "He throws the boy over the wall" would lose the boy.
+ */
+export function isNameToHide(name: string): boolean {
+  const words = wordsOf(name);
+  if (words.length === 1) return [...name].length >= 2 && !isOrdinary(name);
+  const isSmall = (word: string) => /^\p{Ll}\p{Script=Latin}*$/u.test(word);
+  return words.some((word) => !isOrdinary(word) && !isSmall(word)) || (words.length > 1 && !ARTICLE.test(name) && !isSmall(words[0]));
+}
+
+/** The words two names are held against each other by: without titles, and without the marks, the hyphens and the long vowels ("Shouji") that one writer sets and another does not. */
+const ownWords = (name: string) => wordsOf(name.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC').replace(/-/g, ' '))
+  .map((word) => word.toLowerCase().replace(/ou|oo/g, 'o').replace(/uu/g, 'u')).filter((word) => [...word].length > 1 && !TITLES.has(word));
+
+/** How many letters are to be changed, added or left out to make one word of the other. */
+function lettersApart(one: string, other: string): number {
+  let row = Array.from({ length: other.length + 1 }, (_, index) => index);
+  for (let at = 1; at <= one.length; at += 1) {
+    const next = [at];
+    for (let to = 1; to <= other.length; to += 1) next[to] = Math.min(row[to] + 1, next[to - 1] + 1, row[to - 1] + (one[at - 1] === other[to - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[other.length];
+}
+
+type Same = (one: string, other: string) => boolean;
+const isSame: Same = (one, other) => one === other;
+/** The same word as two models may spell it, "Kurosawa" and "Kurosava". Of a short one each letter counts: Kenta and Kento are two. */
+const isAlike: Same = (one, other) => {
+  const shorter = Math.min(one.length, other.length);
+  return one === other || (shorter >= 6 && lettersApart(one, other) <= (shorter >= 8 ? 2 : 1));
+};
+
 /** Whether two names are two people's: each has a word that the other has not, as those of a brother and a sister have. */
-const areTwo = (one: readonly string[], other: readonly string[]) => one.some((word) => !other.includes(word)) && other.some((word) => !one.includes(word));
-/** One plain word is nobody's name to take out of a script, whoever said it is one. */
-export const isNameToHide = (name: string) => wordsOf(name).length > 1 || isName(name);
+function areTwo(one: readonly string[], other: readonly string[], same: Same): boolean {
+  const lacks = (words: readonly string[], from: readonly string[]) => words.some((word) => !from.some((own) => same(own, word)));
+  return lacks(one, other) && lacks(other, one);
+}
 
 type Named = Readonly<{ sourceNames: readonly string[]; screenName: string }>;
 
@@ -46,30 +71,38 @@ export function withEveryKnownName<Member extends Named>(
   told: readonly string[],
 ): { cast: Member[]; sourceWorks: string[] } {
   const names = cast.map(({ sourceNames }) => [...sourceNames]);
-  const works = [...sourceWorks, ...people.map(({ series }) => series).filter((series) => series && isNameToHide(series))];
+  const works = [...sourceWorks, ...people.map(({ series }) => series).filter((series) => wordsOf(series).length > 1 || isNameToHide(series))];
   const isListed = (name: string) => [...names.flat(), ...works].some((one) => one.toLowerCase() === name.toLowerCase());
 
   const listed = names.map((list) => list.map(ownWords));
   /** Each of these names with the one it is listed as part of a name of; what is left is somebody else's. */
-  const giveOut = (unclaimed: readonly string[]): string[] => {
+  const giveOut = (unclaimed: readonly string[], same: Same): string[] => {
     const all = [...listed.flat(), ...unclaimed.map(ownWords)];
-    const isShared = (word: string) => all.some((one) => one.includes(word) && all.some((other) => other.includes(word) && areTwo(one, other)));
+    const has = (words: readonly string[], word: string) => words.some((own) => same(own, word));
+    const isShared = (word: string) => all.some((one) => has(one, word) && all.some((other) => has(other, word) && areTwo(one, other, same)));
     return unclaimed.filter((name) => {
       const words = ownWords(name);
-      const own = listed.findIndex((list) => list.some((one) => !areTwo(one, words) && one.some((word) => words.includes(word) && !isShared(word))));
-      if (own >= 0) names[own].push(name);
-      return own < 0;
+      // Where two of the cast each have a word of it, it is theirs who have the first: a family name comes after that.
+      const own = words.filter((word) => !isShared(word)).map((word) => listed.findIndex((list) => list.some((one) => !areTwo(one, words, same) && has(one, word)))).find((index) => index >= 0);
+      if (own !== undefined) names[own].push(name);
+      return own === undefined;
     });
   };
-  // A first name before a family name: once "Ren Kurosawa" is Ren's, the other Kurosawa is whoever is left with it.
-  const strangers = giveOut(giveOut([...new Set(people.map(({ name }) => name))].filter((name) => name && isNameToHide(name) && !isListed(name))));
+  // By the words as they are first, each name once more when the others have theirs: once "Ren Kurosawa" is Ren's, the
+  // other Kurosawa is whoever is left with it. Only then by words that are spelled nearly so.
+  const known = [...new Set(people.map(({ name }) => name))].filter((name) => name && isNameToHide(name) && !isListed(name));
+  const left = giveOut(giveOut(giveOut(known, isSame), isSame), isAlike);
   const nameless = names.flatMap((list, index) => (list.length === 0 ? [index] : []));
-  if (strangers.length === 1 && nameless.length === 1) names[nameless[0]].push(strangers[0]);
-  else works.push(...strangers);
+  // The one nobody could place is the one who has no name, unless it is a relative of somebody who has.
+  const isRelative = (name: string) => ownWords(name).some((word) => listed.flat(2).some((own) => isAlike(own, word)));
+  const isTheirs = left.length === 1 && nameless.length === 1 && !isRelative(left[0]);
+  if (isTheirs) names[nameless[0]].push(left[0]);
+  const strangers = isTheirs ? [] : left;
+  works.push(...strangers);
 
   const used = new Set(told.join('\n').match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}'’-]*/gu) ?? []);
   const partsOf = (list: readonly string[]) => [...new Set(list.filter((name) => wordsOf(name).length > 1).flatMap(wordsOf)
-    .filter((word) => LATIN_NAME.test(word) && isName(word) && !used.has(word.toLowerCase())))];
+    .filter((word) => LATIN_NAME.test(word) && !isOrdinary(word) && !used.has(word.toLowerCase())))];
   const parts = names.map(partsOf);
   const others = strangers.map((name) => partsOf([name]));
   const owners = (word: string) => [...parts, ...others].filter((list) => list.includes(word)).length;

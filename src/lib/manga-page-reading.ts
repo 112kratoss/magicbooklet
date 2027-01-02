@@ -31,8 +31,11 @@ export type MangaLine = Readonly<{
   words: string;
   /** What is said in the clip: the same line in the same language, short, with no name in it. */
   spoken: string;
-  /** Said from outside its panel, by `speaker`: so its page's reader and its page's count both have it. */
-  fromOutside?: true;
+  /**
+   * Its page's reader and its page's count both have `speaker` saying it, and the reader did not list them in the panel:
+   * the count saw them `here`, or nobody did and it is said from `outside`.
+   */
+  agreed?: 'here' | 'outside';
 }>;
 
 export type MangaPanel = Readonly<{

@@ -120,7 +120,10 @@ describe('reading the script', () => {
       'She is held by the collar. The impact is heard below; dust falls.',
       'HIT-STOP is right on the jaw: the head snaps back. IMPACT is white, then black.',
       'HELD is 0.2 seconds on his open eye, then he falls.',
+      'IMPACT never comes: the fist stops at her nose. She smiles.',
+      'IMPACT is not on the jaw but on the guard: both arms shake; she slides.',
     ]) expect(motionOf(kept)).toBe(kept);
+    expect(motionOf('The HIT-STOP is saved for the last blow. She turns.')).toBe('She turns.');
   });
 
   it('has every cry in the brackets the film model reads one by', () => {

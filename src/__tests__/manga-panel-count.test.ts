@@ -114,7 +114,7 @@ describe('the panels of a page counted again by themselves', () => {
       counted(box(0, 0, 280, 1000), 'THE COURIER turns.', { dLines: [{ aLettering: 'Run!', bSpeaker: 'THE WARDEN', cKind: 'speech', dSpoken: 'Run!' }] }), counted(box(300, 0, 1000, 1000), 'THE WARDEN falls.'),
     ] }, CAST)]]);
     expect(withCountedPanels(reading, again).panels.map(({ lines }) => lines.length)).toEqual([1, 0]);
-    expect(withCountedPanels(reading, again, false).panels.map(({ lines }) => lines.length)).toEqual([0, 1]);
+    expect(withCountedPanels(reading, again, 'stay').panels.map(({ lines }) => lines.length)).toEqual([0, 1]);
   });
 
   it('brings back a page its reader listed no panel of', () => {

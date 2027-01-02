@@ -57,4 +57,9 @@ it('tells the person once that a run ended before its film, and why', async () =
   const client = withMobileNotificationHistory({} as SupabaseClient, history);
   await notifyStudioRunStopped(client, { runId: 'run-1', userId: 'user-1', name: 'Manga to anime', why: 'The service could not draw it.' });
   expect(history.sent).toEqual([expect.objectContaining({ title: 'Manga to anime stopped', body: 'The service could not draw it.' })]);
+  // One that waits for credits is not over, and may still say later that it is.
+  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'Top up to continue.', isWaiting: true });
+  expect(history.sent.at(-1)).toMatchObject({ title: 'Manga to anime is waiting', body: 'Top up to continue.' });
+  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'The service could not draw it.' });
+  expect(history.sent).toHaveLength(3);
 });
