@@ -91,11 +91,16 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     if (answer.ok && answer.creationId) paid.set(answer.creationId, kind);
     return answer;
   };
+  /** One that was not made, and gave its credits back, or that was taken out of the library since. Of one nobody has asked about yet, this is not known. */
+  const isInNoLibrary = (id: string): boolean => {
+    const creation = sources.heard(id);
+    return creation === null || creation?.state === 'failed' || creation?.state === 'gone';
+  };
   /** The kinds of it that are in the edit here, and not in the one the server holds. */
   const paidAndNotStored = (): Set<PaidKind> => {
     const here = creationsIn(studio.getState().doc);
     const stored = creationsIn(saves.getStored());
-    return new Set([...paid].flatMap(([id, kind]) => (here.has(id) && !stored.has(id) ? [kind] : [])));
+    return new Set([...paid].flatMap(([id, kind]) => (here.has(id) && !stored.has(id) && !isInNoLibrary(id) ? [kind] : [])));
   };
   const filming = createEditFilming({
     studio,

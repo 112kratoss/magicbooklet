@@ -38,6 +38,8 @@ export interface EditSources {
   get(source: VideoEditSource): EditSourceState;
   /** What the library says of a creation, without fetching its file: a take that is not in use. Undefined until it has answered, null where there is none. */
   listed(id: string): EditCreation | null | undefined;
+  /** The same, of what it has answered so far: nothing is asked for. */
+  heard(id: string): EditCreation | null | undefined;
   /** The sound of a source at another pitch, as an address in this page. Null while it is being made, and where it cannot be. */
   voice(source: VideoEditSource, pitch: number): string | null;
   /** Called with a source's key (sourceKey) whenever what is known of it changes. */
@@ -455,6 +457,7 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
       }
       return undefined;
     },
+    heard: (id) => known.get(id)?.creation,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

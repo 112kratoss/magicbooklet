@@ -109,7 +109,7 @@ describe('a shot or a sound that was paid for, in an edit that was not stored', 
   /** An edit of one shot, whose saves go as `line` says, and whose paid start is answered when `answer` is called. */
   function open() {
     const lost: LostFromEdit[] = [];
-    const line = { save: CUT as typeof CUT | 'up' | 'hangs' };
+    const line = { save: CUT as typeof CUT | 'up' | 'hangs', made: 'processing' };
     let version = 3;
     let answer = () => {};
     const answered = new Promise<void>((resolve) => (answer = resolve));
@@ -125,6 +125,9 @@ describe('a shot or a sound that was paid for, in an edit that was not stored', 
         starts(address);
         await answered;
         return Response.json({ success: true, generationId: creationId(70), predictionId: creationId(70), catalogRevision: catalog.revision, modelId: model.id, cost: 12, remainingCredits: 40 });
+      }
+      if (address.startsWith('/api/generations?')) {
+        return Response.json({ generations: [{ id: creationId(70), category: 'video', status: line.made, prompt: 'They leap.' }], pagination: { nextCursor: null } });
       }
       return Response.json({}, { status: 404 });
     }));
@@ -201,6 +204,19 @@ describe('a shot or a sound that was paid for, in an edit that was not stored', 
       await vi.waitFor(() => expect(room.saves.getState()).toBe('saved'));
       line.save = CUT;
       await holdBack(room);
+      room.leaveUnsaved();
+      await room.dispose();
+      expect(lost).toEqual([]);
+    });
+
+    it('is not told of where it was seen to fail: its credits are back, and it is in no library', async () => {
+      const { room, lost, line, answer } = open();
+      answer();
+      await expect(pay[kind](room)).resolves.toBe(true);
+      await vi.waitFor(() => expect(room.sources.listed(creationId(70))?.state).toBe('filming'));
+      line.made = 'failed';
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(room.sources.listed(creationId(70))?.state).toBe('failed');
       room.leaveUnsaved();
       await room.dispose();
       expect(lost).toEqual([]);
