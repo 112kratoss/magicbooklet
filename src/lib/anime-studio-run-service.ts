@@ -1464,7 +1464,10 @@ export async function driveAnimeStudioRun(input: {
   // Nor does one of its pictures say that the next could not be paid for.
   if (row.status === 'needs_credits' && row.quote?.drawings) {
     const name = findStudioRecipe(row.template)?.name;
-    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', waitingAt: `${row.resume_status}-${row.drawings?.length ?? 0}-${row.video_try}` });
+    // The step it waits at: what is made so far, and what was lost or refused on the way.
+    const drawings = row.drawings ?? [];
+    const waitingAt = [row.resume_status, drawings.filter(({ generationId }) => generationId).length, drawings.reduce((sum, { refusals = 0, breaks = 0 }) => sum + refusals + breaks, 0), row.video_try].join('-');
+    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', waitingAt });
   }
   if (row.status === 'succeeded' && row.film_check?.status === 'pending' && deps.canWakeWriter()) {
     // The person has their film. Left alone, the cron starts the look at it (`startStudioFilmChecks`).

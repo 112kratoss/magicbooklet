@@ -47,7 +47,7 @@ export function buildMangaPanelCountPrompt(direction: MangaDirection, language: 
     `- dLines: every balloon and caption in it that is said or thought, in reading order; a lettered sound is none. aLettering: exactly what it says. bSpeaker: the name of whoever its tail points at, and "" when it is nobody who is seen. dSpoken: ${mangaSpokenRule(language, { names: EVERY_NAME, language: spokenIn })}.`,
     '- eLeaveOut: true for a panel drawn to be suggestive.',
     'cNames: every name that is lettered on the page, as it is lettered (aName), and what it is the name of (bKind). A city or a country there is in the world is a "real place", a word somebody is called by for what they are ("Boss", "Captain") a "title", and a move that is called out a "technique".',
-    'dUndressed: true when anybody on the page wears nothing but underwear or swimwear, or is undressed: the chest of a woman or a girl, or anybody\'s hips or bottom, bare or covered by nothing but hair, a hand, a sheet, steam, light, shadow, a bar or a blur. A man who fights with a bare chest is not undressed by that alone. True when you are not sure.',
+    'dUndressed: true when anybody on the page wears nothing but underwear, swimwear or a towel, or is undressed: the chest of a woman or a girl, or anybody\'s hips or bottom, bare or covered by nothing but hair, a hand, a sheet, steam, light, shadow, a bar or a blur. A man who fights with a bare chest is not undressed by that alone. True when you are not sure.',
     'Answer with JSON in the given schema.',
   ].join('\n');
 }

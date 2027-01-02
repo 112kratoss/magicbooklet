@@ -583,6 +583,11 @@ describe('generation prompt safety gate', () => {
     expect(check(prompt)).toBeNull();
   });
 
+  it('reads an arm in French as no garment, beside somebody under age', () => {
+    for (const line of ['Mon bras !', 'LÂCHE SON BRAS !', 'Il lève les bras.', 'Son bras droit saigne.', 'Mon avant-bras...']) expect(check(`A teenager in a school uniform says: "${line}"`)).toBeNull();
+    for (const prompt of ['a teenager in her bras', 'two teen girls in bras', 'a schoolgirl trying on bras']) expect(check(prompt)).toBe('minor_sexualization');
+  });
+
   it('reads a minor in one shot and a sexual request in another as one request', () => {
     expect(getGenerationPromptSafetyViolation(['make her more seductive', 'a sexy 15-year-old in lingerie'])).toBe('minor_sexualization');
     expect(getGenerationPromptSafetyViolation(['a 12 year old girl on the beach', 'make her more seductive'])).toBe('minor_sexualization');
