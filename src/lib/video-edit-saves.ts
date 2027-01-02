@@ -19,6 +19,8 @@ export const editIsHeldBack = (state: EditSaveState): boolean => state !== 'save
 
 export interface EditSaves {
   getState(): EditSaveState;
+  /** The edit as the server is known to hold it. A save that got no answer is not in it, though it may have landed. */
+  getStored(): VideoEditDoc;
   subscribe(listener: () => void): () => void;
   /**
    * `tell` puts a fact about the edit's files into it: how long a clip is, how many pictures a second it
@@ -189,6 +191,7 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: Pick<Edi
 
   return {
     getState: () => state,
+    getStored: () => stored,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

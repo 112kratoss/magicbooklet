@@ -1073,6 +1073,30 @@ test('puts a shot in its edit although the edit was left while it was being sent
   await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
 });
 
+test('says where a shot is that was paid for, where the edit it came to was left without being stored', async ({ page }) => {
+  await openWith(page, FIRST);
+  let answer = () => {};
+  server.startWaits = new Promise<void>((resolve) => (answer = resolve));
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  await form.getByRole('textbox').fill('He lands and rolls.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  // No save arrives from here on: the editor asks, and is left all the same with the shot still on its way.
+  await page.route(/\/api\/edits\/[^/?]+$/, (route) => (route.request().method() === 'PATCH' ? route.abort() : route.fallback()));
+  await page.getByRole('textbox', { name: 'Name of the edit' }).fill('Night run');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('link', { name: 'Back to your edits' }).click();
+  await page.getByRole('alertdialog', { name: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible(EDITOR_COLD_PAGE);
+  answer();
+  await expect(page.getByText('The new clip is being made and will be in your library, but it could not be put in this edit.')).toBeVisible({ timeout: 20_000 });
+  // They were asked about the changes, so of those nothing more is said.
+  await expect(page.getByText('Your last changes to “Night run” could not be saved.')).toHaveCount(0);
+  expect(stored().shots).toHaveLength(1);
+});
+
 test('shows words on the film while they are worked on, and moves them by hand', async ({ page }) => {
   await openWith(page, PICTURE);
   await page.getByRole('button', { name: 'Words', exact: true }).click();

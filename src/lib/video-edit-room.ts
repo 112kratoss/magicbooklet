@@ -18,6 +18,7 @@ import { sendShot, sendSound } from './video-edit-send';
 import { createEditMaking } from './video-edit-sound-run';
 import { createEditSources } from './video-edit-sources';
 import { createStartKeeper } from './video-edit-start-keeper';
+import type { StartAnswer } from './video-edit-starts';
 import { createEditStrips } from './video-edit-strips';
 import { createEditStudio } from './video-edit-studio';
 import type { StoredVideoEdit } from './video-edits';
@@ -50,8 +51,16 @@ function sayFilming(id: string, state: 'following' | 'ready' | 'failed' | 'left'
   if (state === 'failed') window.dispatchEvent(new Event('credits_updated'));
 }
 
-/** What a page that was left has to tell: a start that could not be put in the edit or was never sent, and changes that could not be stored. */
-export type LostFromEdit = 'shot' | 'sound' | 'unsent' | 'changes';
+/** What an edit pays for, one start at a time. */
+type PaidKind = 'shot' | 'sound';
+/** What a page that was left has to tell: what was paid for and is not in the edit, a start that was never sent, and changes that could not be stored. */
+export type LostFromEdit = PaidKind | 'unsent' | 'changes';
+
+/** Every creation an edit holds: of a shot, each of its takes, the one in use among them. */
+const creationsIn = ({ shots, layers, sounds }: VideoEditDoc): Set<string> => new Set([
+  ...shots.flatMap(({ takes }) => takes),
+  ...[...layers, ...sounds].flatMap(({ source }) => (source.kind === 'creation' ? [source.id] : [])),
+]);
 
 export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: LayoutSession; onLost: (what: LostFromEdit) => void }): OpenRoom {
   const userId = session.user.id;
@@ -75,6 +84,24 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   saves.subscribe(() => {
     if (!editIsHeldBack(saves.getState())) isLeftUnsaved = false;
   });
+  /** What was paid for from this page, by the creation it began. */
+  const paid = new Map<string, PaidKind>();
+  const payFor = async (kind: PaidKind, start: Promise<StartAnswer>): Promise<StartAnswer> => {
+    const answer = await start;
+    if (answer.ok && answer.creationId) paid.set(answer.creationId, kind);
+    return answer;
+  };
+  /** One that was not made, and gave its credits back, or that was taken out of the library since. Of one nobody has asked about yet, this is not known. */
+  const isInNoLibrary = (id: string): boolean => {
+    const creation = sources.heard(id);
+    return creation === null || creation?.state === 'failed' || creation?.state === 'gone';
+  };
+  /** The kinds of it that are in the edit here, and not in the one the server holds. */
+  const paidAndNotStored = (): Set<PaidKind> => {
+    const here = creationsIn(studio.getState().doc);
+    const stored = creationsIn(saves.getStored());
+    return new Set([...paid].flatMap(([id, kind]) => (here.has(id) && !stored.has(id) && !isInNoLibrary(id) ? [kind] : [])));
+  };
   const filming = createEditFilming({
     studio,
     sources,
@@ -83,7 +110,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       const { signedUrl, storagePath } = await uploadMediaToTemporaryStorage(picture, { userId });
       return { url: signedUrl, storagePath };
     },
-    send: (run, key) => sendShot(requests.fetch, run, key),
+    send: (run, key) => payFor('shot', sendShot(requests.fetch, run, key)),
     keeper: createStartKeeper('shot', edit.id, userId),
     isWriting,
     started: (outcome, shotId) => {
@@ -105,7 +132,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       const answer = await api.soundPrices();
       return answer.ok ? answer.body.prices ?? null : null;
     },
-    send: (ask, shownCredits, key) => sendSound(api, ask, shownCredits, key),
+    send: (ask, shownCredits, key) => payFor('sound', sendSound(api, ask, shownCredits, key)),
     keeper: createStartKeeper('sound', edit.id, userId),
     isWriting,
     started: (outcome) => (outcome === 'placed' ? void saves.flush() : onLost(outcome === 'lost' ? 'sound' : 'unsent')),
@@ -177,7 +204,11 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
         await saves.flush(true);
         await Promise.all([filming.settled(), making.settled()]);
         const isStored = await saves.flush(true);
-        if (!isStored && !isLeftUnsaved && !isLetGo && saves.getState() !== 'gone') onLost('changes');
+        if (isStored || saves.getState() === 'gone') return;
+        if (!isLeftUnsaved && !isLetGo) onLost('changes');
+        // Told to whoever was asked as well, and over the edit opened anew: the question speaks of changes,
+        // and does not say that what was paid for is in the library.
+        for (const kind of paidAndNotStored()) onLost(kind);
       } finally {
         offs[1]?.();
         saves.dispose();
