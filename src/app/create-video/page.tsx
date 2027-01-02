@@ -30,9 +30,6 @@ export default async function CreateVideoPage({
     model: getFirstValue(resolvedSearchParams.model),
     aspectRatio: getFirstValue(resolvedSearchParams.aspectRatio),
     duration: getFirstValue(resolvedSearchParams.duration),
-    // Layout Studio's hand-off: a clip exported there, and the layout it is of.
-    layoutExportId: getFirstValue(resolvedSearchParams.layout),
-    layoutId: getFirstValue(resolvedSearchParams.layoutOf),
   };
   const returnParams = new URLSearchParams();
   if (prefill.remixId) returnParams.set('remix', prefill.remixId);
@@ -41,8 +38,6 @@ export default async function CreateVideoPage({
   if (prefill.model) returnParams.set('model', prefill.model);
   if (prefill.aspectRatio) returnParams.set('aspectRatio', prefill.aspectRatio);
   if (prefill.duration) returnParams.set('duration', prefill.duration);
-  if (prefill.layoutExportId) returnParams.set('layout', prefill.layoutExportId);
-  if (prefill.layoutId) returnParams.set('layoutOf', prefill.layoutId);
   const returnTo = returnParams.size > 0
     ? `/create-video?${returnParams.toString()}`
     : '/create-video';
@@ -58,7 +53,7 @@ export default async function CreateVideoPage({
     <CreateVideoClient
       // A Remix from this page lands on the same route, which keeps the client: a
       // new remix starts a new one, so it loads as a remix opened anywhere else does.
-      key={`${prefill.remixId ?? ''}|${prefill.remixPostId ?? ''}|${prefill.layoutExportId ?? ''}`}
+      key={`${prefill.remixId ?? ''}|${prefill.remixPostId ?? ''}`}
       prefill={prefill}
       welcome={welcome}
       handoverNonce={handoverNonce}
@@ -73,11 +68,6 @@ export default async function CreateVideoPage({
   // else works signed out up to Generate, which asks for an account. A remix
   // opens on its own run, which the page reads once it is in.
   if (prefill.remixId) return <RequireAuth returnTo={returnTo}>{client(null, null, null)}</RequireAuth>;
-  // A layout clip is read from its owner's account, so the hand-off signs in first and comes back
-  // to it, as a remix does. It opens on the model and the shape the studio named, not on a draft.
-  if (prefill.layoutExportId && prefill.layoutId) {
-    return <RequireAuth returnTo={returnTo}>{client(null, await loadCreatorOpening('video', prefill), null)}</RequireAuth>;
-  }
   const [visitorWelcomeCredits, opening] = await Promise.all([
     loadVisitorWelcomeCredits(),
     loadCreatorOpening('video', prefill),

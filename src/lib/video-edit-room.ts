@@ -1,7 +1,7 @@
 /** Puts an open edit together: its document, player, files, saves and what is made for it, and takes it all down again. */
 import { createGenerationIdempotencyKey } from './generation-idempotency-client';
 import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage } from './generation-status-client';
-import { createLayoutSessionFetch, type LayoutSession } from './layout-session-fetch';
+import { createPageSessionFetch, type PageSession } from './page-session-fetch';
 import { uploadMediaToTemporaryStorage } from './temporary-media-upload';
 import { editPlanOf, fileOfRoom, type EditRoom } from './use-video-edit';
 import { createEditApi } from './video-edit-api';
@@ -53,9 +53,9 @@ function sayFilming(id: string, state: 'following' | 'ready' | 'failed' | 'left'
 /** What a page that was left has to tell: a start that could not be put in the edit or was never sent, and changes that could not be stored. */
 export type LostFromEdit = 'shot' | 'sound' | 'unsent' | 'changes';
 
-export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: LayoutSession; onLost: (what: LostFromEdit) => void }): OpenRoom {
+export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: PageSession; onLost: (what: LostFromEdit) => void }): OpenRoom {
   const userId = session.user.id;
-  const requests = createLayoutSessionFetch(session);
+  const requests = createPageSessionFetch(session);
   const api = createEditApi(requests.fetch);
   const library = createEditLibrary(requests.fetch);
   const files = createEditFiles(userId, VIDEO_EDIT_LIMITS.fileNameLength);

@@ -1,8 +1,8 @@
 /**
  * Everything an edit does with the inside of a file: the pictures along a shot in the row, the shape
  * of a sound, and the film itself, made with the browser's own decoders and encoder. Fetched on
- * demand (`import()`): Mediabunny is in this chunk and the 3D studio's alone, and
- * layout-studio-lazy-boundary.test.ts holds that.
+ * demand (`import()`): Mediabunny is in this chunk alone, and
+ * video-edit-lazy-boundary.test.ts holds that.
  *
  * Nothing is played to make the film: frame `i` is the edit at `i / fps`, so it is the same film on a
  * slow computer as on a fast one, only later.

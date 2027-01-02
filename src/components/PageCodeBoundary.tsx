@@ -11,7 +11,7 @@ interface PageCodeBoundaryProps {
 }
 
 /**
- * A page whose main part loads after it (Layout Studio, the video editor), and that load can fail: a
+ * A page whose main part loads after it (the video editor), and that load can fail: a
  * deploy rotated the chunk names while the tab was open, or the connection dropped. The lazy
  * component throws the failure to the nearest error boundary. Without this one that is the root
  * `error.tsx`, which replaces the whole page and whose Retry re-fetches the segment without a

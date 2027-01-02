@@ -259,15 +259,15 @@ describe('/mcp', () => {
   });
 
   it('says what each of the plugin’s skills does, for the apps that get them', () => {
-    // The page counts them in words ("six ready-made skills"), so a seventh fails here first.
-    expect(PLUGIN_SKILLS).toHaveLength(6);
+    // The page counts them in words ("five ready-made skills"), so a sixth fails here first.
+    expect(PLUGIN_SKILLS).toHaveLength(5);
     expect(PLUGIN_SKILLS.map((skill) => skill.name).sort()).toEqual(readdirSync(SKILLS_DIR).sort());
 
     render(<McpGuide clientIds={ALL_REGISTERED} />);
     for (const surface of ['claudeCode', 'codex', 'cursor'] as const) {
-      const skills = within(setup(surface)).getByText('What the six skills do').closest('details')!;
+      const skills = within(setup(surface)).getByText('What the five skills do').closest('details')!;
       for (const { name, does } of PLUGIN_SKILLS) expect(words(skills), `${surface} ${name}`).toContain(`${name}: ${does}`);
-      expect(words(setup(surface))).toContain('six ready-made skills');
+      expect(words(setup(surface))).toContain('five ready-made skills');
     }
     for (const surface of ['claude', 'chatgpt'] as const) expect(words(setup(surface))).not.toMatch(/skill/u);
   });
@@ -305,10 +305,10 @@ describe('/mcp', () => {
     }
   });
 
-  it('gives six prompts that ask before anything is spent or posted, and none that leans on what is not in a new chat', () => {
+  it('gives five prompts that ask before anything is spent or posted, and none that leans on what is not in a new chat', () => {
     render(<McpGuide clientIds={ALL_REGISTERED} />);
 
-    expect(PROMPTS).toHaveLength(6);
+    expect(PROMPTS).toHaveLength(5);
     for (const { title, prompt } of PROMPTS) {
       expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument();
       expect(screen.getByText(prompt)).toBeInTheDocument();
@@ -323,8 +323,6 @@ describe('/mcp', () => {
     }
     // The video card's title does not say "make", so it is named here.
     expect(PROMPTS.find((entry) => entry.title === 'Turn a picture into a video')?.prompt).toMatch(/Tell me the price first\.$/u);
-    // Staging spends nothing, so it asks for the link instead of a price.
-    expect(PROMPTS.find((entry) => entry.title === 'Stage a shot in 3D')?.prompt).toMatch(/Give me the link to watch it move\.$/u);
   });
 
   it('opens a prompt in the chosen app where it has a page for it, and copies it everywhere', async () => {

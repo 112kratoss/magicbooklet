@@ -9,7 +9,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { useConfirmation } from '@/components/useConfirmation';
-import { createLayoutSessionFetch } from '@/lib/layout-session-fetch';
+import { createPageSessionFetch } from '@/lib/page-session-fetch';
 import { type VideoEditClipsAsked, videoEditAddress } from '@/lib/video-edit-address';
 import { createEditApi } from '@/lib/video-edit-api';
 import { type ClipLeftOut, type ClipsNotOpened, clipsNotOpened, sortClipsFound } from '@/lib/video-edit-clips-asked';
@@ -40,7 +40,7 @@ export default function EditList({ asked }: { asked: VideoEditClipsAsked }) {
   const [clips] = useState(() => (asked.clips.length > 0 ? asked.clips.map(({ id }) => id) : null));
   const router = useRouter();
   const { session } = useAuth();
-  const [requests] = useState(() => createLayoutSessionFetch(session));
+  const [requests] = useState(() => createPageSessionFetch(session));
   useEffect(() => requests.hold(session), [requests, session]);
   const [api] = useState(() => createEditApi(requests.fetch));
   const [library] = useState(() => createEditLibrary(requests.fetch));

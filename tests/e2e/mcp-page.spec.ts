@@ -44,7 +44,9 @@ test('the first address opens the new one, on the app its hash names and from th
 test('on a desktop the tabs stay under the top bar, and changing app there changes the cards and not the place', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/mcp', COLD_PAGE);
-  const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Make an ad' }) });
+  // A card of the second row: with one of the first in the middle, the end of the setup is still at the
+  // top of the window, and the browser keeps that in its place and not the cards.
+  const card = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Post what you made' }) });
   await expect(card.getByRole('link', { name: /^Try in Claude/ })).toBeVisible(COLD_PAGE);
   await firstPress(page, 'Cursor', '#setup-cursor');
   await tab(page, 'Claude').click();
@@ -56,7 +58,7 @@ test('on a desktop the tabs stay under the top bar, and changing app there chang
   const before = (await card.boundingBox())!.y;
 
   await tab(page, 'ChatGPT').click();
-  await expect(card.getByRole('link', { name: /^Try in ChatGPT/ })).toHaveAttribute('href', /^https:\/\/chatgpt\.com\/\?q=Plan/);
+  await expect(card.getByRole('link', { name: /^Try in ChatGPT/ })).toHaveAttribute('href', /^https:\/\/chatgpt\.com\/\?q=Post/);
   await expect(page).toHaveURL(/#chatgpt$/);
   await expect.poll(async () => Math.abs((await card.boundingBox())!.y - before), { message: 'the card moved by' }).toBeLessThanOrEqual(2);
 });
@@ -88,7 +90,7 @@ test('on a phone each picture is there by the time it is scrolled to', async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/mcp', COLD_PAGE);
   const pictures = page.locator('main img:visible');
-  await expect(pictures).toHaveCount(7, COLD_PAGE); // The example's, and one for each prompt.
+  await expect(pictures).toHaveCount(6, COLD_PAGE); // The example's, and one for each prompt.
   for (const picture of await pictures.all()) {
     await picture.scrollIntoViewIfNeeded();
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), {

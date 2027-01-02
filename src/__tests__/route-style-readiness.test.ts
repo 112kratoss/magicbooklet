@@ -76,7 +76,6 @@ const SIGNED_IN_ROUTE_DIRECTORIES = new Set([
   'create',
   'create-edit',
   'create-image',
-  'create-layout',
   'create-motion',
   'create-video',
   'create-workflow',

@@ -3,7 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
-import { LayoutDocTooDeepError, layoutDocBytes } from '@/lib/layout-projects';
+import { JsonbDocTooDeepError, jsonbDocBytes } from '@/lib/jsonb-doc-bytes';
 import {
   VIDEO_EDIT_LIMITS,
   createVideoEditDoc,
@@ -21,7 +21,7 @@ import type { StoredVideoEdit, VideoEditApiErrorCode, VideoEditListItem, VideoEd
  * Edits in storage: the list, one edit, a create, a save and a delete, and the versions of an edit
  * that were kept. The routes of `/api/edits` are thin layers over these.
  *
- * Two clients, on purpose, as for layouts. Reads use the caller's own (`supabase`), so row-level
+ * Two clients, on purpose. Reads use the caller's own (`supabase`), so row-level
  * security decides what an account can see whatever this file asks for. Writes use the service role
  * and, but for a delete, only the three functions of the `video_edits` migration: a document is checked
  * here first, and no client role can write the row past it.
@@ -90,9 +90,9 @@ function checkDoc(candidate: unknown, title: string | undefined): CheckedDoc {
   const invalid = (issues: VideoEditIssue[]) => no(refuse(422, 'EDIT_INVALID', 'The document is not a valid edit.', { issues }));
   try {
     // The bytes the database will hold it in, not the bytes it was sent in.
-    if (layoutDocBytes(named) > VIDEO_EDIT_LIMITS.docBytes) return no(tooLarge());
+    if (jsonbDocBytes(named) > VIDEO_EDIT_LIMITS.docBytes) return no(tooLarge());
   } catch (error) {
-    if (!(error instanceof LayoutDocTooDeepError)) throw error;
+    if (!(error instanceof JsonbDocTooDeepError)) throw error;
     return invalid([{ path: '$', message: 'is nested deeper than an edit is' }]);
   }
   const issues = validateVideoEditDoc(named);

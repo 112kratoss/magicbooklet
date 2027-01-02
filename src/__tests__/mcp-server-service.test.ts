@@ -348,10 +348,7 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     readCreationForPublish: vi.fn(async () => creation()),
     countAgentPublicPublishesSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentPublicPublishesSince'],
     sumAgentSpendSince: vi.fn(async () => 0) as unknown as McpToolServices['sumAgentSpendSince'],
-    // The layout tools have a test file of their own, over the real services, and so have the edit tools.
-    hasOtherAgentChangedLayoutsSince: vi.fn(async () => false) as unknown as McpToolServices['hasOtherAgentChangedLayoutsSince'],
-    listLayoutProjects: vi.fn() as unknown as McpToolServices['listLayoutProjects'],
-    readLayoutProject: vi.fn() as unknown as McpToolServices['readLayoutProject'],
+    // The edit tools have a test file of their own, over the real services.
     listVideoEdits: vi.fn() as unknown as McpToolServices['listVideoEdits'],
     readEditForAgent: vi.fn() as unknown as McpToolServices['readEditForAgent'],
     createEditFromOps: vi.fn() as unknown as McpToolServices['createEditFromOps'],
@@ -361,17 +358,6 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     wakeFilmRunAfter: vi.fn(),
     readMediaFacts: vi.fn() as unknown as McpToolServices['readMediaFacts'],
     measuredMedia: new Map(),
-    createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
-    editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
-    drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
-    chooseLayoutClipDrawer: vi.fn() as unknown as McpToolServices['chooseLayoutClipDrawer'],
-    wakeLayoutClipDrawing: vi.fn() as unknown as McpToolServices['wakeLayoutClipDrawing'],
-    isLayoutClipThisServers: vi.fn(async () => false),
-    estimateLayoutClipMs: vi.fn() as unknown as McpToolServices['estimateLayoutClipMs'],
-    requestLayoutExport: vi.fn() as unknown as McpToolServices['requestLayoutExport'],
-    countAgentLayoutExportRequestsSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentLayoutExportRequestsSince'],
-    readLayoutExportRequest: vi.fn() as unknown as McpToolServices['readLayoutExportRequest'],
-    readRequestedLayoutClip: vi.fn() as unknown as McpToolServices['readRequestedLayoutClip'],
     isOwnOrLinkedAccountId: vi.fn(async (_admin: unknown, userId: string, ownerUserId: string | null | undefined) => ownerUserId === userId) as unknown as McpToolServices['isOwnOrLinkedAccountId'],
     promptEnhancementCost: () => 1,
     sleep: time.sleep,
@@ -408,22 +394,20 @@ function rateLimit(retryAfterSeconds: number) {
 
 describe('MCP tool registry', () => {
   it('holds every tool to a title, a description written for an agent, annotations and a schema', () => {
-    // Seventeen tools since Layout Studio's five (mcp-layout-tools.test.ts), and the registry entry
-    // versions with them (1.2.1 changed only the entry's repository, to the plugin's public one).
+    // The registry entry versions with the tools: 1.7.0 took the seven layout tools out.
     expect(MCP_TOOLS.map((entry) => entry.name)).toEqual([
       'list_models', 'get_model', 'quote_generation', 'upload_input', 'request_upload', 'create_media', 'get_generation', 'list_creations',
       'publish_post', 'get_post', 'delete_post', 'enhance_prompt',
-      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
       'list_edits', 'create_edit', 'get_edit', 'change_edit', 'make_film', 'get_film',
     ]);
-    expect(MCP_TOOLS).toHaveLength(25);
-    expect(MCP_SERVER_VERSION).toBe('1.6.0');
+    expect(MCP_TOOLS).toHaveLength(18);
+    expect(MCP_SERVER_VERSION).toBe('1.7.0');
     for (const entry of MCP_TOOLS) {
       expect(entry.title.length, entry.name).toBeGreaterThan(3);
       // A description says when to call the tool and what to do with the answer, so it names
       // at least one other tool or the person the agent works for.
       expect(entry.description.length, entry.name).toBeGreaterThan(120);
-      expect(entry.description, entry.name).toMatch(/list_models|get_model|quote_generation|create_media|get_generation|list_creations|publish_post|edit_layout|the person/);
+      expect(entry.description, entry.name).toMatch(/list_models|get_model|quote_generation|create_media|get_generation|list_creations|publish_post|the person/);
       expect(entry.inputSchema, entry.name).toBeInstanceOf(z.ZodObject);
       expect(typeof entry.annotations.readOnlyHint, entry.name).toBe('boolean');
       expect(typeof entry.annotations.openWorldHint, entry.name).toBe('boolean');
@@ -431,7 +415,7 @@ describe('MCP tool registry', () => {
     const readOnly = MCP_TOOLS.filter((entry) => entry.annotations.readOnlyHint).map((entry) => entry.name);
     expect(readOnly).toEqual([
       'list_models', 'get_model', 'quote_generation', 'get_generation', 'list_creations', 'get_post',
-      'list_layout_assets', 'list_layouts', 'get_layout', 'get_layout_export', 'list_edits', 'get_edit', 'get_film',
+      'list_edits', 'get_edit', 'get_film',
     ]);
     // Open world: a publish is seen by everyone, and an upload by URL reaches hosts outside Magicbooklet.
     const openWorld = MCP_TOOLS.filter((entry) => entry.annotations.openWorldHint).map((entry) => entry.name);
@@ -4085,7 +4069,7 @@ describe('tool results', () => {
 
 describe('the posting-only server', () => {
   // The tools the full server has and the posting server must not, from the registry itself: each
-  // starts a run, prices one, reads the model catalog, follows a run, spends a credit or works on a layout or an edit.
+  // starts a run, prices one, reads the model catalog, follows a run, spends a credit or works on an edit.
   const ABSENT = MCP_TOOLS.map((entry) => entry.name).filter((name) => !MCP_POSTS_TOOL_NAMES.includes(name));
   const ABSENT_PATTERN = new RegExp(ABSENT.join('|'), 'u');
 
@@ -4095,7 +4079,6 @@ describe('the posting-only server', () => {
     expect([...MCP_POSTS_TOOL_NAMES].sort()).toEqual(tools.map((entry) => entry.name).sort());
     expect(ABSENT).toEqual([
       'list_models', 'get_model', 'quote_generation', 'create_media', 'get_generation', 'enhance_prompt',
-      'list_layout_assets', 'list_layouts', 'create_layout', 'get_layout', 'edit_layout', 'request_layout_export', 'get_layout_export',
       'list_edits', 'create_edit', 'get_edit', 'change_edit', 'make_film', 'get_film',
     ]);
     for (const name of ABSENT) expect(tools.map((entry) => entry.name)).not.toContain(name);

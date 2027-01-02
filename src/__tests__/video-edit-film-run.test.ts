@@ -13,7 +13,7 @@ import { FilmRefusedByFiles } from '@/lib/video-edit-film-files';
 import { StagingCapacityError } from '@/lib/staging-workspace';
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
 
-import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
+import { fakeSupabase } from './fixtures/fake-supabase';
 import { editOf } from './video-edit-test-support';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn(), logBackendEvent: vi.fn(), logBackendInfo: vi.fn(), logBackendWarning: vi.fn() }));

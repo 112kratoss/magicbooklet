@@ -7,7 +7,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
 import { Button, StatusCallout, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
-import { createLayoutSessionFetch, type LayoutSession } from '@/lib/layout-session-fetch';
+import { createPageSessionFetch, type PageSession } from '@/lib/page-session-fetch';
 import { useLeaveGuard } from '@/lib/use-leave-guard';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { createEditApi } from '@/lib/video-edit-api';
@@ -78,12 +78,12 @@ export default function EditEditor({ id }: { id: string }) {
 }
 
 /** Reads the edit the address names, then opens it. `isHere`: whether the session is there now, or was the last there was. */
-function ReadEdit({ id, session, isHere }: { id: string; session: LayoutSession; isHere: boolean }) {
+function ReadEdit({ id, session, isHere }: { id: string; session: PageSession; isHere: boolean }) {
   const roomy = useRoomy();
   const [reading, setReading] = useState<Reading>({ state: 'reading' });
   const [attempt, setAttempt] = useState(0);
   const [opened, setOpened] = useState(false);
-  const [requests] = useState(() => createLayoutSessionFetch(session));
+  const [requests] = useState(() => createPageSessionFetch(session));
   useEffect(() => requests.hold(session), [requests, session]);
   useEffect(() => {
     let here = true;
@@ -118,7 +118,7 @@ function TooSmall() {
   return <Notice title={words.small.title} body={words.small.body} action={<Button variant="secondary" href={videoEditAddress({ list: true })}>{words.small.back}</Button>} />;
 }
 
-function OpenEdit({ edit, session, isHere, roomy }: { edit: StoredVideoEdit; session: LayoutSession; isHere: boolean; roomy: boolean }) {
+function OpenEdit({ edit, session, isHere, roomy }: { edit: StoredVideoEdit; session: PageSession; isHere: boolean; roomy: boolean }) {
   const [held] = useState(() => {
     const room: OpenRoom = openEditRoom({
       edit,

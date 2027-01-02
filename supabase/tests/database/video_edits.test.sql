@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(85);
+select plan(86);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.video_edits'::regclass), 'video_edits has row-level security enabled');
 select is(
@@ -214,6 +214,17 @@ set local role service_role;
 delete from public.video_edits where title = 'Second' and user_id = '7e100000-0000-4000-8000-000000000001';
 reset role;
 select is((select array_agg(title order by title) from public.video_edits where user_id = '7e100000-0000-4000-8000-000000000001'), array['Chase'], 'the service role deletes one');
+
+-- The server counts the same bytes before it calls: jsonb-doc-bytes.test.ts holds jsonbDocBytes to
+-- this number for this document, which has the cases where jsonb's text is not the JSON that was
+-- sent (a space after each : and ,, and numbers written with no exponent).
+select is(
+  pg_catalog.octet_length(
+    '{"name":"Bytes","tiny":5e-324,"sin":1.2246467991473532e-16,"big":1e21,"neg":-2.5e-7,"list":[0,1,0,-1.5,true,false,null],"text":"\u00e9\ud83d\ude00\"\\\n","nested":{"a":{},"b":[]}}'::jsonb::text
+  ),
+  545,
+  'jsonb writes the hard-case document in the bytes the server counts for it'
+);
 
 delete from auth.users where id = '7e100000-0000-4000-8000-000000000001';
 select is((select count(*)::int from public.video_edits where user_id = '7e100000-0000-4000-8000-000000000001'), 0, 'an account''s deletion takes its edits');

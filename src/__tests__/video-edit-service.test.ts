@@ -7,7 +7,7 @@ import {
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit,
 } from '@/lib/video-edit-service';
 
-import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
+import { fakeSupabase } from './fixtures/fake-supabase';
 import { creationId, editOf, made } from './video-edit-test-support';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));

@@ -6,7 +6,6 @@ import balloons from './media/balloons-at-dawn.webp';
 import bookshop from './media/bookshop-in-the-rain.webp';
 import fox from './media/fox-in-the-snow.webp';
 import ramen from './media/ramen.webp';
-import shotIn3d from './media/shot-in-3d.webp';
 import { pictureProps } from './picture';
 
 /**
@@ -27,12 +26,6 @@ export const PROMPTS = [
     prompt: 'Make a 10-second video from my newest Magic Booklet picture: a slow drift forward, a little wind and natural sound. Tell me the price first.',
     picture: balloons,
     alt: 'Hot air balloons over misty green hills at dawn',
-  },
-  {
-    title: 'Stage a shot in 3D',
-    prompt: 'Stage a shot in 3D on Magic Booklet: a woman walks down a city street to a waiting friend as a car drives past. Give me the link to watch it move.',
-    picture: shotIn3d,
-    alt: 'A street staged in 3D: two stand-in figures, their marks on the ground and a passing car',
   },
   {
     title: 'Make an ad',
@@ -59,7 +52,7 @@ export default function PromptCards() {
     <section className="space-y-6">
       <SectionHeader
         title="Make anything, just ask"
-        description="Six prompts to start with. Send one as it is, or change the words to yours."
+        description="Five prompts to start with. Send one as it is, or change the words to yours."
       />
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {PROMPTS.map(({ title, prompt, picture, alt }) => (

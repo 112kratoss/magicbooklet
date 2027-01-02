@@ -51,14 +51,6 @@ const NO_HAND_OVER: Record<string, string> = {
     'The video editor loads with `ssr: false` (EditEntry), and the words are drawn once a text is chosen.',
   'src/app/create-edit/EditVersions.tsx':
     'The video editor loads with `ssr: false` (EditEntry), and the field is in a dialog that a press opens.',
-  'src/app/create-layout/LayoutAssistantPanel.tsx':
-    'Layout Studio loads with `ssr: false` (LayoutStudioEntry), and the panel opens on a press of the bar’s Assistant switch.',
-  'src/app/create-layout/LayoutList.tsx':
-    'Its name field opens on a click of Rename, on a row drawn once the client’s read of /api/layouts has come back; the server draws the list’s placeholder rows.',
-  'src/app/create-layout/LayoutStagePanel.tsx':
-    'Layout Studio loads with `ssr: false` (LayoutStudioEntry): the server draws its placeholder, which has no field.',
-  'src/app/create-layout/LayoutStudioFields.tsx':
-    'Layout Studio loads with `ssr: false` (LayoutStudioEntry): the server draws its placeholder, which has no field.',
   // Its prompt and Gemini Omni's two ID fields (one <input> in a map, two calls) are handed over.
   'src/app/create-video/CreateVideoClient.tsx':
     'A Kling subject’s name draws once the visitor adds a subject, and shot prompts once multi-shot is on, which no model opens on.',

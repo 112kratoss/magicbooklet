@@ -16,7 +16,7 @@ import { FILM_LAPSES, FILM_RUN_FAILURES, type VideoEditFilmAsk, type VideoEditFi
 import { addCaptions } from '@/lib/video-edit-moments';
 import { addShots, addSound } from '@/lib/video-edit-ops';
 
-import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
+import { fakeSupabase } from './fixtures/fake-supabase';
 import { clip, creationId, editOf, made } from './video-edit-test-support';
 
 vi.mock('@/lib/backend-logger', async (original) => ({ ...(await original<object>()), logBackendError: vi.fn() }));
