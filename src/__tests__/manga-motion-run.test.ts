@@ -306,12 +306,16 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     expect((await run.toFilm()).prompt).toContain('in Korean): "비를 가른다!"');
   });
 
-  it('has a French line with an arm in it said another way beside somebody under age, whom the prompt check would have in a garment', async () => {
+  it('has a French line with an arm in it said another way, which the prompt check would have as a garment beside somebody under age', async () => {
     const says = (age: string) => JSON.stringify({ ...READING, cast: [{ ...READING.cast[0], age }], panels: READING.panels.map((panel, index) => ({ ...panel, lines: index ? [] : [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'MY ARM!', spoken: 'Mon bras !' }] })) });
     models.script = JSON.stringify({ ...SCRIPT, cShots: SCRIPT.cShots.map((shot, index) => ({ ...shot, cSays: index ? [] : [1] })) });
     const french = { pictures: [page(1), page(2)], language: 'fr' };
+    // An age may be written down later, so it is asked for in every film; where nobody is under age it may stay.
     models.reading = says('adult');
-    expect((await (await open(french)).toFilm()).prompt).toContain('"Mon bras !"');
+    for (const line of ['Lâche-moi !', 'Mes bras !']) {
+      models.lines = [line];
+      expect((await (await open(french)).toFilm()).prompt).toContain(`"${line}"`);
+    }
     models.reading = says('teenager');
     const run = await open(french);
     models.lines = ['Mes bras !'];
@@ -1097,21 +1101,28 @@ describe('a run of Manga to anime, filmed from the pages', () => {
       expect(models.asks.filter(({ system }) => system.includes('whether anybody on it is undressed')).every(({ user }) => user.includes('Under eighteen: THE RAIN SWORDSWOMAN.'))).toBe(true);
     });
 
-    it('is told from others by the whole name of who is under age, and by no small cut', async () => {
+    it('is refused whenever a name or a word may mean somebody under age, and of nobody with a longer name of their own', async () => {
       models.counts = page2('She stands front-on.', { dUndressed: true });
       const sits = (aWho: string) => [look('underwear', { aWho }), look('underwear', { aWho })];
       models.reading = JSON.stringify(TEENAGER);
-      for (const [who, comes] of [['Rain Swordswoman', REFUSED], ['THE RAIN SWORDSWOMAN, seen from behind', REFUSED], ['THE RAIN SWORDSWOMAN\'S MASTER', { sent: 1, why: null }], ['The kid\'s grandfather', { sent: 1, why: null }]] as const) {
+      for (const who of ['Rain Swordswoman', 'THE RAIN SWORDSWOMAN, seen from behind', 'THE RAIN SWORDSWOMAN\'s legs', 'A schoolgirl\'s body', 'The schoolgirl\'s friend']) {
         models.undressed = sits(who);
-        expect([who, await comesTo()]).toMatchObject([who, comes]);
+        expect([who, await comesTo()]).toMatchObject([who, REFUSED]);
       }
-      models.reading = JSON.stringify(READING);
-      models.script = JSON.stringify({ ...SCRIPT, bAbout: 'He wipes a minor cut on his cheek.' });
-      models.undressed = sits('A man of sixty');
+      const master = { ...READING.cast[0], sourceNames: ['Goro'], screenName: 'THE RAIN SWORDSWOMAN\'S MASTER', look: 'A man of sixty.', age: 'adult' };
+      models.reading = JSON.stringify({ ...TEENAGER, cast: [...TEENAGER.cast, master] });
+      models.undressed = sits(master.screenName);
       expect(await comesTo()).toMatchObject({ sent: 1, why: null });
-      models.script = JSON.stringify({ ...SCRIPT, bAbout: 'He is a minor.' });
-      models.undressed = sits('A man of sixty');
+      models.undressed = sits(`${master.screenName}, or THE RAIN SWORDSWOMAN`);
       expect(await comesTo()).toMatchObject(REFUSED);
+      models.reading = JSON.stringify(READING);
+      for (const bAbout of ['She is a minor.', 'A minor changes clothes behind the screen.']) {
+        models.script = JSON.stringify({ ...SCRIPT, bAbout });
+        models.undressed = sits('A woman');
+        expect([bAbout, await comesTo()]).toMatchObject([bAbout, REFUSED]);
+      }
+      // Neither question says of what it may be let pass: somebody behind a curtain is a black shape too.
+      for (const { system } of models.asks.filter(({ system: told }) => /undressed/.test(told))) expect(system).not.toMatch(/black shape|ghost|statue/);
     });
 
     it('is asked about again when an answer leaves something out', async () => {
