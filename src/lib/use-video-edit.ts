@@ -35,7 +35,7 @@ export interface EditRoom {
   siteFamily: string;
   /** A document from before its clips were read, with what has been read of them since: how long each is, and the film's rate. */
   known(doc: VideoEditDoc): VideoEditDoc;
-  /** Its creator was asked, and leaves without what is not saved: nothing is said of that again. */
+  /** Its creator was asked, and leaves without what is not saved: nothing is said of that again, but where to find what was paid for. */
   leaveUnsaved(): void;
   /** The decoders and the encoder, fetched when something first needs them. */
   media: () => Promise<typeof import('./video-edit-media')>;
