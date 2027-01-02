@@ -46,11 +46,18 @@ import { hashGenerationStartIdempotencyKey } from '@/lib/generation-start-idempo
 import { withGenerationSafetySurface, type GenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { getPromptEnhancementCost, PROMPT_ENHANCER_PROVIDER_MODEL } from '@/lib/prompt-enhancer';
 import { withProviderAdmissionTurn } from '@/lib/provider-admission';
+import { notifyStudioRunStopped } from '@/lib/mobile-notifications';
+import { measurePicture, pictureSizeProblem } from '@/lib/picture-size';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
 import { getUserOwnedStoredMediaLocation } from '@/lib/storage-ownership';
 import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 import {
+  afterFailedDrawing,
+  afterRefusedDrawing,
   FILM_JUDGED_AFTER_MS,
+  MOST_DRAWING_BREAKS,
+  MOST_DRAWING_REFUSALS,
+  MOST_LEAD_REFUSALS,
   nextAnimeStudioAction,
   rewriteAfterRefusal,
   sortGenerationFailure,
@@ -62,20 +69,23 @@ import {
   type AnimeStudioStep,
   type AnimeStudioTry,
 } from '@/lib/anime-studio-run-machine';
-import { AnimeStudioWriterError, type AnimeStudioScene } from '@/lib/anime-studio-writer';
+import { AnimeStudioWriterError, type AnimeStudioScene, type StudioDrawing } from '@/lib/anime-studio-writer';
 import {
+  STUDIO_FILM_DELETED,
   STUDIO_FRAME_DELETED,
   studioAspectRatio,
   studioFailureWords,
   StudioPicturesRefusedError,
+  type StudioDrawingModel,
   type StudioRecipe,
   type StudioRunFailureReason,
 } from '@/lib/studio-recipe';
+import { FILM_CHECK_PENDING, isStudioFilmCheckOn, type StudioFilmCheckState } from '@/lib/studio-film-check';
 import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
 import { isStudioTemplateOn } from '@/lib/studio-template-switches';
 import { IMAGE_MODELS, VIDEO_MODELS } from '@/lib/models';
-import { studioSteps, withStudioUpdate, type StudioMade } from '@/lib/studio-run-updates';
+import { studioSteps, withStudioUpdate, type StudioDrawingTold, type StudioMade } from '@/lib/studio-run-updates';
 import { canWakeStudioWriter, wakeStudioWriter } from '@/lib/studio-write-wake';
 import {
   ANIME_STUDIO_PAUSED_CODE,
@@ -112,6 +122,8 @@ const WRITER_RETRY_MS = 60_000;
 /** How soon a waiting run is looked at again when no webhook wakes it first. */
 const WAIT_MS = 45_000;
 const BUSY_RETRY_MS = 60_000;
+/** Before a picture the image service lost is asked for again, and twice as long the next time: it may be down for a moment. */
+const BROKEN_RETRY_MS = 60_000;
 /** A start the provider keeps turning away is given up after this long. */
 const BUSY_GIVE_UP_MS = 30 * 60_000;
 /**
@@ -132,7 +144,10 @@ export const ANIME_STUDIO_BATCH_LIMIT = 5;
 
 export type AnimeStudioQuote = Readonly<{
   writer: number;
+  /** The first frame, or the most a run's drawings can cost together. */
   frame: number;
+  /** What one drawing costs, by its kind, in a template that draws some. */
+  drawings?: Readonly<Record<string, number>>;
   video: number;
   total: number;
   catalogRevision: string;
@@ -140,6 +155,10 @@ export type AnimeStudioQuote = Readonly<{
 
 /** A picture the person gave: a frame of the film, or one to write and draw from. */
 type GivenPicture = Readonly<{ url: string; storagePath: string | null }>;
+/** What became of one of the scene's drawings: made, or refused, or broken, so many times so far; and who refused it last. */
+type StudioDrawn = Readonly<{ handle: string; generationId: string | null; refusals?: number; breaks?: number; refusedBy?: 'model' | 'check'; /** The tries that failed, by their creations: none is announced as a failure of the person's. */ lost?: readonly string[] }>;
+/** A drawing with what became of it. */
+type DrawingSoFar = StudioDrawing & Readonly<{ generationId: string | null; refusals: number; breaks: number; mostRefusals: number }>;
 type WriterCharge = Readonly<{ eventId: string; cost: number; userId: string; remainingCredits: number }>;
 
 export type AnimeStudioRunRow = {
@@ -174,6 +193,19 @@ export type AnimeStudioRunRow = {
   resends_used: number;
   pending_rewrite: AnimeStudioRewrite | null;
   changes: Partial<AnimeStudioChanges> | null;
+  /** The scene's drawings that are made or were refused; the one under way is `frame_generation_id`. */
+  drawings?: readonly StudioDrawn[] | null;
+  /**
+   * The picture or the film under way once more, which a deletion does not clear as it clears the two links: a link
+   * that is gone while this stands is one the person deleted, and not one that was never started.
+   */
+  started_generation_id?: string | null;
+  /** The look the person chose, in a template with several. */
+  look?: string | null;
+  /** The language the person chose for what is said, in a template with several; null where their client gave no choice. */
+  language?: string | null;
+  /** What a look at the finished film found, in a template whose films are looked at (`studio-film-check.ts`). */
+  film_check?: StudioFilmCheckState | null;
   /** What became of each film it finished or had refused (`film-refusal-memory.ts`). */
   film_tries?: FilmTry[] | null;
   /** What it has told the person so far (`studio-run-updates.ts`). */
@@ -218,17 +250,19 @@ function settingsOf(row: Pick<AnimeStudioRunRow, 'duration_seconds' | 'quality'>
 
 /**
  * The recipe a run is made by. A pass takes only the runs of templates this build makes, so the
- * fallback is for a read of another build's run, which is still its owner's to look at.
+ * fallback is for a read of another build's run, which is still its owner's to look at. One priced before its
+ * template drew pictures goes on as it was begun (`StudioRecipe.before`).
  */
-function recipeOf(row: Pick<AnimeStudioRunRow, 'template'>): StudioRecipe {
-  return findStudioRecipe(row.template) ?? ANIME_STUDIO_RECIPE;
+function recipeOf(row: Pick<AnimeStudioRunRow, 'template' | 'quote'>): StudioRecipe {
+  const recipe = findStudioRecipe(row.template) ?? ANIME_STUDIO_RECIPE;
+  return recipe.before && !row.quote?.drawings ? recipe.before : recipe;
 }
 
 function writeBudgetOf(recipe: Pick<StudioRecipe, 'writeBudgetMs'>): number {
   return recipe.writeBudgetMs ?? WRITE_BUDGET_MS;
 }
 
-function frameSettings(frame: NonNullable<StudioRecipe['frame']>, aspectRatio: string) {
+function frameSettings(frame: StudioDrawingModel, aspectRatio: string) {
   return { aspectRatio, ...(frame.resolution ? { resolution: frame.resolution } : {}) };
 }
 
@@ -237,15 +271,18 @@ function frameSettings(frame: NonNullable<StudioRecipe['frame']>, aspectRatio: s
  * price, which can be made final in 1080p for two weeks. A plain 480p run never can
  * (docs/model-api-references/kling-4-5-preview.md, "Draft mode").
  */
-function videoSettings(modelId: string, settings: AnimeStudioSettings, aspectRatio: string) {
-  const resolution = settings.quality === '480p' && isPreviewModel(modelId) ? SEEDANCE_PREVIEW_RESOLUTION : settings.quality;
-  return { aspectRatio, resolution, duration: settings.durationSeconds };
+function videoSettings({ modelId, settings: own }: StudioRecipe['film'], settings: AnimeStudioSettings, aspectRatio: string) {
+  const sizes: readonly string[] = Object.entries(VIDEO_MODELS).find(([id]) => id === modelId)?.[1].resolutions ?? [];
+  // HappyWan and its kin write a size with a capital P.
+  const spelled = sizes.find((size) => size.toLowerCase() === settings.quality) ?? settings.quality;
+  const resolution = settings.quality === '480p' && isPreviewModel(modelId) ? SEEDANCE_PREVIEW_RESOLUTION : spelled;
+  return { aspectRatio, resolution, duration: settings.durationSeconds, ...own };
 }
 
 /**
  * The price of a run, from the published catalog: the writer's fixed charge, a frame unless the
- * person gave one or the template draws none, and the film, which costs the same with an end frame
- * as without. The frame is quoted even when the writer may decide against drawing one, and a template
+ * person gave one or the template draws none (or the dearest set of drawings its template makes),
+ * and the film, which costs the same with an end frame as without. The frame is quoted even when the writer may decide against drawing one, and a template
  * of several shapes at its dearest, since the writer picks: the person is shown the most the run can
  * cost and charged only what it made.
  */
@@ -259,10 +296,16 @@ export async function quoteAnimeStudioRun(input: {
   pictureCount?: number;
   /** The run's shape once its scene is written; every shape the template makes before. */
   aspectRatio?: string;
+  /**
+   * The one start the price is read again for: the film's alone, or one picture's beside the film's. What is made
+   * already is not priced again, or a model taken off the list would end a run that needs nothing more of it.
+   */
+  start?: Readonly<{ step: AnimeStudioStep; drawing?: string }>;
 }, dependencies: { quote?: typeof quotePublishedGenerationModel } = {}): Promise<AnimeStudioQuote> {
   const quote = dependencies.quote ?? quotePublishedGenerationModel;
   const recipe = input.recipe ?? ANIME_STUDIO_RECIPE;
-  const drawn = input.hasGivenFrame ? null : recipe.frame;
+  const { start } = input;
+  const drawn = input.hasGivenFrame || start?.step === 'video' ? null : recipe.frame;
   const dearest = async (request: (aspectRatio: string) => GenerationModelQuoteInput) => {
     const quotes = await Promise.all((input.aspectRatio ? [input.aspectRatio] : recipe.aspectRatios)
       .map((aspectRatio) => quote(request(aspectRatio), { platform: input.platform })));
@@ -271,8 +314,9 @@ export async function quoteAnimeStudioRun(input: {
   const video = await dearest((aspectRatio) => ({
     kind: 'video',
     modelId: recipe.film.modelId,
-    settings: videoSettings(recipe.film.modelId, input.settings, aspectRatio),
-    inputCounts: { images: 1 },
+    settings: videoSettings(recipe.film, input.settings, aspectRatio),
+    // Made from the pictures, the film is given each of them, and the run's drawings before them.
+    inputCounts: { images: recipe.film.fromPictures ? Math.max(1, input.pictureCount ?? 0) + (recipe.drawings?.most.length ?? 0) : 1 },
   }));
   const frame = drawn && await dearest((aspectRatio) => ({
     kind: 'image',
@@ -280,11 +324,19 @@ export async function quoteAnimeStudioRun(input: {
     settings: frameSettings(drawn, aspectRatio),
     inputCounts: { images: input.pictureCount ?? 0 },
   }));
+  const kinds = Object.entries(recipe.drawings?.kinds ?? {}).filter(([kind]) => !start || kind === start.drawing);
+  const drawings = recipe.drawings && Object.fromEntries(await Promise.all(kinds.map(async ([kind, model]) => [kind, (await dearest((aspectRatio) => ({
+    kind: 'image',
+    modelId: model.modelId,
+    settings: frameSettings(model, model.aspectRatio ?? aspectRatio),
+    inputCounts: { images: input.pictureCount ?? 0 },
+  }))).costCredits] as const)));
   const writer = getPromptEnhancementCost();
-  const frameCost = frame?.costCredits ?? 0;
+  const frameCost = drawings ? recipe.drawings!.most.reduce((all, kind) => all + (drawings[kind] ?? 0), 0) : frame?.costCredits ?? 0;
   return {
     writer,
     frame: frameCost,
+    ...(drawings ? { drawings } : {}),
     video: video.costCredits,
     total: writer + frameCost + video.costCredits,
     catalogRevision: video.catalogRevision,
@@ -337,7 +389,7 @@ function readGiven(recipe: StudioRecipe, body: Record<string, unknown>, userId: 
   }
   let frame = takes.frames ? readGivenPicture(body.startFrame) : null;
   // A template that draws no frame films from the person's first picture, as from a start frame.
-  if (!recipe.frame) frame ??= pictures[0] ?? null;
+  if (!recipe.frame && !recipe.film.fromPictures) frame ??= pictures[0] ?? null;
   const endFrame = takes.frames ? readGivenPicture(body.endFrame) : null;
   if (endFrame && !frame) throw new AnimeStudioRunError('Add a start frame to use an end frame.', 400, 'START_FRAME_REQUIRED');
   return { idea, frame, endFrame, pictures };
@@ -355,7 +407,7 @@ export async function createAnimeStudioRun(input: {
   template?: string;
   body: Record<string, unknown>;
   surface: GenerationSafetySurface;
-}, dependencies: { quote?: typeof quoteAnimeStudioRun; readBalance?: typeof readCreditBalance } = {}): Promise<{ run: AnimeStudioRunRow; replay: boolean }> {
+}, dependencies: { quote?: typeof quoteAnimeStudioRun; readBalance?: typeof readCreditBalance; measure?: typeof measurePicture } = {}): Promise<{ run: AnimeStudioRunRow; replay: boolean }> {
   const { client, userId, body, surface } = input;
   const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
   if (!UUID_PATTERN.test(idempotencyKey)) {
@@ -404,6 +456,8 @@ export async function createAnimeStudioRun(input: {
     );
   }
 
+  await refuseUnfilmable(client, userId, recipe, given.pictures, dependencies.measure ?? measurePicture);
+
   // A line break inside a phrase would hide it from the check, and the writers and the film model read past one.
   const ideaRefused = getGenerationPromptSafetyViolation([given.idea, given.idea.replace(/\s+/g, ' ')]) !== null;
   const { data, error } = await client.from(TABLE).insert({
@@ -420,6 +474,8 @@ export async function createAnimeStudioRun(input: {
     idea_refused: ideaRefused,
     // An app from before the box sends nothing of it, and goes on being edited.
     edit_if_refused: body.editIfRefused !== false,
+    ...(recipe.looks ? { look: recipe.looks.find((look) => look === body.look) ?? recipe.looks[0] } : {}),
+    ...(recipe.languages ? { language: recipe.languages.find((language) => language === body.language) ?? null } : {}),
     status: 'writing',
     quoted_credits: quote.total,
     quote,
@@ -435,6 +491,20 @@ export async function createAnimeStudioRun(input: {
     throw error;
   }
   return { run: data as AnimeStudioRunRow, replay: false };
+}
+
+/** Turns down a picture that the film's model would, before anything is written, drawn and paid for: by the code an app that is out already knows. */
+async function refuseUnfilmable(client: SupabaseClient, userId: string, { film }: StudioRecipe, pictures: readonly GivenPicture[], measure: typeof measurePicture): Promise<void> {
+  const { limits, label } = film.fromPictures ?? {};
+  if (!limits || !label) return;
+  const sizes = await Promise.all(pictures.map(async ({ url, storagePath }) => {
+    const link = await resolveOwnedStoredMediaUrl(client, storagePath ?? url, userId);
+    return link ? await measure(link) : null;
+  }));
+  for (const [index, size] of sizes.entries()) {
+    const problem = size && pictureSizeProblem(label(index + 1), size, limits);
+    if (problem) throw new AnimeStudioRunError(problem, 400, 'PICTURE_UNREADABLE');
+  }
 }
 
 async function readRunByKey(client: SupabaseClient, userId: string, key: string): Promise<AnimeStudioRunRow | null> {
@@ -465,8 +535,7 @@ async function readGenerations(client: SupabaseClient, ids: Array<string | null>
 
 function tryOf(generation: GenerationRow | undefined, id: string | null): AnimeStudioTry | null {
   if (!id) return null;
-  // A generation that is gone (deleted from Studio mid-run) reads as a failure the run cannot fix.
-  if (!generation) return { generationId: id, status: 'failed', errorMessage: null };
+  if (!generation) return { generationId: id, status: 'failed', errorMessage: null, isDeleted: true };
   if (generation.status === 'failed') {
     const tookMs = Date.parse(generation.completed_at ?? '') - Date.parse(generation.created_at ?? '');
     return { generationId: id, status: 'failed', errorMessage: generation.error_message, ...(tookMs > 0 ? { tookMs } : {}) };
@@ -478,18 +547,104 @@ function tryOf(generation: GenerationRow | undefined, id: string | null): AnimeS
   return { generationId: id, status: 'processing', errorMessage: null };
 }
 
+/**
+ * The scene's drawings, with what became of each so far. None are drawn for more than the person was shown: a run
+ * priced by a build without them has none, and of a plan dearer than the price only what fits in it. One drawn from
+ * another of them (`StudioDrawing.from`) goes with the last of those it could be drawn from.
+ */
+function drawingsOf(row: Pick<AnimeStudioRunRow, 'template' | 'scene' | 'quote' | 'drawings' | 'edit_if_refused'>): DrawingSoFar[] {
+  const prices = recipeOf(row).drawings && row.quote?.drawings;
+  if (!prices) return [];
+  let left = row.quote?.frame ?? 0;
+  const all: DrawingSoFar[] = [];
+  for (const drawing of row.scene?.drawings ?? []) {
+    const price = prices[drawing.kind] ?? Infinity;
+    const isOver = ({ handle }: StudioDrawing) => !drawing.from?.includes(handle);
+    if (price > left || (drawing.from && all.every((one) => isOver(one) || isGivenUp(one)))) continue;
+    left -= price;
+    const drawn = row.drawings?.find(({ handle }) => handle === drawing.handle);
+    all.push({
+      ...drawing, generationId: drawn?.generationId ?? null, refusals: drawn?.refusals ?? 0, breaks: drawn?.breaks ?? 0,
+      mostRefusals: isNotFilmedWithout(drawing, row) ? MOST_LEAD_REFUSALS : MOST_DRAWING_REFUSALS,
+    });
+  }
+  return all;
+}
+
+/** The picture a drawing is drawn from, before the person's own: the first made of those it names. */
+function drawnFrom(drawing: StudioDrawing | undefined, drawings: ReturnType<typeof filmDrawings>) {
+  return drawing?.from?.flatMap((handle) => drawings.find((drawn) => drawn.handle === handle) ?? [])[0];
+}
+
+/** The main character's sheet, for a person who wants nothing of their scene changed: the run ends when it is refused. */
+function isNotFilmedWithout({ isLead }: StudioDrawing, row: Pick<AnimeStudioRunRow, 'edit_if_refused'>): boolean {
+  return isLead === true && row.edit_if_refused === false;
+}
+
+type DrawingTries = Omit<StudioDrawn, 'handle'> & Pick<DrawingSoFar, 'mostRefusals'>;
+
+function isGivenUp({ generationId, refusals = 0, breaks = 0, mostRefusals }: DrawingTries): boolean {
+  return generationId === null && (refusals >= mostRefusals || breaks >= MOST_DRAWING_BREAKS);
+}
+
+/** Given up because the image service lost it each time. */
+function hasBroken(drawn: DrawingTries | undefined): boolean {
+  return drawn?.generationId === null && (drawn.breaks ?? 0) >= MOST_DRAWING_BREAKS;
+}
+
+function isDrawingLeft(drawn: DrawingTries): boolean {
+  return drawn.generationId === null && !isGivenUp(drawn);
+}
+
+/** The drawing under way, or the next to be asked for. */
+function nextDrawing(row: Parameters<typeof drawingsOf>[0]) {
+  return drawingsOf(row).find(isDrawingLeft);
+}
+
+/** The drawing under way settled: made as this generation, or refused or broken once more. The next is a try of its own. */
+function drawingSettled(row: AnimeStudioRunRow, became: string | Readonly<{ refusedBy?: 'model' | 'check' }>): Partial<AnimeStudioRunRow> {
+  const underWay = nextDrawing(row);
+  if (!underWay) return { frame_generation_id: null };
+  const { handle, refusals, breaks } = underWay;
+  const before = row.drawings?.find((drawn) => drawn.handle === handle)?.lost ?? [];
+  const lost = [...before, ...(typeof became !== 'string' && row.frame_generation_id ? [row.frame_generation_id] : [])];
+  const now: StudioDrawn = {
+    handle,
+    ...(typeof became === 'string' ? { generationId: became }
+      : became.refusedBy ? { generationId: null, refusals: refusals + 1, breaks, refusedBy: became.refusedBy }
+        : { generationId: null, refusals, breaks: breaks + 1 }),
+    ...(lost.length ? { lost } : {}),
+  };
+  return {
+    drawings: [...(row.drawings ?? []).filter((drawn) => drawn.handle !== handle), now],
+    frame_generation_id: null,
+    frame_try: Math.max(1, row.frame_try) + 1,
+  };
+}
+
+/** The generations a run is waiting for, films from, or is. */
+function generationIdsOf(row: Pick<AnimeStudioRunRow, 'frame_generation_id' | 'video_generation_id' | 'drawings'>): Array<string | null> {
+  return [row.frame_generation_id, row.video_generation_id, ...(row.drawings ?? []).map(({ generationId }) => generationId)];
+}
+
 /** Whether a scene is made from a photo of somebody real, who is then in all that is made of it. */
 function filmsPhoto(scene: Pick<AnimeStudioScene, 'photographed' | 'withoutPictures'> | null): boolean {
   return scene?.photographed === true && scene.withoutPictures !== true;
 }
 
 export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): AnimeStudioRunState {
+  const drawings = drawingsOf(row);
+  const next = drawings.find(isDrawingLeft);
+  // The link of what is under way is cleared with the creation it names.
+  const underWay = (step: AnimeStudioStep, id: string | null) => (
+    tryOf(generations.get(id ?? ''), id ?? (row.status === (step === 'frame' ? 'drawing' : 'filming') ? row.started_generation_id ?? null : null))
+  );
   return {
     status: row.status,
     givenFrame: Boolean(row.given_frame),
     drawsFrame: row.draws_frame,
-    frame: tryOf(row.frame_generation_id ? generations.get(row.frame_generation_id) : undefined, row.frame_generation_id),
-    video: tryOf(row.video_generation_id ? generations.get(row.video_generation_id) : undefined, row.video_generation_id),
+    frame: underWay('frame', row.frame_generation_id),
+    video: underWay('video', row.video_generation_id),
     rewritesUsed: row.rewrites_used,
     resendsUsed: row.resends_used,
     filmRefusals: readFilmTries(row.film_tries).filter(({ refused }) => refused).length,
@@ -497,6 +652,13 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     editIfRefused: row.edit_if_refused !== false,
     ideaRefused: row.idea_refused,
     ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
+    ...(recipeOf(row).drawings ? {
+      drawingsLeft: drawings.filter(isDrawingLeft).length,
+      drawingsMade: drawings.filter(({ generationId }) => generationId !== null).length,
+      drawingBreaks: next?.breaks ?? 0,
+      ...(next && isNotFilmedWithout(next, row) ? { drawingTriesLeft: next.mostRefusals - next.refusals } : {}),
+      ...(next?.isNeeded || hasBroken(drawings[drawings.findIndex((one) => one === next) - 1]) ? { drawingEndsRun: true as const } : {}),
+    } : {}),
     // Once the pictures are left out, what the film opens on was drawn from words.
     ...(filmsPhoto(row.scene) ? { photographed: true } : {}),
   };
@@ -530,6 +692,8 @@ export type AnimeStudioPassDependencies = {
   /** Starts the call a part of a write is made in, where one can be started. */
   canWakeWriter: () => boolean;
   wakeWriter: (runId: string) => Promise<unknown>;
+  /** Tells the person that a run ended before its film was begun. */
+  tellStopped: typeof notifyStudioRunStopped;
 };
 
 // Read when called, not when this module loads: routes and jobs that only import the processor
@@ -541,6 +705,7 @@ const DEFAULT_PASS_DEPENDENCIES: AnimeStudioPassDependencies = {
   quote: (input) => quoteAnimeStudioRun(input),
   canWakeWriter: () => canWakeStudioWriter(),
   wakeWriter: (runId) => wakeStudioWriter(runId),
+  tellStopped: (...args) => notifyStudioRunStopped(...args),
 };
 
 type Outcome = {
@@ -566,18 +731,40 @@ function madeOf(generation: GenerationRow | undefined): StudioMade | undefined {
   return { generationId: id, credits: cost ?? 0, model: known?.displayName ?? null, took: from && to && Date.parse(to) > Date.parse(from) ? studioRunClock(from, to) : null };
 }
 
+/** What is under way after this step: what it started, and nothing once that is settled or the run has moved on. */
+function startedAfter(patch: Partial<AnimeStudioRunRow>): Pick<AnimeStudioRunRow, 'started_generation_id'> | Record<string, never> {
+  const started = patch.frame_generation_id ?? patch.video_generation_id;
+  if (started) return { started_generation_id: started };
+  return patch.status || 'frame_generation_id' in patch || 'video_generation_id' in patch ? { started_generation_id: null } : {};
+}
+
+/** What is told of the picture under way: what it is, and how its try ended where this step says so. */
+function drawingTold(row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>, drawings: NonNullable<StudioRecipe['drawings']>): StudioDrawingTold | null {
+  const drawing = nextDrawing(row);
+  if (!drawing) return null;
+  const now = patch.drawings?.find(({ handle }) => handle === drawing.handle);
+  return {
+    told: drawing.told,
+    isAskedAgain: drawing.refusals + drawing.breaks > 0,
+    aspectRatio: drawings.kinds[drawing.kind].aspectRatio,
+    ...(now?.generationId === null ? { failed: { by: (now.breaks ?? 0) > drawing.breaks ? 'break' : now.refusedBy ?? 'model', isLeftOut: isGivenUp({ ...now, mostRefusals: drawing.mostRefusals }) } } : {}),
+  };
+}
+
 async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>, generations?: Map<string, GenerationRow>): Promise<AnimeStudioRunRow> {
   if (!Object.keys(patch).length) return row;
   const told = patch.updates ?? readStudioUpdates(row.updates);
   const madeBy = (id: string | null) => madeOf(id ? generations?.get(id) : undefined);
+  const { drawings } = recipeOf(row);
   const updates = studioSteps(row, patch, {
     ...(patch.scene ? { script: recipeOf(row).tells?.(patch.scene) ?? { story: patch.scene.scene, lines: patch.scene.lines ?? [] } } : {}),
     frame: madeBy(row.frame_generation_id),
     film: madeBy(row.video_generation_id),
+    ...(drawings ? { drawing: drawingTold(row, patch, drawings) } : {}),
   }).reduce((list, step) => withStudioUpdate(list, step, context.deps.now()), told);
   const { data, error } = await context.client.from(TABLE)
     // Each step done renews the lease: a pass may run longer than a dead one's is waited for.
-    .update({ ...patch, ...(updates !== told ? { updates } : {}), locked_at: new Date(context.deps.now()).toISOString(), updated_at: new Date(context.deps.now()).toISOString() })
+    .update({ ...patch, ...startedAfter(patch), ...(updates !== told ? { updates } : {}), locked_at: new Date(context.deps.now()).toISOString(), updated_at: new Date(context.deps.now()).toISOString() })
     .eq('id', row.id)
     .eq('locked_by', context.lockedBy)
     .select('*')
@@ -797,6 +984,8 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow, tell: (word
       quality: settings.quality,
       givenFrameUrl,
       givenEndFrameUrl,
+      ...(recipe.looks ? { look: current.look ?? recipe.looks[0] } : {}),
+      ...(recipe.languages ? { language: current.language ?? null } : {}),
       // All of them or none: with one missing, the rest would stand in each other's places.
       ...(pictureUrls.length ? { pictureUrls: pictureUrls.every((url) => url !== null) ? pictureUrls : [] } : {}),
       ideaRefused: current.idea_refused,
@@ -845,7 +1034,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow, tell: (word
     givenFrame: Boolean(current.given_frame),
     pendingRewrite: current.pending_rewrite,
     frame: null,
-  }, drawsFrame);
+  }, drawsFrame || drawingsOf({ ...current, scene }).some(isDrawingLeft));
   const rewriting = Boolean(current.pending_rewrite);
   return {
     patch: {
@@ -887,10 +1076,38 @@ function filmFrames(row: AnimeStudioRunRow, generations: Map<string, GenerationR
   return drawn?.output_url ? [{ slot: 'startFrame', url: drawn.output_url, storagePath: null, sourceGenerationId: drawn.id }] : [];
 }
 
+/** The drawings a film is given; one with no address was deleted since it was drawn. */
+function filmDrawings(row: AnimeStudioRunRow, generations: Map<string, GenerationRow>) {
+  return drawingsOf(row).flatMap(({ handle, label, generationId }) => (
+    generationId ? [{ handle, label, generationId, url: generations.get(generationId)?.output_url ?? null }] : []
+  ));
+}
+
+/**
+ * The person's pictures as a film made from them is given them, each under the name its writer calls it by, and
+ * before them what the run drew.
+ */
+function filmPictures({ handle, label }: NonNullable<StudioRecipe['film']['fromPictures']>, { given_pictures: pictures }: AnimeStudioRunRow, drawings: ReturnType<typeof filmDrawings>) {
+  return [
+    ...drawings.map((drawn) => ({
+      slot: 'imageReferences', kind: 'image', url: drawn.url, sourceGenerationId: drawn.generationId, handle: drawn.handle, label: drawn.label,
+    })),
+    ...(pictures ?? []).map(({ url, storagePath }, index) => ({
+      slot: 'imageReferences', kind: 'image', url, ...(storagePath ? { storagePath } : {}), handle: handle(index + 1), label: label(index + 1),
+    })),
+  ];
+}
+
+/** The price of the picture under way: one drawing's, or the first frame's. */
+function framePriceOf(quote: Partial<AnimeStudioQuote> | null, drawing: Pick<StudioDrawing, 'kind'> | undefined): number | undefined {
+  return drawing ? quote?.drawings?.[drawing.kind] : quote?.frame;
+}
+
 function startBody(
   row: AnimeStudioRunRow,
   step: AnimeStudioStep,
   frames: readonly FilmFrame[],
+  drawings: ReturnType<typeof filmDrawings>,
   catalogRevision: string,
 ) {
   const recipe = recipeOf(row);
@@ -901,26 +1118,31 @@ function startBody(
     { slot, kind: 'image', url, ...(storagePath ? { storagePath } : {}) }
   );
   if (step === 'frame') {
-    // Drawn only in a template that draws one (`doWrite`).
-    const frame = recipe.frame!;
+    // Drawn only in a template that draws one, or pictures of its own (`doWrite`).
+    const drawing = nextDrawing(row);
+    const by: StudioDrawingModel = drawing ? recipe.drawings!.kinds[drawing.kind] : recipe.frame!;
+    const first = drawnFrom(drawing, drawings);
     return {
       kind: 'image',
-      modelId: frame.modelId,
+      modelId: by.modelId,
       catalogRevision,
-      prompt: scene.framePrompt,
-      settings: frameSettings(frame, aspectRatio),
-      // In the order the writer saw them, which is how its frame prompt speaks of them.
-      inputs: scene.withoutPictures ? [] : (row.given_pictures ?? []).map((given) => picture('imageReferences', given)),
-      expectedCostCredits: row.quote?.frame,
+      prompt: drawing?.prompt ?? scene.framePrompt,
+      settings: frameSettings(by, by.aspectRatio ?? aspectRatio),
+      // In the order the writer saw them, which is how its frame prompt speaks of them, after what it is drawn from.
+      inputs: [
+        ...(first ? [{ slot: 'imageReferences', kind: 'image', url: first.url, sourceGenerationId: first.generationId }] : []),
+        ...(scene.withoutPictures || drawing?.alone ? [] : (row.given_pictures ?? []).map((given) => picture('imageReferences', given))),
+      ],
+      expectedCostCredits: framePriceOf(row.quote, drawing),
     };
   }
   return {
     kind: 'video',
     modelId: recipe.film.modelId,
     catalogRevision,
-    prompt: scene.brief,
-    settings: videoSettings(recipe.film.modelId, settings, aspectRatio),
-    inputs: frames.map((frame) => ({
+    prompt: recipe.film.brief?.(scene, drawings.map(({ handle }) => handle)) ?? scene.brief,
+    settings: videoSettings(recipe.film, settings, aspectRatio),
+    inputs: recipe.film.fromPictures ? filmPictures(recipe.film.fromPictures, row, drawings) : frames.map((frame) => ({
       ...picture(frame.slot, frame),
       ...(frame.sourceGenerationId ? { sourceGenerationId: frame.sourceGenerationId } : {}),
     })),
@@ -951,10 +1173,14 @@ async function heldStartGenerationId(context: PassContext, row: AnimeStudioRunRo
 
 async function doStart(context: PassContext, row: AnimeStudioRunRow, step: AnimeStudioStep, generations: Map<string, GenerationRow>): Promise<Outcome> {
   if (!row.scene) return { patch: { status: 'writing' }, continue: true };
+  // Written by a build whose template drew a frame, and reached by one whose template draws none.
+  const drawing = step === 'frame' ? nextDrawing(row) : undefined;
+  if (step === 'frame' && !drawing && !recipeOf(row).frame) return { patch: { status: 'filming', draws_frame: false }, continue: true };
   const frames = filmFrames(row, generations);
+  const drawings = filmDrawings(row, generations);
   // The frame a run drew is a creation of the person's, which they may delete. Filmed from words
-  // alone, the clip could show anybody, at the full price.
-  if (step === 'video' && row.draws_frame && !row.scene.filmWithoutFrame && frames.length === 0) {
+  // alone, the clip could show anybody, at the full price. Nor is another picture drawn for a film without it.
+  if (drawings.some(({ url }) => !url) || (step === 'video' && row.draws_frame && !row.scene.filmWithoutFrame && frames.length === 0)) {
     return { patch: failPatch(context, STUDIO_FRAME_DELETED), continue: false };
   }
   const tryField = step === 'frame' ? 'frame_try' : 'video_try';
@@ -979,11 +1205,14 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
       recipe,
       pictureCount: current.given_pictures?.length ?? 0,
       aspectRatio: studioAspectRatio(recipe, current.scene),
+      start: { step, ...(drawing ? { drawing: drawing.kind } : {}) },
     });
-    // A run with no stored price for the part is never charged for it: a missing quote fails safe.
-    const quotedPart = (step === 'frame' ? current.quote?.frame : current.quote?.video) ?? 0;
-    const freshPart = step === 'frame' ? fresh.frame : fresh.video;
-    if (freshPart > quotedPart) return { patch: failPatch(context, 'priceChanged'), continue: false };
+    // A run with no stored price for the part is never charged for it: a missing quote fails safe. And nothing is
+    // drawn, and paid for, for a film that has grown too dear to be made.
+    const isDearer = (now: number | undefined, quoted: number | undefined) => now === undefined || now > (quoted ?? 0);
+    if (isDearer(fresh.video, current.quote?.video) || (step === 'frame' && isDearer(framePriceOf(fresh, drawing), framePriceOf(current.quote, drawing)))) {
+      return { patch: failPatch(context, 'priceChanged'), continue: false };
+    }
     catalogRevision = fresh.catalogRevision;
   } catch (error) {
     logBackendWarning('anime_studio_requote_failed', { runId: current.id, step, error });
@@ -994,7 +1223,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
   }
 
   const key = animeStudioStartKey(current.id, step, tryNumber);
-  const body = { ...startBody(current, step, frames, catalogRevision), idempotencyKey: key };
+  const body = { ...startBody(current, step, frames, drawings, catalogRevision), idempotencyKey: key };
   try {
     const payload = await withGenerationSafetySurface(current.surface, () => withProviderAdmissionTurn(busySinceMs, () => context.deps.start({
       request: runStartRequest(current.surface, key),
@@ -1058,6 +1287,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
       case 'prompt_gate':
       case 'content_filter':
       case 'real_person': {
+        if (drawing) return await perform(context, current, afterRefusedDrawing(toMachineState(current, generations), sort === 'prompt_gate' ? 'check' : 'model'), generations);
         const rewrite = rewriteAfterRefusal(toMachineState(current, generations), step, sort);
         if (!rewrite) return { patch: failPatch(context, 'refused'), continue: false };
         return { patch: { pending_rewrite: rewrite, status: 'writing', [tryField]: tryNumber + 1, ...NOT_WAITING }, continue: true };
@@ -1065,6 +1295,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
       case 'glitch':
       case 'final':
       default:
+        if (drawing) return await perform(context, current, afterFailedDrawing(toMachineState(current, generations), failure?.message), generations);
         return { patch: failPatch(context, 'provider'), continue: false };
     }
   }
@@ -1090,13 +1321,26 @@ async function perform(context: PassContext, row: AnimeStudioRunRow, action: Ani
         continue: true,
       };
     }
+    case 'keepDrawing':
+      return { patch: drawingSettled(row, row.frame_generation_id!), continue: true };
+    case 'drawingFailed': {
+      const patch = { ...drawingSettled(row, { refusedBy: action.refusedBy }), ...NOT_WAITING };
+      const broke = nextDrawing(row);
+      const isAskedAgain = !action.refusedBy && broke !== undefined && broke.breaks + 1 < MOST_DRAWING_BREAKS;
+      return isAskedAgain ? { patch, continue: false, waitMs: BROKEN_RETRY_MS * 2 ** broke.breaks } : { patch, continue: true };
+    }
+    case 'deleted':
+      return { patch: failPatch(context, action.step === 'frame' ? STUDIO_FRAME_DELETED : STUDIO_FILM_DELETED), continue: false };
     case 'rewrite':
       return { patch: { ...settled, pending_rewrite: action.rewrite, status: 'writing', write_try: 0 }, continue: true };
     case 'advance':
       return { patch: { status: action.to }, continue: true };
     case 'succeed':
       return {
-        patch: { ...settled, status: 'succeeded', finished_at: new Date(context.deps.now()).toISOString(), pending_rewrite: null },
+        patch: {
+          ...settled, status: 'succeeded', finished_at: new Date(context.deps.now()).toISOString(), pending_rewrite: null,
+          ...(recipeOf(row).checksFilm && isStudioFilmCheckOn() ? { film_check: FILM_CHECK_PENDING } : {}),
+        },
         continue: false,
       };
     case 'fail':
@@ -1162,7 +1406,7 @@ export async function driveAnimeStudioRun(input: {
   try {
     let lastAction: AnimeStudioAction | null = null;
     for (let step = 0; step < MAX_ACTIONS_PER_PASS; step += 1) {
-      const generations = await readGenerations(input.client, [row.frame_generation_id, row.video_generation_id]);
+      const generations = await readGenerations(input.client, generationIdsOf(row));
       const action = nextAnimeStudioAction(toMachineState(row, generations));
       // A start takes up to about a minute (moderation, the admission turn, the provider's
       // answer): one begun too near the deadline could be cut off part-way. It is handed to
@@ -1194,7 +1438,7 @@ export async function driveAnimeStudioRun(input: {
     // A generation that settled while this pass held the run woke it through the trigger, and
     // the release below would push that back by a wait: look once more before letting go.
     if (lastAction?.type === 'wait' && isAnimeStudioRunActive(row.status)) {
-      const settled = await readGenerations(input.client, [row.frame_generation_id, row.video_generation_id]);
+      const settled = await readGenerations(input.client, generationIdsOf(row));
       if (nextAnimeStudioAction(toMachineState(row, settled)).type !== 'wait') waitMs = 0;
     }
   } catch (error) {
@@ -1210,6 +1454,24 @@ export async function driveAnimeStudioRun(input: {
       .select('*')
       .maybeSingle();
     if (data) row = data as AnimeStudioRunRow;
+  }
+  // Its pictures say nothing of their own (`notifyGenerationStatus`). A film that failed has said so itself, and what
+  // the person deleted is no news to them.
+  if (row.status === 'failed' && row.quote?.drawings && row.drawings?.length && !row.video_generation_id && ![STUDIO_FRAME_DELETED, STUDIO_FILM_DELETED].includes(row.failure_reason ?? '')) {
+    const recipe = findStudioRecipe(row.template);
+    if (recipe) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name: recipe.name, why: studioFailureWords(recipe, row.failure_reason ?? 'provider', row.edit_if_refused !== false) });
+  }
+  // Nor does one of its pictures say that the next could not be paid for.
+  if (row.status === 'needs_credits' && row.quote?.drawings) {
+    const name = findStudioRecipe(row.template)?.name;
+    // The step it waits at: what is made so far, and what was lost or refused on the way.
+    const drawings = row.drawings ?? [];
+    const waitingAt = [row.resume_status, drawings.filter(({ generationId }) => generationId).length, drawings.reduce((sum, { refusals = 0, breaks = 0 }) => sum + refusals + breaks, 0), row.video_try].join('-');
+    if (name) await deps.tellStopped(input.client, { runId: row.id, userId: row.user_id, name, why: 'There are not enough credits for its next step. Top up to continue.', waitingAt });
+  }
+  if (row.status === 'succeeded' && row.film_check?.status === 'pending' && deps.canWakeWriter()) {
+    // The person has their film. Left alone, the cron starts the look at it (`startStudioFilmChecks`).
+    await deps.wakeWriter(row.id).catch((error: unknown) => logBackendWarning('studio_film_check_not_started', { runId: row.id, error }));
   }
   if (!handOn) return row;
   // Once nobody holds the run: the call this starts takes it.
@@ -1244,7 +1506,7 @@ export async function processAnimeStudioRuns(input: {
   const limit = input.limit ?? ANIME_STUDIO_BATCH_LIMIT;
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await input.client.from(TABLE)
-    .select('id, template, status')
+    .select('id, template, status, quote')
     .in('template', studioTemplateIds())
     .in('status', [...(input.statuses ?? ACTIVE_STATUSES)])
     .lte('next_attempt_at', new Date(now).toISOString())
@@ -1254,13 +1516,13 @@ export async function processAnimeStudioRuns(input: {
     .limit(limit * 4);
   if (error) throw error;
   let driven = 0;
-  for (const { id, template, status } of (data ?? []) as Array<Pick<AnimeStudioRunRow, 'id' | 'template' | 'status'>>) {
+  for (const { id, template, status, quote } of (data ?? []) as Array<Pick<AnimeStudioRunRow, 'id' | 'template' | 'status' | 'quote'>>) {
     const leftMs = input.passEndsAt - (dependencies.now ?? Date.now)();
     if (leftMs < WRITE_BUDGET_MS || driven >= limit) break;
     // Taken now, a longer write than this pass has left would be handed back behind every run due
     // since. Left alone it keeps its place, and is the next pass's first. One that is made in calls of its
     // own needs no time of this pass.
-    const recipe = recipeOf({ template });
+    const recipe = recipeOf({ template, quote });
     if (status === 'writing' && leftMs < writeBudgetOf(recipe) && !writesInCalls(recipe, { canWakeWriter })) continue;
     const result = await driveAnimeStudioRun({
       client: input.client,
@@ -1364,7 +1626,7 @@ export async function toAnimeStudioRunDto(
     frame,
     video: video && preview ? { ...video, preview } : video,
     updates: await Promise.all(updates.map(async (update) => (
-      update.media ? { ...update, media: { kind: update.media.kind, ...await stepMedia(update.media.generationId) } } : update
+      update.media ? { ...update, media: { ...update.media, ...await stepMedia(update.media.generationId) } } : update
     ))),
     createdAt: row.created_at,
     finishedAt: row.finished_at,

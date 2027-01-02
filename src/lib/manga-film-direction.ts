@@ -417,7 +417,7 @@ export function spellScreenNames(text: string, cast: ReadonlyArray<Pick<Directed
  * Shares the clip's seconds out by what was asked, no shot shorter or longer than it may be. Seconds
  * that nobody may take go to the shots that can stretch, before anything is made longer than it should.
  */
-function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number; most: number; stretch?: number }>>, total: number): number[] {
+export function timeShots(shots: ReadonlyArray<Readonly<{ asked: number; least: number; most: number; stretch?: number }>>, total: number): number[] {
   const seconds = shots.map(({ least }) => least);
   const sum = () => seconds.reduce((all, shot) => all + shot, 0);
   for (const limits of [shots.map(({ most }) => most), shots.map(({ most, stretch }) => Math.max(most, stretch ?? 0))]) {
@@ -747,21 +747,21 @@ function join(...parts: ReadonlyArray<string | false | undefined>): string {
 }
 
 /** "0" for 0, "1.2" for 1.2: a tenth of a second is as fine as a shot is cut. */
-function clock(seconds: number): string {
+export function clock(seconds: number): string {
   return String(Math.round(seconds * 10) / 10);
 }
 
 /** Whether somebody is seen saying a line. */
-function isSeenSaid({ kind, speaker }: MangaLine, away: readonly string[]): boolean {
-  return kind === 'speech' && speaker !== '' && !away.includes(speaker);
+function isSeenSaid({ kind, speaker, agreed }: MangaLine, away: readonly string[]): boolean {
+  return kind === 'speech' && speaker !== '' && agreed !== 'outside' && !away.includes(speaker);
 }
 
 /** A line as the film model reads it; one that `opens` its shot says so, or the model has its speaker act first and wait. */
-function spokenLine(line: MangaLine, language: string, away: readonly string[], opens = false): string {
+export function spokenLine(line: MangaLine, language: string, away: readonly string[], opens = false, voice = ''): string {
   const speaker = line.speaker || (line.kind === 'narration' ? 'A NARRATOR' : 'A VOICE OFF SCREEN');
   const at = opens ? `already ${isSeenSaid(line, away) ? 'speaking' : 'heard'} as the shot opens, ` : '';
-  const how = away.includes(line.speaker) ? `${opens ? '' : 'heard, '}the face unseen, ` : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker ? 'off screen, ' : '';
-  return `${speaker} (${at}${how}in ${language}): "${line.spoken.replace(/"/g, '\'')}"`;
+  const how = away.includes(line.speaker) ? `${opens ? '' : 'heard, '}the face unseen, ` : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker || line.agreed === 'outside' ? 'off screen, ' : '';
+  return `${speaker} (${at}${how}in ${language}${voice ? `, voice: ${voice}` : ''}): "${line.spoken.replace(/"/g, '\'')}"`;
 }
 
 function characterSheet(member: DirectedCastMember, moves: string | undefined, speaks: boolean, language: string): string {

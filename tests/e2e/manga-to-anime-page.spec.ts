@@ -27,6 +27,35 @@ test('pages are picked together, drawn in order, moved and taken out, on a phone
   }).toPass(COLD_PAGE);
   await expect(page.getByText(HINT)).toBeVisible();
 
+  // The looks: a picture of each, square and drawn, side by side on the narrowest phone, chosen by its picture or by key.
+  const looks = page.getByRole('radiogroup', { name: 'Choose a style' });
+  await expect(looks.getByRole('radio', { name: '3D film' })).toBeChecked();
+  const pictures = await looks.locator('img').all();
+  expect(pictures).toHaveLength(2);
+  const boxes = await Promise.all(pictures.map(async (image) => {
+    await image.scrollIntoViewIfNeeded();
+    expect(await image.evaluate((node: HTMLImageElement) => node.decode().then(() => node.naturalWidth))).toBeGreaterThan(0);
+    return (await image.boundingBox())!;
+  }));
+  for (const box of boxes) expect(Math.abs(box.width - box.height)).toBeLessThan(1);
+  expect(Math.abs(boxes[0].x - boxes[1].x)).toBeGreaterThan(boxes[0].width);
+  // The one picked has a border in the brand's colour, and only that one.
+  const borders = () => looks.locator('img').evaluateAll((images) => images.map((image) => getComputedStyle(image.parentElement!).borderTopColor));
+  await expect.poll(borders).toEqual(['rgb(255, 122, 89)', 'rgba(0, 0, 0, 0)']);
+  await pictures[1].click();
+  await expect(looks.getByRole('radio', { name: 'Anime' })).toBeChecked();
+  await expect.poll(borders).toEqual(['rgba(0, 0, 0, 0)', 'rgb(255, 122, 89)']);
+  await page.keyboard.press('ArrowLeft');
+  await expect(looks.getByRole('radio', { name: '3D film' })).toBeChecked();
+
+  // The language they speak: the browser's own list, opening on Japanese, as tall as a finger needs.
+  const languages = page.getByLabel('Spoken language');
+  await expect(languages).toHaveValue('ja');
+  await expect(languages.locator('option')).toHaveText(['Japanese', 'English', 'Korean', 'Mandarin Chinese', 'Spanish', 'French', 'German', 'Hindi']);
+  await languages.selectOption({ label: 'Korean' });
+  await expect(languages).toHaveValue('ko');
+  expect((await languages.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
   // Picked in one go, in the order their names count up.
   await page.getByLabel('Add pages').setInputFiles([picture('red.png'), picture('blue.png')]);
   const tiles = page.getByRole('list', { name: 'Your pages' }).getByRole('img');
@@ -47,6 +76,8 @@ test('pages are picked together, drawn in order, moved and taken out, on a phone
     const frame = await page.getByRole('img', { name: 'Page 1' }).locator('xpath=..').boundingBox();
     expect(Math.abs(added!.height - frame!.height), `tiles of two heights at ${width} px`).toBeLessThan(1);
     expect(Math.abs(added!.width - frame!.width), `tiles of two widths at ${width} px`).toBeLessThan(1);
+    // A look's picture stays a tile on a laptop.
+    expect((await pictures[0].boundingBox())!.width, `a look's tile at ${width} px`).toBeLessThanOrEqual(140);
   }
 
   await page.getByRole('button', { name: 'Remove page 1' }).click();

@@ -100,6 +100,18 @@ longer for their copies), and the uploads, finalizations and links an account ma
 minutes. Not measured: how well a clip follows more than ten pictures. Enhance reads the first nine
 pictures (`MAX_REFERENCE_PICTURES`) and names the rest by their @handles.
 
+## Spoken languages (read 2027-01-02)
+
+- Kie's own description of the model (kie.ai/blog/what-is-happywan): character dialogue "across dozens of languages",
+  and by name English, Mandarin, Japanese, Korean, French, German and Hindi, with lip synchronization.
+- Runware's prompting guide for the same model (runware.ai/docs/models/alibaba-happywan/guides/prompting): write the
+  prompt in English and the line in the language it is spoken in, and name that language before the quote. Its own
+  examples speak Japanese and Spanish.
+- No request field names a language: it is the prompt's alone. Neither page lists the "dozens", so the product offers
+  only what is named: the seven above and Spanish (`MANGA_LANGUAGES` in
+  `ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy.ts`).
+- Heard in films of our own: Japanese in most, English in a few. The other six have not been tried.
+
 ## Shipped (2026-12-12)
 
 - App ids `happywan` and `happywan-prime`, maker Alibaba (already named), provider `wan-3`: Wan

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ANIME_STUDIO_MAX_RESENDS,
+  MOST_DRAWING_BREAKS,
   nextAnimeStudioAction,
   rewriteAfterRefusal,
   sortGenerationFailure,
@@ -229,5 +230,51 @@ describe('a run whose person turned the editing off', () => {
 
   it('is still sent again when the service only lost it, which is no refusal', () => {
     expect(nextAnimeStudioAction(state({ editIfRefused: false, video: { generationId: 'film-1', status: 'failed', errorMessage: 'Request timed out' } }))).toEqual({ type: 'resend', step: 'video' });
+  });
+});
+
+describe('the pictures a template draws before its film', () => {
+  const drawing = (frame: AnimeStudioRunState['frame'], over: Partial<AnimeStudioRunState> = {}) => nextAnimeStudioAction(state({ status: 'drawing', drawsFrame: false, drawingsLeft: 2, frame, ...over }));
+  const failed = (errorMessage: string | null) => ({ generationId: 'picture-1', status: 'failed' as const, errorMessage });
+
+  it('are drawn one after another, each kept, and the film begins after the last', () => {
+    expect(drawing(null)).toEqual({ type: 'start', step: 'frame' });
+    expect(drawing({ generationId: 'picture-1', status: 'processing', errorMessage: null })).toEqual({ type: 'wait', step: 'frame' });
+    expect(drawing({ generationId: 'picture-1', status: 'succeeded', errorMessage: null })).toEqual({ type: 'keepDrawing' });
+    expect(drawing(null, { drawingsLeft: 0 })).toEqual({ type: 'advance', to: 'filming' });
+  });
+
+  it('are asked for again or left out when refused, whatever the tick box says, and never cost the film a rewrite', () => {
+    for (const refusal of [STORED_REFUSAL, STORED_REAL_PERSON, GENERATION_PROMPT_BLOCKED_MESSAGE]) {
+      for (const editIfRefused of [true, false]) expect(drawing(failed(refusal), { editIfRefused, rewritesUsed: 2 })).toEqual({ type: 'drawingFailed', refusedBy: refusal === GENERATION_PROMPT_BLOCKED_MESSAGE ? 'check' : 'model' });
+    }
+    // A copyright refusal ends a film, whose characters are what the person asked for. A picture of ours is done without.
+    expect(drawing(failed('This content may violate our copyright policy.'), { drawingsMade: 3 })).toMatchObject({ type: 'drawingFailed' });
+  });
+
+  it('end the run where it is not filmed without the one that is refused, once its tries are used', () => {
+    // The main character's sheet, with the tick box off (owner, 2027-01-02: "retry 3 times then stop").
+    for (const refusal of [STORED_REFUSAL, STORED_REAL_PERSON, GENERATION_PROMPT_BLOCKED_MESSAGE]) {
+      for (const drawingTriesLeft of [4, 3, 2]) expect(drawing(failed(refusal), { drawingTriesLeft })).toMatchObject({ type: 'drawingFailed' });
+      expect(drawing(failed(refusal), { drawingTriesLeft: 1 })).toEqual({ type: 'fail', reason: 'refused' });
+    }
+    expect(drawing(failed('Request timed out'), { drawingTriesLeft: 1 })).toEqual({ type: 'drawingFailed' });
+  });
+
+  it('are sent again when one breaks, whatever the run has sent again, and never end a run that has one of them', () => {
+    for (const broke of ['Request timed out', 'Image generation failed', null]) {
+      expect(drawing(failed(broke), { resendsUsed: ANIME_STUDIO_MAX_RESENDS })).toEqual({ type: 'drawingFailed' });
+      // The service left it out (`drawingSettled`): the others are made and paid for.
+      expect(drawing(failed(broke), { drawingBreaks: MOST_DRAWING_BREAKS - 1, drawingsMade: 7 })).toEqual({ type: 'drawingFailed' });
+      // With not one made, the image service is down, and a film without any of them is not what was asked for.
+      expect(drawing(failed(broke), { drawingBreaks: MOST_DRAWING_BREAKS - 1, drawingsMade: 0 })).toEqual({ type: 'fail', reason: 'provider' });
+    }
+  });
+
+  it('are never made again, nor is the film, once the person has deleted what was under way', () => {
+    const gone = { generationId: 'picture-1', status: 'failed' as const, errorMessage: null, isDeleted: true as const };
+    expect(drawing(gone, { drawingsMade: 2 })).toEqual({ type: 'deleted', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'drawing', frame: gone }))).toEqual({ type: 'deleted', step: 'frame' });
+    expect(nextAnimeStudioAction(state({ status: 'filming', video: gone }))).toEqual({ type: 'deleted', step: 'video' });
   });
 });

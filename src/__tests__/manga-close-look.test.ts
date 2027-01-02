@@ -100,8 +100,8 @@ function studio(change: { story?: unknown; design?: unknown; panel?: unknown; bl
     cut: vi.fn(async (_pages: readonly string[], wanted: ReadonlyArray<{ page: number }>) => { cuts.push(...wanted); return wanted.map((_, index) => `data:image/jpeg;base64,cut${index}`); }) as never,
   };
   const input = { idea: 'End on her face.', durationSeconds: 15, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], ideaRefused: false, rewrite: null } as const;
-  const read = () => writeMangaToAnimeScene({ ...input, answerBy: Date.now() + 160_000 }, deps);
-  const part = (begun: MangaScene) => writeMangaToAnimeScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 }, deps);
+  const read = () => writeMangaToAnimeScene({ ...input, answerBy: Date.now() + 160_000 }, deps, 'panel');
+  const part = (begun: MangaScene) => writeMangaToAnimeScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 }, deps, 'panel');
   /** The close look to its end, in as many parts as it takes. */
   const look = async (begun?: MangaScene) => {
     let scene = begun ?? await read();
@@ -117,6 +117,13 @@ function studio(change: { story?: unknown; design?: unknown; panel?: unknown; bl
 afterEach(() => vi.useRealTimers());
 
 describe('what is looked at', () => {
+  it('reads the small words without a balloon too, and leaves out what the magazine says', () => {
+    // "do we have all the dialogues here ?" (2027-01-02): a line lettered by hand beside the speaker was lost, and with it why they were startled.
+    const ask = buildMangaReadingPrompt(2, { durationSeconds: 15 });
+    expect(ask).toContain('lettered small or by hand beside somebody, with no balloon');
+    expect(ask).toContain('The magazine\'s own words');
+  });
+
   const panel = (moment: string, change = {}) => ({ page: 1, box: box(0, 0, 500, 500), moment, camera: '', lines: [], sounds: [], weight: 3, leaveOut: false, ...change });
   const cast = [{ screenName: 'THE COURIER', sourceNames: [], look: 'x' }, { screenName: 'THE GUARD', sourceNames: [], look: 'x' }];
 
@@ -395,7 +402,7 @@ describe('looking closer, as a part of the write of its own', () => {
       return answers(...ask);
     }) as never, call: (async () => { throw new Error('Kie API returned 503'); }) as never };
     const input = { idea: '', durationSeconds: 15, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], ideaRefused: false, rewrite: null } as const;
-    const looked = await writeMangaToAnimeScene({ ...input, begun: await read(), answerBy: Date.now() + 170_000 }, editorDown);
+    const looked = await writeMangaToAnimeScene({ ...input, begun: await read(), answerBy: Date.now() + 170_000 }, editorDown, 'panel');
     // Not directed from the first reading: the punch landed there.
     expect(looked).toMatchObject({ unfinished: true, toSettle: { tries: 1, story: null, cast: DESIGN } });
     expect(looked.toLookCloser).toBeUndefined();
@@ -493,7 +500,7 @@ describe('looking closer, as a part of the write of its own', () => {
       let read: MangaScene | undefined;
       const readingIn = (deps: typeof made.deps) => writeMangaToAnimeScene({
         idea: '', durationSeconds: 15, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], ideaRefused: false, rewrite: null, answerBy: Date.now() + CALL,
-      }, deps).then((scene) => { read = scene; });
+      }, deps, 'panel').then((scene) => { read = scene; });
       void readingIn({ ...made.deps, read: hangingAt(made, (system) => system.startsWith('You read comic pages')) });
       await vi.advanceTimersByTimeAsync(210_000);
       expect(read).toBeUndefined();

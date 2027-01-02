@@ -26,6 +26,11 @@ const direction = vi.hoisted(() => (system: string) => {
   if (models.directorDown) throw new Error('Kie API returned 503');
   return JSON.stringify({ actionFilm: false, shots: [1, 2, 3].map((atMoment) => ({ act: 'THE RAIN SWORDSWOMAN leaps.', atMoment, camera: 'Low.', says: [], seconds: 3 })) });
 });
+/** The way a run begun before HappyWan is still finished in (`StudioRecipe.before`), on Kling 4.5. */
+vi.mock('@/lib/studio-recipe-manga-to-anime', async (original) => {
+  const { MANGA_TO_ANIME_RECIPE: recipe } = await original<typeof import('@/lib/studio-recipe-manga-to-anime')>();
+  return { MANGA_TO_ANIME_RECIPE: recipe.before! };
+});
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
   ...await original<typeof import('@/lib/prompt-enhancer')>(),
   callAdvancedPromptEnhancer: vi.fn(async (_writer: string, system: string, user: string, options: { imageUrls?: string[] }) => {
@@ -127,7 +132,7 @@ beforeEach(() => {
   models.whileLooking = () => undefined;
 });
 
-describe('a run of Manga to anime', () => {
+describe('a run of Manga to anime on Kling 4.5', () => {
   it('costs what Anime Studio does, with one page or four', async () => {
     for (const pictureCount of [1, 4]) {
       expect(await quoteAnimeStudioRun(

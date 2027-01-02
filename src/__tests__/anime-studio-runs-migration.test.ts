@@ -1,14 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { MANGA_MOST_DRAWINGS } from '@/lib/manga-drawings';
 import { STUDIO_UPDATES_KEPT } from '@/lib/studio-run-updates';
 import { ANIME_STUDIO_DURATIONS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { MANGA_LANGUAGES, MANGA_LOOKS } from '../../ugc-mobile/lib/manga-to-anime-policy/manga-to-anime-policy';
 
 const endFrameSql = readFileSync('supabase/migrations/20261222061736_anime_studio_end_frame_and_lengths.sql', 'utf8');
 const filmTriesSql = readFileSync('supabase/migrations/20261226114236_studio_run_film_tries.sql', 'utf8');
 const updatesSql = readFileSync('supabase/migrations/20261227094904_studio_run_updates.sql', 'utf8');
 const editSql = readFileSync('supabase/migrations/20261227104937_studio_run_edit_if_refused.sql', 'utf8');
 const uncheckedSql = readFileSync('supabase/migrations/20261227123038_studio_run_unchecked_since.sql', 'utf8');
+const drawingsSql = readFileSync('supabase/migrations/20270101214921_studio_run_drawings_look_and_language.sql', 'utf8');
 const sql = readFileSync('supabase/migrations/20261220211609_anime_studio_runs.sql', 'utf8');
 
 // What the table does is proved against a real database by
@@ -107,5 +110,31 @@ describe('studio run updates migration', () => {
     expect(updatesSql.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_updates_check')).toBeLessThan(updatesSql.indexOf('ADD CONSTRAINT anime_studio_runs_updates_check'));
     expect(updatesSql).toContain("SET LOCAL lock_timeout = '5s'");
     expect(updatesSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run drawings, look and language migration', () => {
+  it('has room for every drawing a template makes, takes a look by its own name, and gives no client anything', () => {
+    const most = Number(/jsonb_array_length\(drawings\) BETWEEN 1 AND (\d+)/.exec(drawingsSql)?.[1]);
+    expect(most).toBeGreaterThanOrEqual(MANGA_MOST_DRAWINGS.length + 1);
+    const look = new RegExp(/look ~ '([^']+)'/.exec(drawingsSql)![1]);
+    for (const { id } of MANGA_LOOKS) expect(id).toMatch(look);
+    const language = new RegExp(/language ~ '([^']+)'/.exec(drawingsSql)![1]);
+    for (const { id } of MANGA_LANGUAGES) expect(id).toMatch(language);
+    expect(drawingsSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(drawingsSql).not.toMatch(/\bGRANT\b/);
+  });
+
+  it('leaves the wake as it was: the picture under way is still the run\'s frame generation', () => {
+    expect(drawingsSql).not.toMatch(/TRIGGER|FUNCTION/);
+  });
+
+  it('keeps what is under way by its id alone, which outlives the creation when its owner deletes it', () => {
+    expect(drawingsSql).toMatch(/ADD COLUMN IF NOT EXISTS started_generation_id uuid,/);
+    expect(drawingsSql).not.toMatch(/REFERENCES/i);
+  });
+
+  it('finds the films still to be looked at without reading every run', () => {
+    expect(drawingsSql).toMatch(/CREATE INDEX IF NOT EXISTS anime_studio_runs_film_check_pending_idx[\s\S]*WHERE \(film_check ->> 'status'\) = 'pending'/);
   });
 });

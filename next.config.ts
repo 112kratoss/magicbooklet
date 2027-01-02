@@ -277,6 +277,8 @@ const nextConfig: NextConfig = {
     // Draws a layout's clip and encodes it with ffmpeg, its two stills with sharp.
     "/api/cron/layout-export-draw": [...FFMPEG_TRACE, ...SHARP_TRACE],
     "/api/cron/media-preview-repair": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    // Reads stills out of a finished film to hold it against its pages (film-frames.ts).
+    "/api/cron/studio-write": [...FFMPEG_TRACE, ...SHARP_TRACE],
     // Makes a video edit's film: drawn on a canvas, read and written with ffmpeg, its pictures read with sharp.
     "/api/cron/video-edit-film": [...FFMPEG_TRACE, ...SHARP_TRACE, ...CANVAS_TRACE],
     "/api/generate": [...FFMPEG_TRACE, ...SHARP_TRACE],

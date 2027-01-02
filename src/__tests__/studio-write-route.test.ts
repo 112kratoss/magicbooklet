@@ -15,14 +15,16 @@ const RUN = '11111111-1111-4111-8111-111111111111';
 function ask(query: string, change: Record<string, unknown> = {}) {
   const after: Array<() => Promise<unknown>> = [];
   const drive = vi.fn(async () => null);
+  const check = vi.fn(async () => null);
   const response = getStudioWriteRouteResponse(new Request(`https://magicbooklet.com${STUDIO_WRITE_ROUTE}${query}`), {
     isAuthorizedCronRequest: () => true,
     createServiceClient: (() => ({ client: true })) as never,
     driveAnimeStudioRun: drive as never,
+    checkStudioFilm: check as never,
     runAfterResponse: (task) => { after.push(task as () => Promise<unknown>); },
     ...change,
   });
-  return { response, drive, after };
+  return { response, drive, check, after };
 }
 
 describe('the call a studio write is made in', () => {
@@ -40,6 +42,18 @@ describe('the call a studio write is made in', () => {
     expect(pass.passEndsAt - began).toBeLessThan(ANIME_STUDIO_PASS_BUDGET_MS + 5_000);
     const route = readFileSync(`src/app${STUDIO_WRITE_ROUTE}/route.ts`, 'utf8');
     expect(Number(/maxDuration = (\d+);/.exec(route)?.[1]) * 1_000).toBeGreaterThanOrEqual(ANIME_STUDIO_PASS_BUDGET_MS + 30_000);
+  });
+
+  it('looks at the film of a run that is done, which is nobody\'s to drive, and of no other', async () => {
+    const done = ask(`?run=${RUN}`);
+    await done.response;
+    await done.after[0]();
+    const [[pass]] = done.drive.mock.calls as unknown as [[{ passEndsAt: number; lockedBy: string }]];
+    expect(done.check).toHaveBeenCalledExactlyOnceWith({ client: { client: true }, runId: RUN, lockedBy: pass.lockedBy, endsAt: pass.passEndsAt });
+    const writing = ask(`?run=${RUN}`, { driveAnimeStudioRun: async () => ({ id: RUN, status: 'writing' }) });
+    await writing.response;
+    await writing.after[0]();
+    expect(writing.check).not.toHaveBeenCalled();
   });
 
   it('is behind the cron\'s secret, and takes one run by its id', async () => {
