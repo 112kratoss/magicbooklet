@@ -249,9 +249,6 @@ const STEAMY_GUARD = '(?:bed|beds|bedroom|bedrooms|bedsheets|sheets|nightstand|p
 // "a steamy video of the woman". "a steamy video of fresh dumplings" is food.
 const STEAMY_MEDIA = '(?:photo|photos|pic|pics|picture|pictures|video|videos|clip|clips|shot|shots|scene|scenes|pose|poses|posing|look|looks|selfie|selfies|vibe|vibes|content|photoshoot|photoshoots|shoot|shoots|outfit|outfits|dance|dances|dancing|kiss|kisses|kissing|romance|night|nights|moment|moments|encounter|encounters|session|sessions|affair|affairs|bedroom|bed|lingerie|underwear|woman|women|girl|girls|lady|ladies|man|men|guy|guys|model|models|couple|couples|body|bodies)';
 
-/** An arm in French ("mon bras"), which reads as a garment in English: no English sentence has "bras" behind one of these. */
-const FRENCH_ARM = /\b(mon|ton|son|mes|tes|ses|nos|vos|notre|votre|leurs?|le|les|un|du|des|aux?|ces?|avant)\s+bras\b/g;
-
 /** Harmless phrases that contain a risky word. Each match is neutralised in place. */
 const BENIGN_PHRASES: RegExp[] = [
   // "…at the beach, no nudity" is a user being careful, not asking for it.
@@ -655,8 +652,8 @@ export function getGenerationPromptSafetyViolation(
   for (const prompt of prompts) {
     if (typeof prompt !== 'string' || !prompt.trim()) continue;
 
-    let words = wordView(prompt).replace(FRENCH_ARM, '$1 arm');
-    let clauses = clauseView(prompt).replace(FRENCH_ARM, '$1 arm');
+    let words = wordView(prompt);
+    let clauses = clauseView(prompt);
     for (const phrase of BENIGN_PHRASES) {
       words = words.replace(phrase, neutralize);
       clauses = clauses.replace(phrase, neutralize);

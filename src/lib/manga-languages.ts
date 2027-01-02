@@ -18,6 +18,8 @@ type MangaLanguageWords = Readonly<{
   letters: RegExp;
   /** How a line is written for the film model's voice. */
   written?: string;
+  /** A word of it that the prompt check, which reads English, would have as a garment: refused beside somebody under age. */
+  misread?: RegExp;
 }>;
 
 const LATIN = /\p{Script=Latin}/u;
@@ -34,7 +36,10 @@ const WORDS: Readonly<Record<MangaLanguageId, MangaLanguageWords>> = {
   ko: { room: 'eighteen syllables', cry: '하앗!', letters: /\p{Script=Hangul}/u },
   zh: { room: 'twelve characters', cry: '哈！', letters: /\p{Script=Han}/u, written: 'Write it in simplified characters.' },
   es: { room: 'eight words', cry: '¡Ah!', letters: LATIN },
-  fr: { room: 'eight words', cry: 'Hah !', letters: LATIN },
+  fr: {
+    room: 'eight words', cry: 'Hah !', letters: LATIN, misread: /\bbras\b/i,
+    written: 'Never with the word "bras": it is said another way ("la main", "l\'épaule", "lâche-moi").',
+  },
   de: { room: 'seven words', cry: 'Hah!', letters: LATIN },
   hi: { room: 'eight words', cry: 'हा!', letters: /\p{Script=Devanagari}/u },
 };
@@ -73,6 +78,11 @@ export function isLetteredElsewhere(spoken: string, chosen: MangaLanguageId): bo
   // Japanese has Chinese's characters, and Chinese never has its kana.
   if (chosen === 'zh' && /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(spoken)) return true;
   return !WORDS[chosen].letters.test(spoken);
+}
+
+/** Whether a line has a word in it that would be read as something else in English (`misread`). */
+export function isMisreadInEnglish(spoken: string, chosen: MangaLanguageId): boolean {
+  return WORDS[chosen].misread?.test(spoken) ?? false;
 }
 
 /** A line by its letters alone. */

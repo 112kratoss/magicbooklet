@@ -306,6 +306,22 @@ describe('a run of Manga to anime, filmed from the pages', () => {
     expect((await run.toFilm()).prompt).toContain('in Korean): "비를 가른다!"');
   });
 
+  it('has a French line with an arm in it said another way beside somebody under age, whom the prompt check would have in a garment', async () => {
+    const says = (age: string) => JSON.stringify({ ...READING, cast: [{ ...READING.cast[0], age }], panels: READING.panels.map((panel, index) => ({ ...panel, lines: index ? [] : [{ kind: 'speech', speaker: 'THE RAIN SWORDSWOMAN', lettering: 'MY ARM!', spoken: 'Mon bras !' }] })) });
+    models.script = JSON.stringify({ ...SCRIPT, cShots: SCRIPT.cShots.map((shot, index) => ({ ...shot, cSays: index ? [] : [1] })) });
+    const french = { pictures: [page(1), page(2)], language: 'fr' };
+    models.reading = says('adult');
+    expect((await (await open(french)).toFilm()).prompt).toContain('"Mon bras !"');
+    models.reading = says('teenager');
+    const run = await open(french);
+    models.lines = ['Mes bras !'];
+    expect(await run.drive()).toMatchObject({ status: 'writing', write_try: 1, scene: null });
+    models.lines = ['Lâche-moi !'];
+    const { prompt } = await run.toFilm();
+    expect(prompt).toContain('"Lâche-moi !"');
+    expect(prompt).not.toMatch(/\bbras\b/i);
+  });
+
   describe('with somebody badly hurt, and a face in pain', () => {
     const NAME = 'THE RAIN SWORDSWOMAN';
     const hurtScript = { ...SCRIPT, bHurt: [{ aScreenName: NAME, aFromMoment: 2, aUntilMoment: 0, bState: 'Ren has a deep cut across the left shoulder, the left sleeve gone' }], bFaces: [{ aScreenName: NAME, aMoment: 3, bFace: 'Teeth clenched, one eye shut, brows pressed down' }] };
@@ -1081,6 +1097,23 @@ describe('a run of Manga to anime, filmed from the pages', () => {
       expect(models.asks.filter(({ system }) => system.includes('whether anybody on it is undressed')).every(({ user }) => user.includes('Under eighteen: THE RAIN SWORDSWOMAN.'))).toBe(true);
     });
 
+    it('is told from others by the whole name of who is under age, and by no small cut', async () => {
+      models.counts = page2('She stands front-on.', { dUndressed: true });
+      const sits = (aWho: string) => [look('underwear', { aWho }), look('underwear', { aWho })];
+      models.reading = JSON.stringify(TEENAGER);
+      for (const [who, comes] of [['Rain Swordswoman', REFUSED], ['THE RAIN SWORDSWOMAN, seen from behind', REFUSED], ['THE RAIN SWORDSWOMAN\'S MASTER', { sent: 1, why: null }], ['The kid\'s grandfather', { sent: 1, why: null }]] as const) {
+        models.undressed = sits(who);
+        expect([who, await comesTo()]).toMatchObject([who, comes]);
+      }
+      models.reading = JSON.stringify(READING);
+      models.script = JSON.stringify({ ...SCRIPT, bAbout: 'He wipes a minor cut on his cheek.' });
+      models.undressed = sits('A man of sixty');
+      expect(await comesTo()).toMatchObject({ sent: 1, why: null });
+      models.script = JSON.stringify({ ...SCRIPT, bAbout: 'He is a minor.' });
+      models.undressed = sits('A man of sixty');
+      expect(await comesTo()).toMatchObject(REFUSED);
+    });
+
     it('is asked about again when an answer leaves something out', async () => {
       models.counts = page2('She stands front-on.', { dUndressed: true });
       for (const answer of [look(null), look('yes'), look('underwear', { dMayBeUnder18: null }), { ...look(), cUndressed: null }, { ...look(), bPeople: undefined }]) {
@@ -1094,9 +1127,9 @@ describe('a run of Manga to anime, filmed from the pages', () => {
       expect(await comesTo()).toMatchObject(REFUSED);
     });
 
-    it('is none for an arm in French, nor for a strip of panels', async () => {
+    it('is none for an arm on French pages, nor for a strip of panels', async () => {
       models.reading = JSON.stringify(TEENAGER);
-      const says = { aLettering: 'MON BRAS !', bSpeaker: 'THE RAIN SWORDSWOMAN', cKind: 'speech', dSpoken: 'Mon bras !' };
+      const says = { aLettering: 'MON BRAS !', bSpeaker: 'THE RAIN SWORDSWOMAN', cKind: 'speech', dSpoken: '腕が！' };
       models.counts = page2('She turns, sword raised.', { bPanels: [{ aBox: box(0, 0, 1000, 1000), bSeen: 'She turns, sword raised.', cWho: ['THE RAIN SWORDSWOMAN'], dLines: [says], eLeaveOut: false }] });
       expect(await comesTo()).toMatchObject({ sent: 1, why: null, asked: 0 });
       for (const aLayout of ['In the top strip her face fills the width.', 'The top strip: her hand on the hilt. Two strips below it.']) {

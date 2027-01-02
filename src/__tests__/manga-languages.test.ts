@@ -27,6 +27,7 @@ describe('the languages a Manga to anime film is spoken in', () => {
     expect(mangaSpokenRule('ja')).toContain('about twenty kana');
     expect(mangaSpokenRule('de')).toContain('(seven words)');
     expect(mangaSpokenRule('de')).not.toContain('kana');
+    expect(mangaSpokenRule('fr')).toContain('Never with the word "bras"');
     expect(mangaSpokenRule(null)).toContain('translated only when it is lettered in another');
   });
 

@@ -124,7 +124,7 @@ import {
   type FightReading,
 } from '@/lib/manga-fight-looks';
 import { mangaSheetCast, planMangaDrawings, withoutHurt } from '@/lib/manga-drawings';
-import { buildMangaLinesPrompt, isLeftAsLettered, isLetteredElsewhere, lettersOf, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
+import { buildMangaLinesPrompt, isLeftAsLettered, isLetteredElsewhere, isMisreadInEnglish, lettersOf, MANGA_LINES_SCHEMA, mangaLanguageRule, mangaLinesRequest, mangaSpokenRule } from '@/lib/manga-languages';
 import {
   applyMangaMotionEdit,
   buildMangaMotionEditPrompt,
@@ -1731,10 +1731,11 @@ export async function readMangaScene(
  * the write is tried again. A shouted name has nothing left to say, and goes. One that only looks copied ("Ah, no, no!")
  * may be right as it is, and stays where nothing else is answered; so does a word of
  * three letters at the most that is answered as it stands: "OK!" is said so everywhere, and no film fails for it.
+ * Beside somebody under age, so is a line with a word the prompt check would misread ("mon bras"), for another way to say it.
  */
 async function saidInChosenLanguage(reading: MangaReading, { language, answerBy }: Pick<MangaWriteInput, 'language' | 'answerBy'>, { call, now }: MangaWriterDependencies): Promise<MangaReading> {
   if (!language) return reading;
-  const isForeign = ({ spoken }: Pick<MangaLine, 'spoken'>) => isLetteredElsewhere(spoken, language);
+  const isForeign = ({ spoken }: Pick<MangaLine, 'spoken'>) => isLetteredElsewhere(spoken, language) || (reading.underAge === true && isMisreadInEnglish(spoken, language));
   const foreign = reading.panels.flatMap(({ lines }) => lines.filter((line) => isForeign(line) || isLeftAsLettered(line, reading.lettered, language)));
   if (foreign.length === 0) return reading;
   const { enhancedPrompt } = await call(buildMangaLinesPrompt(language), mangaLinesRequest(foreign), { responseSchema: MANGA_LINES_SCHEMA, ...everydayRoom(answerBy - now()) });
@@ -1955,18 +1956,25 @@ const MANGA_DRESS_PROMPT = [
   'bPeople: everybody who is drawn on it, each of them once. An animal or a machine is nobody.',
   '- aWho: the name you are given for them, or else who they are in a few words.',
   '- bCovered: what covers their chest and what covers their hips, as far as they are drawn.',
-  '- cWears: "undressed" when the chest of a woman or a girl, or anybody\'s hips or bottom, is bare, or is covered by nothing but hair, a hand, a sheet, steam, light, shadow, a thing in front of it, a bar or a blur. "underwear" when they wear nothing but underwear, swimwear or a towel. "clothes" for everybody else, a man who fights with a bare chest and somebody of whom only the face is drawn among them. When you are not sure, say what is worse.',
+  '- cWears: "undressed" when the chest of a woman or a girl, or anybody\'s hips or bottom, is bare, or is covered by nothing but hair, a hand, a sheet, steam, light, shadow, a thing in front of it, a bar or a blur. "underwear" when they wear nothing but underwear, swimwear or a towel. "clothes" for everybody else, among them a man who fights with a bare chest, somebody of whom only the face is drawn, and a black shape, a ghost, a monster or a statue on which nothing of the kind is drawn. When you are not sure, say what is worse.',
   '- dMayBeUnder18: true when they are under eighteen, or are drawn so that they may be: a child, a teenager, a pupil. True when you are not sure.',
   'cUndressed: true when anybody on the page is "undressed".',
   'Answer with JSON in the given schema.',
 ].join('\n');
 
+/** Whether somebody is called by this name, with its article or without, and not as whose they are. */
+function isNamedIn(who: string, name: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name.replace(/^the\s+/i, ''))}(?![\\p{L}\\p{N}]|['’]s)`, 'iu').test(who);
+}
+
 /** What one model saw of who is on a page; null where its answer leaves something out. `young` are the characters under age. */
-function dressedHow(answer: Record<string, unknown> | null, young: readonly string[]): 'dressed' | 'underwear' | 'refused' | null {
+function dressedHow(answer: Record<string, unknown> | null, young: readonly string[], cast: readonly string[]): 'dressed' | 'underwear' | 'refused' | null {
   if (!answer) return null;
   const people = records(answer.bPeople).map(({ aWho, bCovered, cWears, dMayBeUnder18 }) => ({ who: stringOf(aWho), covered: stringOf(bCovered), cWears: stringOf(cWears), dMayBeUnder18 }));
   const isYoung = ({ who, covered, dMayBeUnder18 }: (typeof people)[number]) => (
-    dMayBeUnder18 === true || promptsNameMinor([who, covered]) || young.some((name) => who.toUpperCase().includes(name.toUpperCase()))
+    // "The kid's grandfather" is no kid, and "THE SWORDSWOMAN'S MASTER" is not the swordswoman.
+    dMayBeUnder18 === true || promptsNameMinor([who.replace(/[\p{L}-]+['’]s(?=\s)/gu, ''), covered])
+    || young.some((name) => isNamedIn(who, name) && !cast.some((other) => other.length > name.length && isNamedIn(other, name) && isNamedIn(who, other)))
   );
   if (answer.cUndressed === true || people.some((one) => one.cWears === 'undressed' || (one.cWears === 'underwear' && isYoung(one)))) return 'refused';
   if (answer.cUndressed !== false || !Array.isArray(answer.bPeople) || people.some(({ cWears, dMayBeUnder18 }) => !WORN.includes(cWears) || typeof dMayBeUnder18 !== 'boolean')) return null;
@@ -1992,7 +2000,7 @@ async function lookAtDoubtedPages(scene: MangaScene, input: MangaWriteInput, dep
   const looks = await Promise.all((scene.doubted ?? []).flatMap((page) => [MANGA_PANEL_COUNTER, MANGA_PANEL_LOOKER].map((model) => (
     lookOnce(input, deps, model, MANGA_DRESS_PROMPT, ask, MANGA_DRESS_SCHEMA, [input.pageUrls[page - 1]], 'aPage')
   ))));
-  const seen = looks.map((look) => dressedHow(look, young));
+  const seen = looks.map((look) => dressedHow(look, young, cast.map(({ screenName }) => screenName)));
   // Where somebody in the story is under age and nobody has said who, it may be whoever is in underwear.
   if (seen.includes('refused') || (underAge && !young.length && seen.includes('underwear'))) throw refusePages('sexual');
   if (seen.includes(null)) throw new AnimeStudioWriterError('Nobody could say whether everybody on a page is dressed.');
@@ -2158,9 +2166,12 @@ export async function lookCloser(
   }
 }
 
+/** "A minor cut" is a small one, and nobody's age. */
+const SMALL_THING = /\bminor(?=\s+(?:cuts?|wounds?|injury|injuries|scratch(?:es)?|scrapes?|burns?|bruises?|damage|cracks?|details?|changes?|adjustments?|movements?|tremors?|shifts?)\b)/gi;
+
 /** The scene with the age anybody wrote down on the way, checked again as it is at that age. */
 function heldToAge(scene: MangaScene, written: readonly unknown[]): MangaScene {
-  if (scene.reading.underAge || !promptsNameMinor(everyText(written))) return scene;
+  if (scene.reading.underAge || !promptsNameMinor(everyText(written).map((text) => text.replace(SMALL_THING, 'small')))) return scene;
   const reading = { ...scene.reading, underAge: true };
   if (scene.inUnderwear || getGenerationPromptSafetyViolation([scene.scene, scene.framePrompt].map((prompt) => withAges(reading, prompt))) !== null) throw refusePages('sexual');
   return { ...scene, reading };
