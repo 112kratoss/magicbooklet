@@ -58,11 +58,11 @@ it('tells the person once that a run ended before its film, and why', async () =
   await notifyStudioRunStopped(client, { runId: 'run-1', userId: 'user-1', name: 'Manga to anime', why: 'The service could not draw it.' });
   expect(history.sent).toEqual([expect.objectContaining({ title: 'Manga to anime stopped', body: 'The service could not draw it.' })]);
   // One that waits for credits is not over, and may still say later that it is.
-  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'Top up to continue.', waitingSince: '2027-01-02T00:00:00.000Z' });
+  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'Top up to continue.', waitingAt: 'drawing-0-1' });
   expect(history.sent.at(-1)).toMatchObject({ title: 'Manga to anime is waiting', body: 'Top up to continue.' });
   await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'The service could not draw it.' });
   expect(history.sent).toHaveLength(3);
-  // And each time it waits again, which is another alert than the first.
-  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'Top up to continue.', waitingSince: '2027-01-02T01:00:00.000Z' });
+  // And at each step it waits for, which is another alert than the first.
+  await notifyStudioRunStopped(client, { runId: 'run-2', userId: 'user-1', name: 'Manga to anime', why: 'Top up to continue.', waitingAt: 'filming-3-1' });
   expect(new Set(history.sent.map((alert) => (alert as { dedupe_key: string }).dedupe_key)).size).toBe(4);
 });

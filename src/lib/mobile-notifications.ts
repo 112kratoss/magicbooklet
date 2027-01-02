@@ -2054,23 +2054,23 @@ export async function notifyGenerationStatus(
 /**
  * Tells the person that a studio run ended before its film was begun, and why. Its pictures are announced neither made
  * nor failed, so this is the only word that it is over for somebody who has left its page. One that waits for credits
- * says so in the same way, each time it does (`waitingSince`). It never throws.
+ * says so in the same way, once for each step it waits at (`waitingAt`). It never throws.
  */
 export async function notifyStudioRunStopped(
   adminSupabase: SupabaseClient,
-  params: { runId: string; userId: string; name: string; why: string; waitingSince?: string },
+  params: { runId: string; userId: string; name: string; why: string; waitingAt?: string },
 ) {
   return createMobileNotificationSafely({
     adminSupabase,
     userId: params.userId,
     type: 'generation_failed',
     category: 'generation',
-    title: `${params.name} ${params.waitingSince ? 'is waiting' : 'stopped'}`,
+    title: `${params.name} ${params.waitingAt ? 'is waiting' : 'stopped'}`,
     body: params.why,
     deepLink: buildMobileNotificationDeepLink({ kind: 'notifications' }),
     objectType: 'studio_run',
     objectId: params.runId,
-    dedupeKey: `studio-run:${params.runId}:${params.waitingSince ? `waiting:${params.waitingSince}` : 'stopped'}`,
+    dedupeKey: `studio-run:${params.runId}:${params.waitingAt ? `waiting:${params.waitingAt}` : 'stopped'}`,
   });
 }
 

@@ -58,13 +58,13 @@ function areTwo(one: readonly string[], other: readonly string[], same: Same): b
   return lacks(one, other) && lacks(other, one);
 }
 
-type Named = Readonly<{ sourceNames: readonly string[]; screenName: string; namesInside?: readonly string[] }>;
+type Named = Readonly<{ sourceNames: readonly string[]; screenName: string }>;
 
 /**
  * The cast and the works with every name `people` are known by, and each word of a name that is theirs alone. Somebody
  * none of the cast shares a name with stands among the works: taken out, and replaced by nobody. `told` is what the
- * reader wrote of the pages: a word it writes in small letters is no name. A name that is an ordinary word as well
- * ("Violet" of "Violet Mori") is kept apart (`namesInside`), for the guard to take only inside a sentence.
+ * reader wrote of the pages: a word it writes in small letters is no name. Nor is an ordinary word of a name by itself
+ * ("Light" of "Light Kuroda"): nothing in a sentence tells whether it is meant.
  */
 export function withEveryKnownName<Member extends Named>(
   { cast, sourceWorks }: Readonly<{ cast: readonly Member[]; sourceWorks: readonly string[] }>,
@@ -102,13 +102,6 @@ export function withEveryKnownName<Member extends Named>(
   const isTheirs = left.length === 1 && nameless.length === 1 && !isMaybeListed(left[0]);
   if (isTheirs) names[nameless[0]].push(left[0]);
   const strangers = isTheirs ? [] : left;
-  const isWord = (name: string) => LATIN_NAME.test(name) && isOrdinary(name) && !TITLES.has(name.toLowerCase());
-  const words = [...new Set(people.map(({ name }) => name))].filter((name) => isWord(name) && !isListed(name));
-  /** The words that are names too: of a name with others that are no words, and the only one left for the one who has none. */
-  const insideOf = (index: number) => [
-    ...names[index].filter((name) => wordsOf(name).some((word) => LATIN_NAME.test(word) && !isOrdinary(word))).flatMap(wordsOf).filter((word) => isWord(word) && !isListed(word)),
-    ...(names[index].length === 0 && nameless.length === 1 && left.length === 0 && words.length === 1 ? words : []),
-  ];
   works.push(...strangers);
 
   const used = new Set(told.join('\n').match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}'’-]*/gu) ?? []);
@@ -121,7 +114,6 @@ export function withEveryKnownName<Member extends Named>(
     cast: cast.map((member, index) => ({
       ...member,
       sourceNames: [...new Set([...names[index], ...parts[index].filter((word) => owners(word) === 1 && !isListed(word))])],
-      ...(insideOf(index).length ? { namesInside: [...new Set(insideOf(index))] } : {}),
     })),
     // A family name that two of them share is nobody's to be called by.
     sourceWorks: [...new Set([...works, ...parts.flat().filter((word) => owners(word) > 1 && !isListed(word)), ...partsOf(strangers).filter((word) => !isListed(word) && !parts.flat().includes(word))])],
